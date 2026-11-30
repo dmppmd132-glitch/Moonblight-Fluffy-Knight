@@ -25,11 +25,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="蝕刃白兔" />
-    <link
-      rel="icon"
-      type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23090d17'/%3E%3Cpath d='M22 10c-3 0-5 7-4 15 1 5 3 8 5 9-3 3-5 7-5 12 0 7 6 11 14 11s14-4 14-11c0-5-2-9-5-12 2-1 4-4 5-9 1-8-1-15-4-15-3 0-6 7-7 14h-6c-1-7-4-14-7-14z' fill='%23eef2ff'/%3E%3Ccircle cx='26' cy='38' r='2.4' fill='%2322d3ee'/%3E%3Ccircle cx='38' cy='38' r='2.4' fill='%2322d3ee'/%3E%3Cpath d='M48 16l6 4-18 26-5-3z' fill='%2338bdf8'/%3E%3C/svg%3E"
-    />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
 
     <!-- Three.js CDN Import Map -->
     <script type="importmap">
@@ -501,6 +498,29 @@
         }
       }
 
+      /* Offline Connectivity Banner */
+      #offline-banner {
+        position: fixed;
+        top: max(62px, calc(var(--safe-top) + 48px));
+        left: max(18px, var(--safe-left));
+        z-index: 26;
+        background: rgba(180, 83, 9, 0.88);
+        border: 1px solid rgba(251, 191, 36, 0.45);
+        border-radius: 8px;
+        padding: 5px 10px;
+        font-size: 12px;
+        font-weight: 600;
+        color: #fef3c7;
+        display: none;
+        align-items: center;
+        gap: 6px;
+        pointer-events: none;
+      }
+
+      #offline-banner.visible {
+        display: flex;
+      }
+
       /* Loading Screen */
       #loading-overlay {
         position: fixed;
@@ -607,6 +627,11 @@
       </button>
     </div>
 
+    <!-- Offline Mode Indicator -->
+    <div id="offline-banner" role="status" aria-live="polite">
+      <span>離線模式 — 使用快取資源運行中</span>
+    </div>
+
     <!-- Right-Half Touch Camera Orbit Surface -->
     <div id="camera-orbit-zone"></div>
 
@@ -685,107 +710,22 @@
       <div class="loading-sub" id="loading-status">正在凝聚月光與遺跡迷霧…</div>
     </div>
 
+    <script type="module" src="/src/pwa.ts"></script>
     <script type="module">
       // =========================================================================
-      // 1. PWA Manifest & Dynamic iOS PNG Apple-Touch-Icon (Zero External Files)
+      // 1. Offline Connectivity Indicator
       // =========================================================================
-      (function setupDynamicPWA() {
-        function drawAppIcon(size) {
-          const c = document.createElement("canvas");
-          c.width = size;
-          c.height = size;
-          const ctx = c.getContext("2d");
-
-          // Abyssal background
-          const grad = ctx.createRadialGradient(
-            size * 0.5,
-            size * 0.42,
-            size * 0.08,
-            size * 0.5,
-            size * 0.5,
-            size * 0.72
-          );
-          grad.addColorStop(0, "#17253e");
-          grad.addColorStop(1, "#090d17");
-          ctx.fillStyle = grad;
-          ctx.fillRect(0, 0, size, size);
-
-          // Moon ring
-          ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
-          ctx.lineWidth = size * 0.03;
-          ctx.beginPath();
-          ctx.arc(size * 0.5, size * 0.5, size * 0.36, 0, Math.PI * 2);
-          ctx.stroke();
-
-          // Rabbit ears
-          ctx.fillStyle = "#f1f5f9";
-          ctx.beginPath();
-          ctx.ellipse(size * 0.4, size * 0.28, size * 0.06, size * 0.16, -0.15, 0, Math.PI * 2);
-          ctx.ellipse(size * 0.6, size * 0.28, size * 0.06, size * 0.16, 0.15, 0, Math.PI * 2);
-          ctx.fill();
-
-          // Rabbit head
-          ctx.beginPath();
-          ctx.arc(size * 0.5, size * 0.53, size * 0.18, 0, Math.PI * 2);
-          ctx.fill();
-
-          // Glowing cyan eyes
-          ctx.fillStyle = "#22d3ee";
-          ctx.beginPath();
-          ctx.arc(size * 0.43, size * 0.52, size * 0.028, 0, Math.PI * 2);
-          ctx.arc(size * 0.57, size * 0.52, size * 0.028, 0, Math.PI * 2);
-          ctx.fill();
-
-          // Rune sword slash
-          ctx.strokeStyle = "#38bdf8";
-          ctx.lineWidth = size * 0.045;
-          ctx.lineCap = "round";
-          ctx.beginPath();
-          ctx.moveTo(size * 0.22, size * 0.78);
-          ctx.lineTo(size * 0.78, size * 0.24);
-          ctx.stroke();
-
-          return c.toDataURL("image/png");
+      const offlineBanner = document.getElementById("offline-banner");
+      function syncOnlineStatus() {
+        if (!navigator.onLine) {
+          offlineBanner.classList.add("visible");
+        } else {
+          offlineBanner.classList.remove("visible");
         }
-
-        try {
-          const icon180 = drawAppIcon(180);
-          const icon192 = drawAppIcon(192);
-          const icon512 = drawAppIcon(512);
-
-          const appleLink = document.createElement("link");
-          appleLink.rel = "apple-touch-icon";
-          appleLink.sizes = "180x180";
-          appleLink.href = icon180;
-          document.head.appendChild(appleLink);
-
-          const manifestObj = {
-            id: "./",
-            name: "月影遺跡：蝕刃白兔",
-            short_name: "蝕刃白兔",
-            description: "3D 黑暗奇幻動作遊戲雛形",
-            start_url: "./",
-            scope: "./",
-            display: "fullscreen",
-            orientation: "landscape",
-            theme_color: "#090d17",
-            background_color: "#090d17",
-            icons: [
-              { src: icon192, sizes: "192x192", type: "image/png", purpose: "any" },
-              { src: icon512, sizes: "512x512", type: "image/png", purpose: "any" },
-            ],
-          };
-          const manifestBlob = new Blob([JSON.stringify(manifestObj)], {
-            type: "application/manifest+json",
-          });
-          const manifestLink = document.createElement("link");
-          manifestLink.rel = "manifest";
-          manifestLink.href = URL.createObjectURL(manifestBlob);
-          document.head.appendChild(manifestLink);
-        } catch (_) {
-          // Safe fallback if canvas data URI is blocked
-        }
-      })();
+      }
+      window.addEventListener("online", syncOnlineStatus);
+      window.addEventListener("offline", syncOnlineStatus);
+      syncOnlineStatus();
 
       // =========================================================================
       // 2. Load Three.js & RoomEnvironment via CDN (Vite-safe dynamic import)
