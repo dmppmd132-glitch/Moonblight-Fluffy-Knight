@@ -15,8 +15,8 @@ export default defineConfig(() => {
         includeAssets: ['apple-touch-icon.png', 'icon.svg', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: '月影遺跡：蝕刃白兔',
-          short_name: '蝕刃白兔',
+          name: '月蝕之刃：絨毛騎士',
+          short_name: '絨毛騎士',
           description: '使用純 HTML、CSS 與 Three.js 打造的 iPhone 15 橫向觸控 3D 黑暗奇幻動作遊戲雛形，支援 PWA 與虛擬搖桿戰鬥系統。',
           theme_color: '#090d17',
           background_color: '#090d17',

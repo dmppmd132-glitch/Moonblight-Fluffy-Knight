@@ -6,12 +6,12 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <title>月影遺跡：蝕刃白兔</title>
+    <title>月蝕之刃：絨毛騎士</title>
     <meta
       name="description"
       content="使用純 HTML、CSS 與 Three.js 打造的 iPhone 15 橫向觸控 3D 黑暗奇幻動作遊戲雛形，支援 PWA 與虛擬搖桿戰鬥系統。"
     />
-    <meta property="og:title" content="月影遺跡：蝕刃白兔" />
+    <meta property="og:title" content="月蝕之刃：絨毛騎士" />
     <meta
       property="og:description"
       content="使用純 HTML、CSS 與 Three.js 打造的 iPhone 15 橫向觸控 3D 黑暗奇幻動作遊戲雛形，支援 PWA 與虛擬搖桿戰鬥系統。"
@@ -24,7 +24,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="蝕刃白兔" />
+    <meta name="apple-mobile-web-app-title" content="絨毛騎士" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
 
@@ -649,7 +649,7 @@
     <!-- Top-Left Minimal Status HUD -->
     <div class="hud-top-left">
       <div class="hud-title-row">
-        <span class="hud-game-name">月影遺跡：蝕刃白兔</span>
+        <span class="hud-game-name">月蝕之刃：絨毛騎士</span>
         <span class="hud-meta-sep">·</span>
         <span class="hud-kill-count" id="kill-counter">討伐 0</span>
       </div>
@@ -667,6 +667,17 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M11 5L6 9H2v6h4l5 4V5z" />
           <path id="audio-wave" d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
+          <line
+            id="audio-mute-line"
+            x1="22"
+            y1="3"
+            x2="3"
+            y2="21"
+            stroke="#f87171"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            style="display: none;"
+          />
         </svg>
         <span id="audio-label">音效</span>
       </button>
@@ -774,7 +785,7 @@
 
     <!-- Initial Loading Screen -->
     <div id="loading-overlay">
-      <div class="loading-title">月影遺跡：蝕刃白兔</div>
+      <div class="loading-title">月蝕之刃：絨毛騎士</div>
       <div class="loading-bar-track">
         <div class="loading-bar-fill"></div>
       </div>
@@ -923,83 +934,183 @@
       scene.add(ambientLight);
 
       // =========================================================================
-      // 5. Procedural Web Audio Synthesizer (Unlocked on First User Gesture)
+      // 5. Pure Web Audio API Combat Synthesizer (Unlocked on First Touch)
       // =========================================================================
       const AudioFX = {
         ctx: null,
+        noiseBuffer: null,
         muted: false,
+        unlocked: false,
         unlock() {
           if (!this.ctx) {
             const Ctx = window.AudioContext || window.webkitAudioContext;
-            if (Ctx) this.ctx = new Ctx();
+            if (!Ctx) return;
+            this.ctx = new Ctx();
           }
-          if (this.ctx && this.ctx.state === "suspended") {
+          if (this.ctx.state === "suspended") {
             this.ctx.resume().catch(() => {});
           }
-        },
-        playSlash() {
-          if (this.muted || !this.ctx) return;
-          const now = this.ctx.currentTime;
-          // Filtered noise whoosh + subtle sub chime
-          const bufLen = Math.floor(this.ctx.sampleRate * 0.16);
-          const buf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
-          const data = buf.getChannelData(0);
-          for (let i = 0; i < bufLen; i++) {
-            data[i] = (Math.random() * 2 - 1) * (1 - i / bufLen);
+          // Pre-build reusable 0.5s white-noise buffer once (zero GC per swing)
+          if (!this.noiseBuffer && this.ctx) {
+            const len = Math.floor(this.ctx.sampleRate * 0.5);
+            const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+            const ch = buf.getChannelData(0);
+            for (let i = 0; i < len; i++) {
+              ch[i] = Math.random() * 2 - 1;
+            }
+            this.noiseBuffer = buf;
           }
-          const src = this.ctx.createBufferSource();
-          src.buffer = buf;
+          // Play silent 1-sample buffer on first touch to force unlock iOS Safari audio
+          if (!this.unlocked && this.ctx) {
+            try {
+              const silent = this.ctx.createBuffer(1, 1, this.ctx.sampleRate);
+              const src = this.ctx.createBufferSource();
+              src.buffer = silent;
+              src.connect(this.ctx.destination);
+              src.start(0);
+              this.unlocked = true;
+            } catch (_) {
+              // Ignore until next user gesture
+            }
+          }
+        },
+        // (a) 揮劍破風聲：白噪音搭配頻率快速下滑的濾波器
+        playSlash(comboStep = 1) {
+          if (this.muted || !this.ctx || !this.noiseBuffer) return;
+          const now = this.ctx.currentTime;
+          const dur = comboStep === 3 ? 0.24 : comboStep === 2 ? 0.15 : 0.18;
+
+          const noiseSrc = this.ctx.createBufferSource();
+          noiseSrc.buffer = this.noiseBuffer;
+
           const filter = this.ctx.createBiquadFilter();
           filter.type = "bandpass";
-          filter.frequency.setValueAtTime(950, now);
-          filter.frequency.exponentialRampToValueAtTime(260, now + 0.16);
-          const gain = this.ctx.createGain();
-          gain.gain.setValueAtTime(0.24, now);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-          src.connect(filter).connect(gain).connect(this.ctx.destination);
-          src.start(now);
+          filter.Q.setValueAtTime(comboStep === 3 ? 2.1 : 2.8, now);
+          const startFreq = comboStep === 3 ? 1450 : comboStep === 2 ? 2250 : 1900;
+          const endFreq = comboStep === 3 ? 145 : 210;
+          filter.frequency.setValueAtTime(startFreq, now);
+          filter.frequency.exponentialRampToValueAtTime(endFreq, now + dur);
+
+          const noiseGain = this.ctx.createGain();
+          noiseGain.gain.setValueAtTime(0.001, now);
+          noiseGain.gain.linearRampToValueAtTime(comboStep === 3 ? 0.34 : 0.28, now + 0.02);
+          noiseGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+          noiseSrc.connect(filter).connect(noiseGain).connect(this.ctx.destination);
+          noiseSrc.start(now);
+          noiseSrc.stop(now + dur + 0.01);
+
+          // Low wind pressure body under the blade arc
+          const subOsc = this.ctx.createOscillator();
+          const subGain = this.ctx.createGain();
+          subOsc.type = "sine";
+          subOsc.frequency.setValueAtTime(comboStep === 3 ? 150 : 130, now);
+          subOsc.frequency.exponentialRampToValueAtTime(48, now + dur);
+          subGain.gain.setValueAtTime(0.09, now);
+          subGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+          subOsc.connect(subGain).connect(this.ctx.destination);
+          subOsc.start(now);
+          subOsc.stop(now + dur + 0.01);
         },
-        playHit(isKill = false) {
+        // (b) 擊中怪物聲：低頻重擊波 + 清脆高頻金屬共鳴聲
+        playHit(isKill = false, comboStep = 1) {
           if (this.muted || !this.ctx) return;
           const now = this.ctx.currentTime;
-          const osc = this.ctx.createOscillator();
-          const gain = this.ctx.createGain();
-          osc.type = isKill ? "sawtooth" : "triangle";
-          osc.frequency.setValueAtTime(isKill ? 240 : 185, now);
-          osc.frequency.exponentialRampToValueAtTime(48, now + (isKill ? 0.24 : 0.12));
-          gain.gain.setValueAtTime(isKill ? 0.3 : 0.22, now);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + (isKill ? 0.24 : 0.12));
-          osc.connect(gain).connect(this.ctx.destination);
-          osc.start(now);
-          osc.stop(now + (isKill ? 0.25 : 0.13));
+          const punchDur = isKill ? 0.26 : comboStep === 3 ? 0.2 : 0.14;
+
+          // Low-frequency heavy impact punch
+          const bassOsc = this.ctx.createOscillator();
+          const bassGain = this.ctx.createGain();
+          bassOsc.type = isKill ? "sawtooth" : "triangle";
+          bassOsc.frequency.setValueAtTime(comboStep === 3 ? 195 : 165, now);
+          bassOsc.frequency.exponentialRampToValueAtTime(36, now + punchDur);
+          bassGain.gain.setValueAtTime(isKill ? 0.34 : 0.26, now);
+          bassGain.gain.exponentialRampToValueAtTime(0.001, now + punchDur);
+          bassOsc.connect(bassGain).connect(this.ctx.destination);
+          bassOsc.start(now);
+          bassOsc.stop(now + punchDur + 0.01);
+
+          // Crisp high-frequency metallic blade resonance
+          const metalFreqs = isKill ? [1240, 1860, 2480] : [1180, 1770];
+          const metalDur = isKill ? 0.24 : 0.12;
+          for (let i = 0; i < metalFreqs.length; i++) {
+            const osc = this.ctx.createOscillator();
+            const g = this.ctx.createGain();
+            osc.type = i === 0 ? "triangle" : "sine";
+            osc.frequency.setValueAtTime(metalFreqs[i], now);
+            osc.frequency.exponentialRampToValueAtTime(metalFreqs[i] * 0.86, now + metalDur);
+            g.gain.setValueAtTime(isKill ? 0.09 : 0.075, now);
+            g.gain.exponentialRampToValueAtTime(0.0008, now + metalDur);
+            osc.connect(g).connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + metalDur + 0.01);
+          }
         },
+        // (c) 閃避衝刺聲：短促的氣流噴射聲
+        playDodge() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const dur = 0.14;
+
+          if (this.noiseBuffer) {
+            const src = this.ctx.createBufferSource();
+            src.buffer = this.noiseBuffer;
+            const hp = this.ctx.createBiquadFilter();
+            hp.type = "bandpass";
+            hp.Q.setValueAtTime(1.6, now);
+            hp.frequency.setValueAtTime(1200, now);
+            hp.frequency.exponentialRampToValueAtTime(3400, now + 0.035);
+            hp.frequency.exponentialRampToValueAtTime(680, now + dur);
+
+            const gain = this.ctx.createGain();
+            gain.gain.setValueAtTime(0.001, now);
+            gain.gain.linearRampToValueAtTime(0.24, now + 0.015);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+            src.connect(hp).connect(gain).connect(this.ctx.destination);
+            src.start(now);
+            src.stop(now + dur + 0.01);
+          }
+
+          const jetOsc = this.ctx.createOscillator();
+          const jetGain = this.ctx.createGain();
+          jetOsc.type = "sine";
+          jetOsc.frequency.setValueAtTime(390, now);
+          jetOsc.frequency.exponentialRampToValueAtTime(115, now + dur);
+          jetGain.gain.setValueAtTime(0.09, now);
+          jetGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+          jetOsc.connect(jetGain).connect(this.ctx.destination);
+          jetOsc.start(now);
+          jetOsc.stop(now + dur + 0.01);
+        },
+        // (d) 跳躍與落地聲：輕快的低頻彈跳音效 & 著地頓響
         playJump() {
           if (this.muted || !this.ctx) return;
           const now = this.ctx.currentTime;
           const osc = this.ctx.createOscillator();
           const gain = this.ctx.createGain();
           osc.type = "sine";
-          osc.frequency.setValueAtTime(190, now);
-          osc.frequency.exponentialRampToValueAtTime(380, now + 0.11);
-          gain.gain.setValueAtTime(0.11, now);
+          osc.frequency.setValueAtTime(145, now);
+          osc.frequency.exponentialRampToValueAtTime(340, now + 0.11);
+          gain.gain.setValueAtTime(0.14, now);
           gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
           osc.connect(gain).connect(this.ctx.destination);
           osc.start(now);
           osc.stop(now + 0.13);
         },
-        playDodge() {
+        playLand() {
           if (this.muted || !this.ctx) return;
           const now = this.ctx.currentTime;
           const osc = this.ctx.createOscillator();
           const gain = this.ctx.createGain();
-          osc.type = "sine";
-          osc.frequency.setValueAtTime(420, now);
-          osc.frequency.exponentialRampToValueAtTime(130, now + 0.14);
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(115, now);
+          osc.frequency.exponentialRampToValueAtTime(44, now + 0.085);
           gain.gain.setValueAtTime(0.14, now);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
           osc.connect(gain).connect(this.ctx.destination);
           osc.start(now);
-          osc.stop(now + 0.16);
+          osc.stop(now + 0.095);
         },
         playPlayerHurt() {
           if (this.muted || !this.ctx) return;
@@ -1016,6 +1127,11 @@
           osc.stop(now + 0.2);
         },
       };
+
+      // Global first-gesture audio unlock for iPhone Safari
+      ["touchstart", "pointerdown", "keydown"].forEach((evt) => {
+        window.addEventListener(evt, () => AudioFX.unlock(), { once: true, passive: true });
+      });
 
       // =========================================================================
       // 6. Procedural Textures & Dark Fantasy Ruins Environment
@@ -1388,17 +1504,17 @@
         tail.castShadow = true;
         bodyPivot.add(tail);
 
-        // 4. Feet (Left & Right)
+        // 4. Feet (Anatomical Left = +X, Anatomical Right = -X when facing +Z)
         const footGeo = new THREE.SphereGeometry(0.12, 12, 10);
         const footL = new THREE.Mesh(footGeo, furMat);
         footL.scale.set(0.85, 0.58, 1.38);
-        footL.position.set(-0.2, 0.07, 0.1);
+        footL.position.set(0.2, 0.07, 0.1);
         footL.castShadow = true;
         bodyPivot.add(footL);
 
         const footR = new THREE.Mesh(footGeo, furMat);
         footR.scale.set(0.85, 0.58, 1.38);
-        footR.position.set(0.2, 0.07, 0.1);
+        footR.position.set(-0.2, 0.07, 0.1);
         footR.castShadow = true;
         bodyPivot.add(footR);
 
@@ -1425,11 +1541,11 @@
         // Glowing Eyes
         const eyeGeo = new THREE.SphereGeometry(0.052, 12, 10);
         const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
-        eyeL.position.set(-0.14, 0.05, 0.27);
+        eyeL.position.set(0.14, 0.05, 0.27);
         headPivot.add(eyeL);
 
         const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
-        eyeR.position.set(0.14, 0.05, 0.27);
+        eyeR.position.set(-0.14, 0.05, 0.27);
         headPivot.add(eyeR);
 
         // 6. Articulated Long Ears
@@ -1464,33 +1580,37 @@
           headPivot.add(earPivot);
           return earPivot;
         }
-        const earL = makeEar(-1);
-        const earR = makeEar(1);
+        const earL = makeEar(1);
+        const earR = makeEar(-1);
 
-        // 7. Left Arm
-        const armL = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.085, 0.34, 10), furMat);
-        armL.position.set(-0.36, 0.56, 0.08);
-        armL.rotation.set(0.35, 0, 0.45);
-        armL.castShadow = true;
-        bodyPivot.add(armL);
+        // 7. Weapon Pivot (Right Shoulder Front) + Embedded Right Hand & Greatsword
+        const weaponPivot = new THREE.Group();
+        weaponPivot.position.set(-0.24, 0.68, 0.18);
+        bodyPivot.add(weaponPivot);
 
-        // 8. Right Arm + Dark Rune Greatsword (longer than body!)
-        const armRightPivot = new THREE.Group();
-        armRightPivot.position.set(0.36, 0.64, 0.06);
-        bodyPivot.add(armRightPivot);
+        // Spherical White Right Hand positioned forward inside weaponPivot
+        const rightHand = new THREE.Mesh(new THREE.SphereGeometry(0.088, 14, 12), furMat);
+        rightHand.position.set(-0.04, -0.05, 0.24);
+        rightHand.castShadow = true;
+        weaponPivot.add(rightHand);
 
-        const armR = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.088, 0.36, 10), furMat);
-        armR.position.set(0.06, -0.1, 0.12);
-        armR.rotation.set(0.85, 0, -0.22);
-        armR.castShadow = true;
-        armRightPivot.add(armR);
+        // Right Arm bridging from Right Shoulder (-0.11, -0.02, -0.10 in weaponPivot space) to rightHand
+        const armUnitGeo = new THREE.CylinderGeometry(0.056, 0.072, 1, 10);
+        const rightArmMesh = new THREE.Mesh(armUnitGeo, furMat);
+        rightArmMesh.castShadow = true;
+        const rShoulderLocal = new THREE.Vector3(-0.11, -0.02, -0.1);
+        const rArmDir = new THREE.Vector3().subVectors(rightHand.position, rShoulderLocal);
+        rightArmMesh.position.copy(rShoulderLocal).addScaledVector(rArmDir, 0.5);
+        rightArmMesh.scale.y = rArmDir.length();
+        rightArmMesh.quaternion.setFromUnitVectors(
+          new THREE.Vector3(0, 1, 0),
+          rArmDir.clone().normalize()
+        );
+        weaponPivot.add(rightArmMesh);
 
-        // Sword Group attached to right paw
+        // Dark Rune Greatsword locked inside rightHand (Hilt center = rightHand (0,0,0))
         const swordPivot = new THREE.Group();
-        swordPivot.position.set(0.08, -0.18, 0.26);
-        // Default resting carry pose: angled back-right ready to slash
-        swordPivot.rotation.set(0.65, 0.18, -0.25);
-        armRightPivot.add(swordPivot);
+        rightHand.add(swordPivot);
 
         const darkMetalMat = new THREE.MeshStandardMaterial({
           color: 0x1b202b,
@@ -1517,21 +1637,29 @@
 
         // Pommel
         const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.068, 0), darkMetalMat);
-        pommel.position.y = -0.24;
+        pommel.position.y = -0.27;
         swordPivot.add(pommel);
 
-        // Hilt
-        const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.34, 10), hiltLeatherMat);
-        hilt.position.y = -0.05;
+        // Hilt centered right through rightHand (y = -0.22 .. +0.16)
+        const hilt = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.032, 0.036, 0.38, 10),
+          hiltLeatherMat
+        );
+        hilt.position.y = -0.04;
         swordPivot.add(hilt);
+
+        // Lower Grip Anchor where leftHand reaches across to hold the heavy greatsword
+        const lowerGripAnchor = new THREE.Object3D();
+        lowerGripAnchor.position.set(0, -0.15, 0);
+        swordPivot.add(lowerGripAnchor);
 
         // Gothic Crossguard
         const guard = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.065, 0.085), darkMetalMat);
-        guard.position.y = 0.14;
+        guard.position.y = 0.16;
         guard.castShadow = true;
         swordPivot.add(guard);
 
-        // Extruded Beveled Greatsword Blade (length 1.48m -> total sword ~1.82m, longer than rabbit!)
+        // Extruded Beveled Greatsword Blade (length 1.48m -> total sword ~1.94m, longer than rabbit!)
         const bladeShape = new THREE.Shape();
         bladeShape.moveTo(-0.088, 0);
         bladeShape.lineTo(0.088, 0);
@@ -1549,14 +1677,31 @@
         });
         bladeGeo.translate(0, 0, -0.012);
         const blade = new THREE.Mesh(bladeGeo, bladeSteelMat);
-        blade.position.y = 0.17;
+        blade.position.y = 0.19;
         blade.castShadow = true;
         swordPivot.add(blade);
 
         // Glowing Cyan Rune Fuller along the blade spine
         const runeStrip = new THREE.Mesh(new THREE.BoxGeometry(0.024, 1.1, 0.054), bladeRuneMat);
-        runeStrip.position.y = 0.78;
+        runeStrip.position.y = 0.8;
         swordPivot.add(runeStrip);
+
+        // 8. Articulated Left Hand & Two-Segment Left Arm (reaches across to grip lower hilt)
+        const leftHand = new THREE.Mesh(new THREE.SphereGeometry(0.086, 14, 12), furMat);
+        leftHand.position.set(0.24, 0.52, 0.34);
+        leftHand.castShadow = true;
+        bodyPivot.add(leftHand);
+
+        const leftUpperArm = new THREE.Mesh(armUnitGeo, furMat);
+        leftUpperArm.castShadow = true;
+        bodyPivot.add(leftUpperArm);
+
+        const leftForearm = new THREE.Mesh(armUnitGeo, furMat);
+        leftForearm.castShadow = true;
+        bodyPivot.add(leftForearm);
+
+        const leftShoulderLocal = new THREE.Vector3(0.32, 0.66, 0.08);
+        const leftElbowHint = new THREE.Vector3(0.38, 0.51, 0.24);
 
         // Follow PointLight on Hero to illuminate surrounding fog
         const heroLight = new THREE.PointLight(0x5eead4, 2.5, 10.5, 1.7);
@@ -1665,8 +1810,15 @@
           footL,
           footR,
           cape,
-          armRightPivot,
+          weaponPivot,
+          rightHand,
           swordPivot,
+          lowerGripAnchor,
+          leftHand,
+          leftUpperArm,
+          leftForearm,
+          leftShoulderLocal,
+          leftElbowHint,
           slashPivot,
           slashVfx,
           slashMat,
@@ -2091,7 +2243,7 @@
         } else if (step === 2) {
           // 2nd Hit: Zero anticipation instant backhand diagonal slash + 70% recovery
           playerState.attackDuration = 0.38;
-          hero.slashPivot.rotation.set(0.18, 0, 0.52);
+          hero.slashPivot.rotation.set(0.14, 0, -0.44);
           const fwdX = Math.sin(playerState.facingYaw);
           const fwdZ = Math.cos(playerState.facingYaw);
           playerState.lungeVx = fwdX * 6.5;
@@ -2115,7 +2267,7 @@
           playerState.lungeVz = fwdZ * 7.2;
         }
 
-        AudioFX.playSlash();
+        AudioFX.playSlash(step);
       }
 
       // Actions: Attack (3-Hit Combo + Input Buffer), Dodge, Jump
@@ -2220,11 +2372,13 @@
       const btnAudio = document.getElementById("btn-audio");
       const audioLabel = document.getElementById("audio-label");
       const audioWave = document.getElementById("audio-wave");
+      const audioMuteLine = document.getElementById("audio-mute-line");
       btnAudio.addEventListener("click", () => {
         AudioFX.unlock();
         AudioFX.muted = !AudioFX.muted;
         audioLabel.textContent = AudioFX.muted ? "靜音" : "音效";
-        audioWave.style.opacity = AudioFX.muted ? "0.2" : "1";
+        audioWave.style.opacity = AudioFX.muted ? "0.18" : "1";
+        audioMuteLine.style.display = AudioFX.muted ? "block" : "none";
       });
 
       const helpModal = document.getElementById("help-modal");
@@ -2284,7 +2438,17 @@
       // =========================================================================
       const _vec3A = new THREE.Vector3();
       const _vec3B = new THREE.Vector3();
+      const _vec3C = new THREE.Vector3();
+      const _upVec = new THREE.Vector3(0, 1, 0);
       const _projVec = new THREE.Vector3();
+
+      function alignArmCylinder(mesh, startPos, endPos) {
+        _vec3C.subVectors(endPos, startPos);
+        const len = Math.max(0.02, _vec3C.length());
+        mesh.position.copy(startPos).addScaledVector(_vec3C, 0.5);
+        mesh.scale.y = len;
+        mesh.quaternion.setFromUnitVectors(_upVec, _vec3C.normalize());
+      }
 
       function getCameraRelativeInput() {
         let ix = joyState.moveX;
@@ -2439,6 +2603,7 @@
             playerState.squash = 0.76;
             playerState.earPitchVel -= 7.5; // Ears whip downward/forward on landing
             spawnBurst(playerState.x, 0.06, playerState.z, 0x94a3b8, 5, 2.0, 0.25);
+            AudioFX.playLand();
           }
         }
 
@@ -2472,6 +2637,7 @@
         // Procedural Rabbit Hop & Idle Breathing Animation
         let targetWaistYaw = 0;
         let targetWaistLean = 0;
+        const breath = Math.sin(elapsed * 2.8);
 
         if (speedRatio > 0.05 && playerState.grounded && !playerState.attacking) {
           playerState.walkPhase += dt * (8.5 + speedRatio * 4.5);
@@ -2486,14 +2652,11 @@
             1 + (1 - hop) * 0.06
           );
 
-          hero.footL.position.z = 0.1 + stride * 0.18;
-          hero.footL.position.y = 0.07 + Math.max(0, stride) * 0.09;
-          hero.footR.position.z = 0.1 - stride * 0.18;
-          hero.footR.position.y = 0.07 + Math.max(0, -stride) * 0.09;
+          hero.footL.position.set(0.2, 0.07 + Math.max(0, stride) * 0.09, 0.1 + stride * 0.18);
+          hero.footR.position.set(-0.2, 0.07 + Math.max(0, -stride) * 0.09, 0.1 - stride * 0.18);
           hero.cape.rotation.x = 0.35 + speedRatio * 0.35;
         } else {
           // Idle breathing + mid-air pose
-          const breath = Math.sin(elapsed * 2.8);
           hero.bodyPivot.position.y = 0;
           targetWaistLean = playerState.dodging ? 0.45 : 0;
 
@@ -2501,46 +2664,53 @@
           const sxz = 1 - breath * 0.018;
           hero.bodyPivot.scale.set(sxz, sy, sxz);
 
-          hero.footL.position.set(-0.2, 0.07, 0.1);
-          hero.footR.position.set(0.2, 0.07, 0.1);
+          hero.footL.position.set(0.2, 0.07, 0.1);
+          hero.footR.position.set(-0.2, 0.07, 0.1);
           hero.cape.rotation.x = 0.24 + breath * 0.04;
         }
 
         // =====================================================================
-        // 3-Hit Combo Sword Animation, 3-Phase Easing, Body Lunge & Slash Arc
+        // Weapon Pivot (Right Shoulder) + Two-Handed Guard & 3-Hit Combo Curves
         // =====================================================================
+        let useLeftGrip = true;
+        let leftHandBlendRate = 18;
+        let freeLeftTargetX = 0.36;
+        let freeLeftTargetY = 0.56;
+        let freeLeftTargetZ = -0.14;
+
         if (playerState.attacking) {
           const prevT = playerState.attackTimer / playerState.attackDuration;
           playerState.attackTimer += dt;
           const t = Math.min(1, playerState.attackTimer / playerState.attackDuration);
 
           const step = playerState.comboStep;
-          let armX = -0.3;
-          let armY = 0;
-          let armZ = 0.2;
+          let wpX = -0.15;
+          let wpY = 0;
+          let wpZ = 0;
           let swordX = 1.48;
-          let swordY = 0.1;
+          let swordY = 0;
           let swordZ = -1.35;
           let inHitWindow = false;
           let slashProgress = 0;
 
           if (step === 1) {
-            // 1st Hit: Right-to-Left Horizontal Sweep
+            // 1st Hit: Right (-X) to Left (+X) Horizontal Sweep
             // 20% Anticipation -> 25% EaseOutExpo Slash -> 55% Heavy Recovery
             if (t < 0.2) {
-              const k = t / 0.2;
-              const e = easeInOutQuad(k);
-              armY = THREE.MathUtils.lerp(0.25, -1.7, e);
-              armX = THREE.MathUtils.lerp(-0.1, -0.42, e);
-              armZ = THREE.MathUtils.lerp(0.15, -0.35, e);
-              targetWaistYaw = THREE.MathUtils.lerp(0, -0.45, e);
+              const e = easeInOutQuad(t / 0.2);
+              wpY = THREE.MathUtils.lerp(0.2, -1.65, e);
+              wpX = THREE.MathUtils.lerp(-0.08, -0.36, e);
+              wpZ = THREE.MathUtils.lerp(0.06, -0.32, e);
+              swordX = THREE.MathUtils.lerp(-0.46, 1.48, e);
+              swordZ = THREE.MathUtils.lerp(-0.28, -1.32, e);
+              targetWaistYaw = THREE.MathUtils.lerp(0, -0.48, e);
               targetWaistLean = THREE.MathUtils.lerp(0, -0.14, e);
               hero.bodyPivot.scale.y *= THREE.MathUtils.lerp(1, 0.9, e);
+              useLeftGrip = true;
             } else if (t < 0.45) {
               const k = (t - 0.2) / 0.25;
               const e = easeOutExpo(k);
               if (prevT < 0.2) {
-                // Trigger Lunge Impulse & Slash Arc at start of active swing
                 playerState.lungeVx = fwdX * 7.4;
                 playerState.lungeVz = fwdZ * 7.4;
                 playerState.slashActive = true;
@@ -2548,67 +2718,83 @@
                 hero.slashVfx.visible = true;
                 playerState.earPitchVel -= 5.2;
               }
-              armY = THREE.MathUtils.lerp(-1.7, 1.75, e);
-              armX = -0.38;
-              armZ = THREE.MathUtils.lerp(-0.35, 0.45, e);
-              targetWaistYaw = THREE.MathUtils.lerp(-0.45, 0.58, e);
+              wpY = THREE.MathUtils.lerp(-1.65, 1.72, e);
+              wpX = -0.32;
+              wpZ = THREE.MathUtils.lerp(-0.32, 0.42, e);
+              swordX = 1.48;
+              swordZ = THREE.MathUtils.lerp(-1.32, -1.05, e);
+              targetWaistYaw = THREE.MathUtils.lerp(-0.48, 0.58, e);
               targetWaistLean = THREE.MathUtils.lerp(-0.14, 0.34, e);
+              useLeftGrip = false;
+              freeLeftTargetX = THREE.MathUtils.lerp(0.18, 0.44, e);
+              freeLeftTargetY = 0.56;
+              freeLeftTargetZ = THREE.MathUtils.lerp(0.22, -0.22, e);
               inHitWindow = true;
               slashProgress = e;
             } else {
               const k = (t - 0.45) / 0.55;
               const e = easeInOutQuad(k);
-              armY = THREE.MathUtils.lerp(1.75, 0.3, e);
-              armX = THREE.MathUtils.lerp(-0.38, -0.1, e);
-              armZ = THREE.MathUtils.lerp(0.45, 0.15, e);
+              wpY = THREE.MathUtils.lerp(1.72, 0.26, e);
+              wpX = THREE.MathUtils.lerp(-0.32, -0.08, e);
+              wpZ = THREE.MathUtils.lerp(0.42, 0.06, e);
+              swordX = THREE.MathUtils.lerp(1.48, -0.46, e);
+              swordZ = THREE.MathUtils.lerp(-1.05, -0.28, e);
               targetWaistYaw = THREE.MathUtils.lerp(0.58, 0, e);
               targetWaistLean = THREE.MathUtils.lerp(0.34, 0, e);
+              useLeftGrip = k > 0.32;
+              leftHandBlendRate = 14;
               if (t < 0.54) {
                 inHitWindow = true;
                 slashProgress = 1;
               }
             }
           } else if (step === 2) {
-            // 2nd Hit: Left-to-Right Backhand Diagonal Rising Slash (0% Anticipation!)
+            // 2nd Hit: Left (+X) to Right (-X) Backhand Diagonal Rising Slash (0% Anticipation!)
             // 30% EaseOutExpo Instant Slash -> 70% Heavy Recovery
             if (t < 0.3) {
-              const k = t / 0.3;
-              const e = easeOutExpo(k);
-              armY = THREE.MathUtils.lerp(1.72, -1.6, e);
-              armX = THREE.MathUtils.lerp(-0.05, -0.78, e);
-              armZ = THREE.MathUtils.lerp(0.55, -0.4, e);
-              swordX = 1.45;
-              swordZ = THREE.MathUtils.lerp(1.25, 0.95, e);
+              const e = easeOutExpo(t / 0.3);
+              wpY = THREE.MathUtils.lerp(1.68, -1.58, e);
+              wpX = THREE.MathUtils.lerp(-0.04, -0.72, e);
+              wpZ = THREE.MathUtils.lerp(0.48, -0.38, e);
+              swordX = 1.46;
+              swordZ = THREE.MathUtils.lerp(1.22, 0.92, e);
               targetWaistYaw = THREE.MathUtils.lerp(0.55, -0.52, e);
               targetWaistLean = THREE.MathUtils.lerp(0.28, -0.08, e);
+              useLeftGrip = false;
+              freeLeftTargetX = 0.42;
+              freeLeftTargetY = THREE.MathUtils.lerp(0.54, 0.66, e);
+              freeLeftTargetZ = THREE.MathUtils.lerp(-0.18, 0.14, e);
               inHitWindow = true;
               slashProgress = e;
             } else {
               const k = (t - 0.3) / 0.7;
               const e = easeInOutQuad(k);
-              armY = THREE.MathUtils.lerp(-1.6, 0.15, e);
-              armX = THREE.MathUtils.lerp(-0.78, -0.1, e);
-              armZ = THREE.MathUtils.lerp(-0.4, 0.15, e);
-              swordX = THREE.MathUtils.lerp(1.45, 0.8, e);
-              swordZ = THREE.MathUtils.lerp(0.95, -0.25, e);
+              wpY = THREE.MathUtils.lerp(-1.58, 0.26, e);
+              wpX = THREE.MathUtils.lerp(-0.72, -0.08, e);
+              wpZ = THREE.MathUtils.lerp(-0.38, 0.06, e);
+              swordX = THREE.MathUtils.lerp(1.46, -0.46, e);
+              swordZ = THREE.MathUtils.lerp(0.92, -0.28, e);
               targetWaistYaw = THREE.MathUtils.lerp(-0.52, 0, e);
               targetWaistLean = THREE.MathUtils.lerp(-0.08, 0, e);
+              useLeftGrip = k > 0.28;
+              leftHandBlendRate = 14;
               if (t < 0.38) {
                 inHitWindow = true;
                 slashProgress = 1;
               }
             }
           } else {
-            // 3rd Hit: Small Hop Heavy Overhead Cleave
+            // 3rd Hit: Small Hop Two-Handed Heavy Overhead Cleave
             // 22% Hop & Overhead Windup -> 25% EaseOutExpo Heavy Slam -> 53% Weighty Recovery
+            useLeftGrip = true;
+            leftHandBlendRate = 32;
             if (t < 0.22) {
-              const k = t / 0.22;
-              const e = easeInOutQuad(k);
-              armX = THREE.MathUtils.lerp(-0.2, -2.55, e);
-              armY = THREE.MathUtils.lerp(0.15, 0, e);
-              armZ = -0.18;
-              swordX = THREE.MathUtils.lerp(1.0, 0.65, e);
-              swordZ = 0;
+              const e = easeInOutQuad(t / 0.22);
+              wpX = THREE.MathUtils.lerp(-0.1, -2.35, e);
+              wpY = THREE.MathUtils.lerp(0.24, 0.12, e);
+              wpZ = THREE.MathUtils.lerp(0.06, 0.16, e);
+              swordX = THREE.MathUtils.lerp(-0.46, 0.58, e);
+              swordZ = THREE.MathUtils.lerp(-0.28, 0.12, e);
               targetWaistLean = THREE.MathUtils.lerp(0, -0.26, e);
             } else if (t < 0.47) {
               const k = (t - 0.22) / 0.25;
@@ -2620,11 +2806,11 @@
                 hero.slashVfx.visible = true;
                 playerState.earPitchVel -= 9.0;
               }
-              armX = THREE.MathUtils.lerp(-2.55, 1.05, e);
-              armY = 0.1;
-              armZ = -0.15;
-              swordX = THREE.MathUtils.lerp(0.65, 1.55, e);
-              swordZ = 0;
+              wpX = THREE.MathUtils.lerp(-2.35, 1.05, e);
+              wpY = 0.12;
+              wpZ = 0.16;
+              swordX = THREE.MathUtils.lerp(0.58, 1.48, e);
+              swordZ = 0.08;
               targetWaistLean = THREE.MathUtils.lerp(-0.26, 0.46, e);
               inHitWindow = true;
               slashProgress = e;
@@ -2655,11 +2841,11 @@
             } else {
               const k = (t - 0.47) / 0.53;
               const e = easeInOutQuad(k);
-              armX = THREE.MathUtils.lerp(1.05, 0, e);
-              armY = THREE.MathUtils.lerp(0.1, 0, e);
-              armZ = THREE.MathUtils.lerp(-0.15, 0.1, e);
-              swordX = THREE.MathUtils.lerp(1.55, 0.65, e);
-              swordZ = THREE.MathUtils.lerp(0, -0.25, e);
+              wpX = THREE.MathUtils.lerp(1.05, -0.08, e);
+              wpY = THREE.MathUtils.lerp(0.12, 0.26, e);
+              wpZ = THREE.MathUtils.lerp(0.16, 0.06, e);
+              swordX = THREE.MathUtils.lerp(1.48, -0.46, e);
+              swordZ = THREE.MathUtils.lerp(0.08, -0.28, e);
               targetWaistLean = THREE.MathUtils.lerp(0.46, 0, e);
               if (t < 0.56) {
                 inHitWindow = true;
@@ -2668,17 +2854,20 @@
             }
           }
 
-          hero.armRightPivot.rotation.set(armX, armY, armZ);
+          hero.weaponPivot.rotation.set(wpX, wpY, wpZ);
           hero.swordPivot.rotation.set(swordX, swordY, swordZ);
 
-          // Unfold Crescent Slash Arc along Swing Angle
+          // Unfold Crescent Slash Arc directly in front of the Rabbit along Swing Angle
           if (playerState.slashActive) {
             if (step === 1) {
-              hero.slashVfx.rotation.y = THREE.MathUtils.lerp(-1.15, 1.35, slashProgress);
+              // Right (-X) -> Front (+Z at -PI/2) -> Left (+X)
+              hero.slashVfx.rotation.y = THREE.MathUtils.lerp(-2.65, -0.35, slashProgress);
             } else if (step === 2) {
-              hero.slashVfx.rotation.y = THREE.MathUtils.lerp(1.35, -1.15, slashProgress);
+              // Left (+X) -> Front (+Z at -PI/2) -> Right (-X)
+              hero.slashVfx.rotation.y = THREE.MathUtils.lerp(-0.35, -2.65, slashProgress);
             } else {
-              hero.slashVfx.rotation.y = THREE.MathUtils.lerp(-1.0, 0.95, slashProgress);
+              // Top -> Front (+Z) -> Ground slam
+              hero.slashVfx.rotation.y = THREE.MathUtils.lerp(-2.45, -0.75, slashProgress);
             }
             const arcScale = 0.72 + slashProgress * 0.36;
             hero.slashVfx.scale.set(arcScale, 1, arcScale);
@@ -2715,29 +2904,41 @@
             playerState.comboResetTimer = 0.45;
           }
         } else {
-          // Resting Sword Idle / Run Sway
-          const sway = Math.sin(elapsed * 2.6) * 0.05;
-          hero.armRightPivot.rotation.x = THREE.MathUtils.damp(
-            hero.armRightPivot.rotation.x,
-            sway,
+          // Two-Handed Heavy Greatsword Guard Stance (Idle & Move with Subtle Breathing Bob)
+          const guardBob = breath * 0.045 + Math.sin(playerState.walkPhase) * speedRatio * 0.035;
+          hero.weaponPivot.rotation.x = THREE.MathUtils.damp(
+            hero.weaponPivot.rotation.x,
+            -0.08 + guardBob,
             12,
             dt
           );
-          hero.armRightPivot.rotation.y = THREE.MathUtils.damp(
-            hero.armRightPivot.rotation.y,
-            0,
+          hero.weaponPivot.rotation.y = THREE.MathUtils.damp(
+            hero.weaponPivot.rotation.y,
+            0.26,
             12,
             dt
           );
-          hero.armRightPivot.rotation.z = THREE.MathUtils.damp(
-            hero.armRightPivot.rotation.z,
-            0,
+          hero.weaponPivot.rotation.z = THREE.MathUtils.damp(
+            hero.weaponPivot.rotation.z,
+            0.06,
             12,
             dt
           );
-          hero.swordPivot.rotation.x = THREE.MathUtils.damp(hero.swordPivot.rotation.x, 0.65, 12, dt);
-          hero.swordPivot.rotation.y = THREE.MathUtils.damp(hero.swordPivot.rotation.y, 0.18, 12, dt);
-          hero.swordPivot.rotation.z = THREE.MathUtils.damp(hero.swordPivot.rotation.z, -0.25, 12, dt);
+          hero.swordPivot.rotation.x = THREE.MathUtils.damp(
+            hero.swordPivot.rotation.x,
+            -0.46 + breath * 0.025,
+            12,
+            dt
+          );
+          hero.swordPivot.rotation.y = THREE.MathUtils.damp(hero.swordPivot.rotation.y, 0, 12, dt);
+          hero.swordPivot.rotation.z = THREE.MathUtils.damp(
+            hero.swordPivot.rotation.z,
+            -0.28,
+            12,
+            dt
+          );
+          useLeftGrip = true;
+          leftHandBlendRate = 24;
         }
 
         // Dynamic Slash Arc Rapid 0.15s Fade-Out
@@ -2775,6 +2976,25 @@
         hero.bodyPivot.rotation.x = playerState.waistLean;
         hero.headPivot.rotation.y = -playerState.waistYaw * 0.55;
 
+        // Sync Left Hand onto Lower Hilt Grip (or swing out during 1H slashes) & articulate 2-segment Left Arm
+        hero.bodyPivot.updateMatrixWorld(true);
+        if (useLeftGrip) {
+          hero.lowerGripAnchor.getWorldPosition(_vec3A);
+          hero.bodyPivot.worldToLocal(_vec3A);
+          const blend = 1 - Math.exp(-leftHandBlendRate * dt);
+          hero.leftHand.position.lerp(_vec3A, blend);
+        } else {
+          _vec3A.set(freeLeftTargetX, freeLeftTargetY, freeLeftTargetZ);
+          hero.leftHand.position.lerp(_vec3A, 1 - Math.exp(-16 * dt));
+        }
+        // Compute articulated elbow point clearing the chest
+        _vec3B
+          .copy(hero.leftShoulderLocal)
+          .lerp(hero.leftHand.position, 0.48)
+          .lerp(hero.leftElbowHint, 0.45);
+        alignArmCylinder(hero.leftUpperArm, hero.leftShoulderLocal, _vec3B);
+        alignArmCylinder(hero.leftForearm, _vec3B, hero.leftHand.position);
+
         // Second-Order Spring-Damper Physics for Long Ears (Inertia on lunge/stop!)
         const waistAngularVel = dt > 0.0001 ? (playerState.waistYaw - prevWaistYaw) / dt : 0;
         const targetEarPitch = playerState.grounded
@@ -2806,10 +3026,10 @@
           0.65
         );
 
-        hero.earL.rotation.x = playerState.earPitch;
-        hero.earR.rotation.x = playerState.earPitch * 0.94;
-        hero.earL.rotation.z = 0.14 + playerState.earRoll;
-        hero.earR.rotation.z = -0.14 + playerState.earRoll;
+        hero.earR.rotation.x = playerState.earPitch;
+        hero.earL.rotation.x = playerState.earPitch * 0.94;
+        hero.earR.rotation.z = 0.14 + playerState.earRoll;
+        hero.earL.rotation.z = -0.14 + playerState.earRoll;
       }
 
       function damageEnemy(en, dmg, dx, dz, dist, comboStep = 1) {
@@ -2857,9 +3077,9 @@
 
           spawnBurst(en.root.position.x, 1.05, en.root.position.z, 0xef4444, 18, 7.2, 0.55);
           spawnBurst(en.root.position.x, 1.05, en.root.position.z, 0x1e1b4b, 12, 5.0, 0.5);
-          AudioFX.playHit(true);
+          AudioFX.playHit(true, comboStep);
         } else {
-          AudioFX.playHit(false);
+          AudioFX.playHit(false, comboStep);
         }
       }
 
