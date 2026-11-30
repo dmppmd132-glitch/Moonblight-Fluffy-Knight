@@ -1,0 +1,2635 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>月影遺跡：蝕刃白兔</title>
+    <meta
+      name="description"
+      content="使用純 HTML、CSS 與 Three.js 打造的 iPhone 15 橫向觸控 3D 黑暗奇幻動作遊戲雛形，支援 PWA 與虛擬搖桿戰鬥系統。"
+    />
+    <meta property="og:title" content="月影遺跡：蝕刃白兔" />
+    <meta
+      property="og:description"
+      content="使用純 HTML、CSS 與 Three.js 打造的 iPhone 15 橫向觸控 3D 黑暗奇幻動作遊戲雛形，支援 PWA 與虛擬搖桿戰鬥系統。"
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <!-- PWA & iOS Safari Fullscreen Meta Tags -->
+    <meta name="theme-color" content="#090d17" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="蝕刃白兔" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23090d17'/%3E%3Cpath d='M22 10c-3 0-5 7-4 15 1 5 3 8 5 9-3 3-5 7-5 12 0 7 6 11 14 11s14-4 14-11c0-5-2-9-5-12 2-1 4-4 5-9 1-8-1-15-4-15-3 0-6 7-7 14h-6c-1-7-4-14-7-14z' fill='%23eef2ff'/%3E%3Ccircle cx='26' cy='38' r='2.4' fill='%2322d3ee'/%3E%3Ccircle cx='38' cy='38' r='2.4' fill='%2322d3ee'/%3E%3Cpath d='M48 16l6 4-18 26-5-3z' fill='%2338bdf8'/%3E%3C/svg%3E"
+    />
+
+    <!-- Three.js CDN Import Map -->
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        }
+      }
+    </script>
+
+    <style>
+      :root {
+        --bg-abyss: #090d17;
+        --surface-hud: rgba(11, 16, 28, 0.62);
+        --surface-btn: rgba(15, 22, 38, 0.52);
+        --surface-btn-active: rgba(34, 211, 238, 0.28);
+        --border-subtle: rgba(148, 163, 184, 0.24);
+        --border-cyan: rgba(56, 189, 248, 0.55);
+        --text-primary: #f1f5f9;
+        --text-muted: #94a3b8;
+        --accent-cyan: #38bdf8;
+        --accent-crimson: #ef4444;
+        --safe-top: env(safe-area-inset-top, 12px);
+        --safe-right: env(safe-area-inset-right, 16px);
+        --safe-bottom: env(safe-area-inset-bottom, 16px);
+        --safe-left: env(safe-area-inset-left, 16px);
+      }
+
+      * {
+        box-sizing: border-box;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background-color: var(--bg-abyss);
+        color: var(--text-primary);
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC",
+          "Helvetica Neue", sans-serif;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        touch-action: none;
+        overscroll-behavior: none;
+      }
+
+      #game-container {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        height: 100dvh;
+        overflow: hidden;
+        touch-action: none;
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+      }
+
+      /* Projected Enemy HP Bars */
+      #enemy-hud-layer {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 5;
+        overflow: hidden;
+      }
+
+      .enemy-hp-wrap {
+        position: absolute;
+        width: 64px;
+        transform: translate(-50%, -100%);
+        pointer-events: none;
+        will-change: transform, opacity;
+        transition: opacity 0.12s ease;
+      }
+
+      .enemy-hp-track {
+        width: 100%;
+        height: 6px;
+        background: rgba(9, 13, 23, 0.85);
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 3px;
+        overflow: hidden;
+      }
+
+      .enemy-hp-fill {
+        height: 100%;
+        width: 100%;
+        background: linear-gradient(90deg, #dc2626, #fb7185);
+        transform-origin: left center;
+        transition: width 0.14s ease-out;
+      }
+
+      /* Minimal Top HUD */
+      .hud-top-left {
+        position: fixed;
+        top: max(14px, var(--safe-top));
+        left: max(18px, var(--safe-left));
+        z-index: 20;
+        pointer-events: none;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .hud-title-row {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        font-size: 13px;
+        letter-spacing: 0.04em;
+        color: var(--text-primary);
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+      }
+
+      .hud-game-name {
+        font-weight: 700;
+        font-size: 14px;
+        color: #e2e8f0;
+      }
+
+      .hud-meta-sep {
+        color: #64748b;
+      }
+
+      .hud-kill-count {
+        font-variant-numeric: tabular-nums;
+        font-size: 12px;
+        color: #7dd3fc;
+        font-weight: 600;
+      }
+
+      .player-hp-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .player-hp-track {
+        width: 148px;
+        height: 8px;
+        background: rgba(10, 14, 24, 0.78);
+        border: 1px solid rgba(148, 163, 184, 0.35);
+        border-radius: 4px;
+        overflow: hidden;
+      }
+
+      .player-hp-fill {
+        height: 100%;
+        width: 100%;
+        background: linear-gradient(90deg, #0284c7, #38bdf8);
+        transition: width 0.15s ease-out;
+      }
+
+      .player-hp-text {
+        font-variant-numeric: tabular-nums;
+        font-size: 12px;
+        font-weight: 600;
+        color: #cbd5e1;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+      }
+
+      .hud-top-right {
+        position: fixed;
+        top: max(14px, var(--safe-top));
+        right: max(18px, var(--safe-right));
+        z-index: 25;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .hud-icon-btn {
+        height: 36px;
+        min-width: 36px;
+        padding: 0 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-hud);
+        color: var(--text-primary);
+        font-size: 12px;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        cursor: pointer;
+        white-space: nowrap;
+        touch-action: manipulation;
+        transition: background-color 0.15s ease, transform 0.1s ease;
+      }
+
+      .hud-icon-btn:active {
+        transform: scale(0.95);
+        background: rgba(30, 41, 59, 0.85);
+      }
+
+      .hud-icon-btn svg {
+        width: 15px;
+        height: 15px;
+        flex-shrink: 0;
+      }
+
+      /* Right-half Camera Orbit Touch Zone */
+      #camera-orbit-zone {
+        position: fixed;
+        top: 0;
+        right: 0;
+        width: 56vw;
+        height: 100%;
+        z-index: 10;
+        touch-action: none;
+      }
+
+      /* Bottom-Left Virtual Joystick */
+      #joystick-zone {
+        position: fixed;
+        left: max(22px, var(--safe-left));
+        bottom: max(22px, var(--safe-bottom));
+        width: 150px;
+        height: 150px;
+        z-index: 20;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        touch-action: none;
+      }
+
+      #joystick-base {
+        position: relative;
+        width: 124px;
+        height: 124px;
+        border-radius: 50%;
+        background: rgba(12, 18, 32, 0.44);
+        border: 1.5px solid rgba(148, 163, 184, 0.28);
+        box-shadow: inset 0 0 22px rgba(2, 6, 23, 0.65);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: border-color 0.15s ease;
+      }
+
+      #joystick-zone.active #joystick-base {
+        border-color: rgba(56, 189, 248, 0.6);
+      }
+
+      #joystick-knob {
+        width: 50px;
+        height: 50px;
+        border-radius: 50%;
+        background: radial-gradient(
+          circle at 35% 30%,
+          rgba(125, 211, 252, 0.88),
+          rgba(14, 116, 144, 0.72)
+        );
+        border: 1.5px solid rgba(224, 242, 254, 0.7);
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+        transform: translate3d(0px, 0px, 0);
+        pointer-events: none;
+        will-change: transform;
+      }
+
+      /* Bottom-Right Thumb Action Buttons */
+      .action-cluster {
+        position: fixed;
+        right: max(22px, var(--safe-right));
+        bottom: max(22px, var(--safe-bottom));
+        width: 196px;
+        height: 168px;
+        z-index: 22;
+        pointer-events: none;
+      }
+
+      .action-btn {
+        position: absolute;
+        pointer-events: auto;
+        border-radius: 50%;
+        border: 1.5px solid var(--border-subtle);
+        background: var(--surface-btn);
+        color: var(--text-primary);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        cursor: pointer;
+        touch-action: none;
+        overflow: hidden;
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+        transition: transform 0.08s ease, background-color 0.12s ease, border-color 0.12s ease;
+      }
+
+      .action-btn svg {
+        pointer-events: none;
+      }
+
+      .action-btn span {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        pointer-events: none;
+        line-height: 1;
+      }
+
+      .action-btn.pressed,
+      .action-btn:active {
+        transform: scale(0.91);
+        background: var(--surface-btn-active);
+        border-color: var(--border-cyan);
+      }
+
+      #btn-attack {
+        right: 4px;
+        bottom: 4px;
+        width: 82px;
+        height: 82px;
+        border-color: rgba(56, 189, 248, 0.5);
+        background: rgba(14, 30, 52, 0.62);
+      }
+
+      #btn-attack svg {
+        width: 28px;
+        height: 28px;
+        color: #7dd3fc;
+      }
+
+      #btn-dodge {
+        right: 102px;
+        bottom: 10px;
+        width: 64px;
+        height: 64px;
+      }
+
+      #btn-dodge svg {
+        width: 21px;
+        height: 21px;
+        color: #cbd5e1;
+      }
+
+      #btn-jump {
+        right: 26px;
+        bottom: 102px;
+        width: 64px;
+        height: 64px;
+      }
+
+      #btn-jump svg {
+        width: 21px;
+        height: 21px;
+        color: #cbd5e1;
+      }
+
+      .cooldown-mask {
+        position: absolute;
+        inset: 0;
+        background: rgba(9, 13, 23, 0.72);
+        transform-origin: bottom center;
+        transform: scaleY(0);
+        pointer-events: none;
+      }
+
+      /* Damage / Hit Vignette Flash */
+      #damage-vignette {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 15;
+        opacity: 0;
+        background: radial-gradient(
+          circle at center,
+          transparent 55%,
+          rgba(220, 38, 38, 0.5) 100%
+        );
+        transition: opacity 0.16s ease-out;
+      }
+
+      /* Modals & Overlays */
+      .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 50;
+        background: rgba(6, 9, 17, 0.78);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+
+      .modal-backdrop.open {
+        display: flex;
+      }
+
+      .modal-card {
+        width: 100%;
+        max-width: 380px;
+        background: #0f1524;
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        border-radius: 14px;
+        padding: 20px;
+        color: var(--text-primary);
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+      }
+
+      .modal-card h2 {
+        margin: 0 0 10px 0;
+        font-size: 16px;
+        font-weight: 700;
+        color: #f8fafc;
+      }
+
+      .modal-card p,
+      .modal-card li {
+        margin: 0 0 8px 0;
+        font-size: 13px;
+        line-height: 1.55;
+        color: #cbd5e1;
+      }
+
+      .modal-card ul {
+        margin: 8px 0 14px 0;
+        padding-left: 18px;
+      }
+
+      .modal-close-btn {
+        width: 100%;
+        height: 40px;
+        border-radius: 8px;
+        border: 1px solid rgba(56, 189, 248, 0.45);
+        background: rgba(14, 116, 144, 0.35);
+        color: #f8fafc;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      /* Orientation Hint on Portrait Mobile */
+      #portrait-banner {
+        position: fixed;
+        top: max(58px, calc(var(--safe-top) + 46px));
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 26;
+        background: rgba(15, 22, 38, 0.88);
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        border-radius: 8px;
+        padding: 6px 12px;
+        font-size: 12px;
+        color: #cbd5e1;
+        display: none;
+        align-items: center;
+        gap: 8px;
+        white-space: nowrap;
+      }
+
+      @media (orientation: portrait) and (max-width: 760px) {
+        #portrait-banner.visible {
+          display: flex;
+        }
+      }
+
+      /* Loading Screen */
+      #loading-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 60;
+        background: #090d17;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        transition: opacity 0.35s ease;
+      }
+
+      #loading-overlay.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      .loading-title {
+        font-size: 18px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        color: #e2e8f0;
+      }
+
+      .loading-sub {
+        font-size: 13px;
+        color: #94a3b8;
+      }
+
+      .loading-bar-track {
+        width: 180px;
+        height: 4px;
+        background: rgba(148, 163, 184, 0.2);
+        border-radius: 2px;
+        overflow: hidden;
+      }
+
+      .loading-bar-fill {
+        width: 45%;
+        height: 100%;
+        background: #38bdf8;
+        animation: loadingSlide 1.1s ease-in-out infinite alternate;
+      }
+
+      @keyframes loadingSlide {
+        from {
+          transform: translateX(-20%);
+        }
+        to {
+          transform: translateX(140%);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="game-container"></div>
+    <div id="enemy-hud-layer"></div>
+    <div id="damage-vignette"></div>
+
+    <!-- Top-Left Minimal Status HUD -->
+    <div class="hud-top-left">
+      <div class="hud-title-row">
+        <span class="hud-game-name">月影遺跡：蝕刃白兔</span>
+        <span class="hud-meta-sep">·</span>
+        <span class="hud-kill-count" id="kill-counter">討伐 0</span>
+      </div>
+      <div class="player-hp-row">
+        <div class="player-hp-track">
+          <div class="player-hp-fill" id="player-hp-fill"></div>
+        </div>
+        <span class="player-hp-text" id="player-hp-text">100 / 100</span>
+      </div>
+    </div>
+
+    <!-- Top-Right Compact Controls -->
+    <div class="hud-top-right">
+      <button type="button" class="hud-icon-btn" id="btn-audio" aria-label="切換音效">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M11 5L6 9H2v6h4l5 4V5z" />
+          <path id="audio-wave" d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
+        </svg>
+        <span id="audio-label">音效</span>
+      </button>
+      <button type="button" class="hud-icon-btn" id="btn-pwa-install" style="display: none;">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+        </svg>
+        <span id="pwa-btn-label">安裝</span>
+      </button>
+      <button type="button" class="hud-icon-btn" id="btn-help" aria-label="操作說明">?</button>
+    </div>
+
+    <!-- Subtle Portrait Hint -->
+    <div id="portrait-banner" class="visible">
+      <span>建議橫向握持 iPhone 以獲得最佳視野</span>
+      <button
+        type="button"
+        id="dismiss-portrait"
+        style="background:none;border:none;color:#7dd3fc;font-size:12px;font-weight:600;padding:0;cursor:pointer;"
+      >
+        知道了
+      </button>
+    </div>
+
+    <!-- Right-Half Touch Camera Orbit Surface -->
+    <div id="camera-orbit-zone"></div>
+
+    <!-- Bottom-Left Virtual Movement Joystick -->
+    <div id="joystick-zone" aria-label="虛擬移動搖桿">
+      <div id="joystick-base">
+        <div id="joystick-knob"></div>
+      </div>
+    </div>
+
+    <!-- Bottom-Right Thumb Combat Cluster -->
+    <div class="action-cluster">
+      <button type="button" class="action-btn" id="btn-jump" aria-label="跳躍">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <path d="M12 19V5m0 0l-6 6m6-6l6 6" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>跳躍</span>
+      </button>
+
+      <button type="button" class="action-btn" id="btn-dodge" aria-label="閃避衝刺">
+        <div class="cooldown-mask" id="dodge-cooldown-mask"></div>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <path d="M4 12h13m0 0l-4-4m4 4l-4 4M20 6v12" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>閃避</span>
+      </button>
+
+      <button type="button" class="action-btn" id="btn-attack" aria-label="揮劍攻擊">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+          <path
+            d="M19 5L9 15m0 0l-2.5-2.5M9 15l2.5 2.5M6.5 17.5L4 20"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <path d="M15 4l5 1-1 5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>攻擊</span>
+      </button>
+    </div>
+
+    <!-- Controls / Help Modal -->
+    <div class="modal-backdrop" id="help-modal">
+      <div class="modal-card">
+        <h2>操作與戰鬥指南</h2>
+        <ul>
+          <li><strong>左下角虛擬搖桿</strong>：控制白兔沿著攝影機視角方向移動（電腦支援 WASD / 方向鍵）。</li>
+          <li><strong>右半邊螢幕滑動</strong>：旋轉第三人稱跟隨攝影機視角（電腦支援滑鼠拖曳）。</li>
+          <li><strong>攻擊</strong>：揮動黑暗符文大劍進行橫斬，擊中暗影怪可造成擊退與傷害（電腦：J 或 空白鍵旁點擊）。</li>
+          <li><strong>閃避</strong>：向前快速衝刺並附帶短暫無敵時間（電腦：Shift）。</li>
+          <li><strong>跳躍</strong>：靈巧躍起閃避地面追擊（電腦：Space）。</li>
+        </ul>
+        <button type="button" class="modal-close-btn" id="close-help-modal">繼續戰鬥</button>
+      </div>
+    </div>
+
+    <!-- iOS Safari PWA Install Modal -->
+    <div class="modal-backdrop" id="ios-pwa-modal">
+      <div class="modal-card">
+        <h2>在 iPhone 主畫面全螢幕遊玩</h2>
+        <p>將遊戲加入主畫面後，即可隱藏 Safari 網址列，獲得近似原生 App 的全螢幕體驗：</p>
+        <ul>
+          <li>1. 點擊 Safari 下方工具列的「<strong>分享</strong>」圖示。</li>
+          <li>2. 向下滑動並選擇「<strong>加入主畫面</strong>」。</li>
+          <li>3. 點擊右上角「新增」，從主畫面圖示啟動即可。</li>
+        </ul>
+        <button type="button" class="modal-close-btn" id="close-ios-modal">關閉</button>
+      </div>
+    </div>
+
+    <!-- Initial Loading Screen -->
+    <div id="loading-overlay">
+      <div class="loading-title">月影遺跡：蝕刃白兔</div>
+      <div class="loading-bar-track">
+        <div class="loading-bar-fill"></div>
+      </div>
+      <div class="loading-sub" id="loading-status">正在凝聚月光與遺跡迷霧…</div>
+    </div>
+
+    <script type="module">
+      // =========================================================================
+      // 1. PWA Manifest & Dynamic iOS PNG Apple-Touch-Icon (Zero External Files)
+      // =========================================================================
+      (function setupDynamicPWA() {
+        function drawAppIcon(size) {
+          const c = document.createElement("canvas");
+          c.width = size;
+          c.height = size;
+          const ctx = c.getContext("2d");
+
+          // Abyssal background
+          const grad = ctx.createRadialGradient(
+            size * 0.5,
+            size * 0.42,
+            size * 0.08,
+            size * 0.5,
+            size * 0.5,
+            size * 0.72
+          );
+          grad.addColorStop(0, "#17253e");
+          grad.addColorStop(1, "#090d17");
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, size, size);
+
+          // Moon ring
+          ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+          ctx.lineWidth = size * 0.03;
+          ctx.beginPath();
+          ctx.arc(size * 0.5, size * 0.5, size * 0.36, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Rabbit ears
+          ctx.fillStyle = "#f1f5f9";
+          ctx.beginPath();
+          ctx.ellipse(size * 0.4, size * 0.28, size * 0.06, size * 0.16, -0.15, 0, Math.PI * 2);
+          ctx.ellipse(size * 0.6, size * 0.28, size * 0.06, size * 0.16, 0.15, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Rabbit head
+          ctx.beginPath();
+          ctx.arc(size * 0.5, size * 0.53, size * 0.18, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Glowing cyan eyes
+          ctx.fillStyle = "#22d3ee";
+          ctx.beginPath();
+          ctx.arc(size * 0.43, size * 0.52, size * 0.028, 0, Math.PI * 2);
+          ctx.arc(size * 0.57, size * 0.52, size * 0.028, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Rune sword slash
+          ctx.strokeStyle = "#38bdf8";
+          ctx.lineWidth = size * 0.045;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(size * 0.22, size * 0.78);
+          ctx.lineTo(size * 0.78, size * 0.24);
+          ctx.stroke();
+
+          return c.toDataURL("image/png");
+        }
+
+        try {
+          const icon180 = drawAppIcon(180);
+          const icon192 = drawAppIcon(192);
+          const icon512 = drawAppIcon(512);
+
+          const appleLink = document.createElement("link");
+          appleLink.rel = "apple-touch-icon";
+          appleLink.sizes = "180x180";
+          appleLink.href = icon180;
+          document.head.appendChild(appleLink);
+
+          const manifestObj = {
+            id: "./",
+            name: "月影遺跡：蝕刃白兔",
+            short_name: "蝕刃白兔",
+            description: "3D 黑暗奇幻動作遊戲雛形",
+            start_url: "./",
+            scope: "./",
+            display: "fullscreen",
+            orientation: "landscape",
+            theme_color: "#090d17",
+            background_color: "#090d17",
+            icons: [
+              { src: icon192, sizes: "192x192", type: "image/png", purpose: "any" },
+              { src: icon512, sizes: "512x512", type: "image/png", purpose: "any" },
+            ],
+          };
+          const manifestBlob = new Blob([JSON.stringify(manifestObj)], {
+            type: "application/manifest+json",
+          });
+          const manifestLink = document.createElement("link");
+          manifestLink.rel = "manifest";
+          manifestLink.href = URL.createObjectURL(manifestBlob);
+          document.head.appendChild(manifestLink);
+        } catch (_) {
+          // Safe fallback if canvas data URI is blocked
+        }
+      })();
+
+      // =========================================================================
+      // 2. Load Three.js & RoomEnvironment via CDN (Vite-safe dynamic import)
+      // =========================================================================
+      const THREE_CDN = "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
+      const ROOM_ENV_CDN =
+        "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/environments/RoomEnvironment.js";
+
+      const loadingOverlay = document.getElementById("loading-overlay");
+      const loadingStatus = document.getElementById("loading-status");
+
+      let THREE, RoomEnvironment;
+      try {
+        [THREE, { RoomEnvironment }] = await Promise.all([
+          import(/* @vite-ignore */ THREE_CDN),
+          import(/* @vite-ignore */ ROOM_ENV_CDN),
+        ]);
+      } catch (err) {
+        loadingStatus.textContent = "無法載入 Three.js CDN，請確認網路連線後重新整理。";
+        throw err;
+      }
+
+      // =========================================================================
+      // 3. Software WebGL Guard & Renderer Setup
+      // =========================================================================
+      const isSoftwareGl = (() => {
+        const probe = document.createElement("canvas").getContext("webgl2");
+        if (!probe) return true;
+        const ext = probe.getExtension("WEBGL_debug_renderer_info");
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
+        const gpu = String(probe.getParameter(param));
+        probe.getExtension("WEBGL_lose_context")?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      })();
+
+      const container = document.getElementById("game-container");
+      const renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: "high-performance",
+      });
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.08;
+      // Optimize iPhone 15 Retina: cap pixelRatio at 2 (1 on software WebGL)
+      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = !isSoftwareGl;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      container.appendChild(renderer.domElement);
+
+      renderer.domElement.addEventListener("webglcontextlost", (e) => {
+        e.preventDefault();
+        loadingStatus.textContent = "WebGL 畫面已暫停，正在恢復渲染…";
+        loadingOverlay.classList.remove("hidden");
+      });
+      renderer.domElement.addEventListener("webglcontextrestored", () => {
+        loadingOverlay.classList.add("hidden");
+      });
+
+      // =========================================================================
+      // 4. Scene, Fog, Environment Map & Moonlight Rig
+      // =========================================================================
+      const scene = new THREE.Scene();
+      const FOG_COLOR = 0x090d17;
+      scene.background = new THREE.Color(FOG_COLOR);
+      scene.fog = new THREE.FogExp2(FOG_COLOR, 0.031);
+
+      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+      scene.environmentIntensity = 0.36;
+      pmremGenerator.dispose();
+
+      const camera = new THREE.PerspectiveCamera(
+        56,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        140
+      );
+
+      // Cold Moonlight Key DirectionalLight with shadows
+      const moonLight = new THREE.DirectionalLight(0xaec8ff, 2.25);
+      moonLight.position.set(-16, 26, -14);
+      moonLight.castShadow = !isSoftwareGl;
+      moonLight.shadow.mapSize.set(1024, 1024);
+      moonLight.shadow.camera.near = 2;
+      moonLight.shadow.camera.far = 70;
+      const dShadow = 24;
+      moonLight.shadow.camera.left = -dShadow;
+      moonLight.shadow.camera.right = dShadow;
+      moonLight.shadow.camera.top = dShadow;
+      moonLight.shadow.camera.bottom = -dShadow;
+      moonLight.shadow.bias = -0.0005;
+      moonLight.shadow.normalBias = 0.025;
+      scene.add(moonLight);
+      scene.add(moonLight.target);
+
+      // Cool sky / dark obsidian ground Hemisphere fill
+      const hemiLight = new THREE.HemisphereLight(0x3f5687, 0x100d16, 0.85);
+      scene.add(hemiLight);
+
+      // Subtle low ambient fill
+      const ambientLight = new THREE.AmbientLight(0x192033, 0.35);
+      scene.add(ambientLight);
+
+      // =========================================================================
+      // 5. Procedural Web Audio Synthesizer (Unlocked on First User Gesture)
+      // =========================================================================
+      const AudioFX = {
+        ctx: null,
+        muted: false,
+        unlock() {
+          if (!this.ctx) {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (Ctx) this.ctx = new Ctx();
+          }
+          if (this.ctx && this.ctx.state === "suspended") {
+            this.ctx.resume().catch(() => {});
+          }
+        },
+        playSlash() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          // Filtered noise whoosh + subtle sub chime
+          const bufLen = Math.floor(this.ctx.sampleRate * 0.16);
+          const buf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
+          const data = buf.getChannelData(0);
+          for (let i = 0; i < bufLen; i++) {
+            data[i] = (Math.random() * 2 - 1) * (1 - i / bufLen);
+          }
+          const src = this.ctx.createBufferSource();
+          src.buffer = buf;
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = "bandpass";
+          filter.frequency.setValueAtTime(950, now);
+          filter.frequency.exponentialRampToValueAtTime(260, now + 0.16);
+          const gain = this.ctx.createGain();
+          gain.gain.setValueAtTime(0.24, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+          src.connect(filter).connect(gain).connect(this.ctx.destination);
+          src.start(now);
+        },
+        playHit(isKill = false) {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = isKill ? "sawtooth" : "triangle";
+          osc.frequency.setValueAtTime(isKill ? 240 : 185, now);
+          osc.frequency.exponentialRampToValueAtTime(48, now + (isKill ? 0.24 : 0.12));
+          gain.gain.setValueAtTime(isKill ? 0.3 : 0.22, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + (isKill ? 0.24 : 0.12));
+          osc.connect(gain).connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + (isKill ? 0.25 : 0.13));
+        },
+        playJump() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(190, now);
+          osc.frequency.exponentialRampToValueAtTime(380, now + 0.11);
+          gain.gain.setValueAtTime(0.11, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+          osc.connect(gain).connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.13);
+        },
+        playDodge() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(420, now);
+          osc.frequency.exponentialRampToValueAtTime(130, now + 0.14);
+          gain.gain.setValueAtTime(0.14, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+          osc.connect(gain).connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.16);
+        },
+        playPlayerHurt() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = "square";
+          osc.frequency.setValueAtTime(140, now);
+          osc.frequency.exponentialRampToValueAtTime(62, now + 0.18);
+          gain.gain.setValueAtTime(0.16, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+          osc.connect(gain).connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.2);
+        },
+      };
+
+      // =========================================================================
+      // 6. Procedural Textures & Dark Fantasy Ruins Environment
+      // =========================================================================
+      function createStoneTextures() {
+        const size = 512;
+        const albedoCanvas = document.createElement("canvas");
+        albedoCanvas.width = size;
+        albedoCanvas.height = size;
+        const aCtx = albedoCanvas.getContext("2d");
+
+        const bumpCanvas = document.createElement("canvas");
+        bumpCanvas.width = size;
+        bumpCanvas.height = size;
+        const bCtx = bumpCanvas.getContext("2d");
+
+        // Base slate tone
+        aCtx.fillStyle = "#1d222c";
+        aCtx.fillRect(0, 0, size, size);
+        bCtx.fillStyle = "#909090";
+        bCtx.fillRect(0, 0, size, size);
+
+        // Staggered flagstone tiles
+        const rows = 4;
+        const cols = 4;
+        const cellW = size / cols;
+        const cellH = size / rows;
+
+        for (let r = 0; r < rows; r++) {
+          const offset = (r % 2) * (cellW * 0.5);
+          for (let c = -1; c <= cols; c++) {
+            const x = c * cellW + offset;
+            const y = r * cellH;
+            const shade = 26 + ((r * 7 + c * 13) & 15);
+            aCtx.fillStyle = `rgb(${shade}, ${shade + 4}, ${shade + 12})`;
+            aCtx.fillRect(x + 3, y + 3, cellW - 6, cellH - 6);
+
+            const bVal = 135 + ((r * 11 + c * 5) % 45);
+            bCtx.fillStyle = `rgb(${bVal}, ${bVal}, ${bVal})`;
+            bCtx.fillRect(x + 3, y + 3, cellW - 6, cellH - 6);
+
+            // Dark mortar seams
+            aCtx.strokeStyle = "#0b0e14";
+            aCtx.lineWidth = 4;
+            aCtx.strokeRect(x, y, cellW, cellH);
+
+            bCtx.strokeStyle = "#222222";
+            bCtx.lineWidth = 5;
+            bCtx.strokeRect(x, y, cellW, cellH);
+          }
+        }
+
+        // Procedural weathered stone grain noise
+        const aImg = aCtx.getImageData(0, 0, size, size);
+        const bImg = bCtx.getImageData(0, 0, size, size);
+        for (let i = 0; i < aImg.data.length; i += 4) {
+          const n = (Math.random() - 0.5) * 20;
+          aImg.data[i] = Math.max(0, Math.min(255, aImg.data[i] + n));
+          aImg.data[i + 1] = Math.max(0, Math.min(255, aImg.data[i + 1] + n));
+          aImg.data[i + 2] = Math.max(0, Math.min(255, aImg.data[i + 2] + n + 2));
+
+          const bn = (Math.random() - 0.5) * 42;
+          bImg.data[i] = Math.max(0, Math.min(255, bImg.data[i] + bn));
+          bImg.data[i + 1] = bImg.data[i];
+          bImg.data[i + 2] = bImg.data[i];
+        }
+        aCtx.putImageData(aImg, 0, 0);
+        bCtx.putImageData(bImg, 0, 0);
+
+        const maxAniso = renderer.capabilities.getMaxAnisotropy();
+
+        const map = new THREE.CanvasTexture(albedoCanvas);
+        map.colorSpace = THREE.SRGBColorSpace;
+        map.wrapS = THREE.RepeatWrapping;
+        map.wrapT = THREE.RepeatWrapping;
+        map.repeat.set(16, 16);
+        map.anisotropy = maxAniso;
+
+        const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+        bumpMap.wrapS = THREE.RepeatWrapping;
+        bumpMap.wrapT = THREE.RepeatWrapping;
+        bumpMap.repeat.set(16, 16);
+        bumpMap.anisotropy = maxAniso;
+
+        return { map, bumpMap };
+      }
+
+      const stoneTextures = createStoneTextures();
+      const groundMat = new THREE.MeshStandardMaterial({
+        map: stoneTextures.map,
+        bumpMap: stoneTextures.bumpMap,
+        bumpScale: 0.08,
+        roughness: 0.88,
+        metalness: 0.08,
+      });
+
+      const ground = new THREE.Mesh(new THREE.CircleGeometry(55, 64), groundMat);
+      ground.rotation.x = -Math.PI / 2;
+      ground.receiveShadow = true;
+      scene.add(ground);
+
+      // Central Ancient Runic Altar Ring (prevent Z-fighting with Y=0.02 + polygonOffset)
+      const altarRingMat = new THREE.MeshStandardMaterial({
+        color: 0x222938,
+        roughness: 0.72,
+        metalness: 0.22,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      const altarOuter = new THREE.Mesh(new THREE.RingGeometry(4.2, 5.2, 48), altarRingMat);
+      altarOuter.rotation.x = -Math.PI / 2;
+      altarOuter.position.y = 0.02;
+      altarOuter.receiveShadow = true;
+      scene.add(altarOuter);
+
+      const runeGlowMat = new THREE.MeshStandardMaterial({
+        color: 0x164e63,
+        emissive: 0x22d3ee,
+        emissiveIntensity: 0.9,
+        roughness: 0.4,
+        metalness: 0.2,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
+      const runeRing = new THREE.Mesh(new THREE.RingGeometry(4.62, 4.74, 48), runeGlowMat);
+      runeRing.rotation.x = -Math.PI / 2;
+      runeRing.position.y = 0.025;
+      scene.add(runeRing);
+
+      // Obstacle Colliders for Ruins Pillars
+      const worldObstacles = [];
+
+      const pillarStoneMat = new THREE.MeshStandardMaterial({
+        color: 0x2a3140,
+        bumpMap: stoneTextures.bumpMap,
+        bumpScale: 0.05,
+        roughness: 0.86,
+        metalness: 0.1,
+      });
+      const pillarTrimMat = new THREE.MeshStandardMaterial({
+        color: 0x1c222e,
+        roughness: 0.55,
+        metalness: 0.38,
+      });
+      const crystalMat = new THREE.MeshStandardMaterial({
+        color: 0x7dd3fc,
+        emissive: 0x0ea5e9,
+        emissiveIntensity: 1.85,
+        roughness: 0.18,
+        metalness: 0.25,
+      });
+
+      function createAncientPillar(x, z, height = 4.6, broken = false, withCrystal = false) {
+        const group = new THREE.Group();
+        group.position.set(x, 0, z);
+
+        // 1. Stepped Plinth Base
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.45, 1.75), pillarTrimMat);
+        plinth.position.y = 0.225;
+        plinth.castShadow = true;
+        plinth.receiveShadow = true;
+        group.add(plinth);
+
+        // 2. Sub-base molding
+        const subBase = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.78, 0.35, 8), pillarStoneMat);
+        subBase.position.y = 0.62;
+        subBase.castShadow = true;
+        subBase.receiveShadow = true;
+        group.add(subBase);
+
+        // 3. Fluted Octagonal Shaft
+        const shaftH = broken ? height * 0.65 : height;
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.58, shaftH, 8), pillarStoneMat);
+        shaft.position.y = 0.78 + shaftH * 0.5;
+        if (broken) shaft.rotation.z = 0.06;
+        shaft.castShadow = true;
+        shaft.receiveShadow = true;
+        group.add(shaft);
+
+        // 4. Capital or Jagged Fracture
+        if (!broken) {
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.42, 1.5), pillarTrimMat);
+          cap.position.y = 0.78 + shaftH + 0.21;
+          cap.castShadow = true;
+          cap.receiveShadow = true;
+          group.add(cap);
+        } else {
+          const shard = new THREE.Mesh(new THREE.ConeGeometry(0.5, 0.9, 6), pillarStoneMat);
+          shard.position.set(-0.08, 0.78 + shaftH + 0.32, 0);
+          shard.rotation.z = 0.22;
+          shard.castShadow = true;
+          group.add(shard);
+        }
+
+        // 5. Optional Moonlit Crystal Cluster on plinth
+        if (withCrystal) {
+          const c1 = new THREE.Mesh(new THREE.CylinderGeometry(0, 0.16, 0.85, 6), crystalMat);
+          c1.position.set(0.65, 0.68, 0.55);
+          c1.rotation.set(0.25, 0.4, -0.3);
+          group.add(c1);
+
+          const c2 = new THREE.Mesh(new THREE.CylinderGeometry(0, 0.11, 0.55, 6), crystalMat);
+          c2.position.set(0.45, 0.55, 0.72);
+          c2.rotation.set(0.45, 0.1, -0.15);
+          group.add(c2);
+        }
+
+        scene.add(group);
+        worldObstacles.push({ x, z, radius: 1.05 });
+        return group;
+      }
+
+      // Inner Ring Pillars (Arena landmarks)
+      const pillarConfigs = [
+        { x: -9.5, z: -8.5, h: 5.2, broken: false, crystal: true },
+        { x: 9.5, z: -8.5, h: 4.4, broken: true, crystal: false },
+        { x: -11.0, z: 4.5, h: 4.9, broken: true, crystal: false },
+        { x: 10.5, z: 5.5, h: 5.3, broken: false, crystal: true },
+        { x: -4.2, z: -13.0, h: 5.0, broken: false, crystal: false },
+        { x: 4.8, z: 12.8, h: 4.2, broken: true, crystal: true },
+        { x: -14.5, z: -3.2, h: 5.6, broken: false, crystal: false },
+        { x: 14.8, z: -2.0, h: 4.7, broken: true, crystal: false },
+      ];
+      pillarConfigs.forEach((p) => createAncientPillar(p.x, p.z, p.h, p.broken, p.crystal));
+
+      // Moonlit Crystal Clusters + Accent PointLights
+      function createCrystalCluster(x, z, scale = 1, addLight = false) {
+        const grp = new THREE.Group();
+        grp.position.set(x, 0, z);
+
+        const rockBase = new THREE.Mesh(new THREE.DodecahedronGeometry(0.65 * scale, 0), pillarTrimMat);
+        rockBase.scale.set(1.2, 0.55, 1.1);
+        rockBase.position.y = 0.2 * scale;
+        rockBase.castShadow = true;
+        rockBase.receiveShadow = true;
+        grp.add(rockBase);
+
+        const spikes = [
+          { rx: 0.12, rz: -0.18, h: 1.55, r: 0.22, ox: 0, oz: 0 },
+          { rx: -0.35, rz: 0.22, h: 1.05, r: 0.16, ox: -0.22, oz: 0.18 },
+          { rx: 0.3, rz: 0.35, h: 0.9, r: 0.14, ox: 0.24, oz: 0.15 },
+        ];
+        spikes.forEach((s) => {
+          const cry = new THREE.Mesh(
+            new THREE.CylinderGeometry(0, s.r * scale, s.h * scale, 6),
+            crystalMat
+          );
+          cry.position.set(s.ox * scale, (0.35 + s.h * 0.45) * scale, s.oz * scale);
+          cry.rotation.set(s.rx, 0, s.rz);
+          grp.add(cry);
+        });
+
+        if (addLight) {
+          const pLight = new THREE.PointLight(0x38bdf8, 1.8, 11, 2);
+          pLight.position.set(0, 1.4 * scale, 0);
+          grp.add(pLight);
+        }
+
+        scene.add(grp);
+        worldObstacles.push({ x, z, radius: 0.72 * scale });
+      }
+
+      createCrystalCluster(-6.8, 8.6, 1.15, true);
+      createCrystalCluster(7.4, -4.5, 1.05, true);
+      createCrystalCluster(-1.8, -10.5, 0.9, false);
+      createCrystalCluster(12.2, 9.5, 1.25, false);
+
+      // Outer Monolith Perimeter (Natural horizon silhouettes fading into FogExp2)
+      const monolithGeo = new THREE.BoxGeometry(2.2, 9.5, 1.8);
+      const monolithInst = new THREE.InstancedMesh(monolithGeo, pillarStoneMat, 22);
+      const dummyObj = new THREE.Object3D();
+      for (let i = 0; i < 22; i++) {
+        const ang = (i / 22) * Math.PI * 2 + (i % 3) * 0.08;
+        const rad = 24 + (i % 4) * 3.5;
+        const hScale = 0.75 + (i % 5) * 0.22;
+        dummyObj.position.set(Math.cos(ang) * rad, (9.5 * hScale) * 0.42, Math.sin(ang) * rad);
+        dummyObj.rotation.set(((i % 3) - 1) * 0.08, ang + 0.4, ((i % 2) - 0.5) * 0.09);
+        dummyObj.scale.set(0.8 + (i % 3) * 0.25, hScale, 0.8 + (i % 2) * 0.3);
+        dummyObj.updateMatrix();
+        monolithInst.setMatrixAt(i, dummyObj.matrix);
+      }
+      monolithInst.computeBoundingSphere();
+      scene.add(monolithInst);
+
+      // Ambient Floating Moonlight Dust Motes
+      const moteCount = 160;
+      const motePos = new Float32Array(moteCount * 3);
+      for (let i = 0; i < moteCount; i++) {
+        motePos[i * 3] = (Math.random() - 0.5) * 42;
+        motePos[i * 3 + 1] = 0.3 + Math.random() * 6.5;
+        motePos[i * 3 + 2] = (Math.random() - 0.5) * 42;
+      }
+      const moteGeo = new THREE.BufferGeometry();
+      moteGeo.setAttribute("position", new THREE.BufferAttribute(motePos, 3));
+      const moteMat = new THREE.PointsMaterial({
+        color: 0x93c5fd,
+        size: 0.09,
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+      });
+      const dustMotes = new THREE.Points(moteGeo, moteMat);
+      scene.add(dustMotes);
+
+      // =========================================================================
+      // 7. Procedural "Sword-Wielding Rabbit" Hero (Composite THREE.Group)
+      // =========================================================================
+      function createRabbitHero() {
+        const root = new THREE.Group();
+        const bodyPivot = new THREE.Group();
+        root.add(bodyPivot);
+
+        const furMat = new THREE.MeshStandardMaterial({
+          color: 0xf4f5f9,
+          roughness: 0.82,
+          metalness: 0.02,
+        });
+        const innerEarMat = new THREE.MeshStandardMaterial({
+          color: 0xf0a8bc,
+          roughness: 0.72,
+          metalness: 0.02,
+        });
+        const cloakMat = new THREE.MeshStandardMaterial({
+          color: 0x2d1832,
+          roughness: 0.86,
+          metalness: 0.08,
+          side: THREE.DoubleSide,
+        });
+        const eyeMat = new THREE.MeshStandardMaterial({
+          color: 0xe0f2fe,
+          emissive: 0x38bdf8,
+          emissiveIntensity: 1.9,
+          roughness: 0.15,
+          metalness: 0.1,
+        });
+        const noseMat = new THREE.MeshStandardMaterial({
+          color: 0xf472b6,
+          roughness: 0.5,
+          metalness: 0.05,
+        });
+
+        // 1. Plump Body
+        const torso = new THREE.Mesh(new THREE.SphereGeometry(0.4, 20, 16), furMat);
+        torso.scale.set(0.96, 1.12, 0.9);
+        torso.position.y = 0.52;
+        torso.castShadow = true;
+        torso.receiveShadow = true;
+        bodyPivot.add(torso);
+
+        // 2. Dark Fantasy Mantle Collar & Trailing Cape
+        const collar = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.3, 0.42, 0.2, 16, 1, true),
+          cloakMat
+        );
+        collar.position.y = 0.74;
+        collar.castShadow = true;
+        bodyPivot.add(collar);
+
+        const cape = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.48, 0.05), cloakMat);
+        cape.position.set(0, 0.52, -0.34);
+        cape.rotation.x = 0.26;
+        cape.castShadow = true;
+        bodyPivot.add(cape);
+
+        // 3. Round Cotton Tail
+        const tail = new THREE.Mesh(new THREE.SphereGeometry(0.15, 14, 12), furMat);
+        tail.position.set(0, 0.34, -0.38);
+        tail.castShadow = true;
+        bodyPivot.add(tail);
+
+        // 4. Feet (Left & Right)
+        const footGeo = new THREE.SphereGeometry(0.12, 12, 10);
+        const footL = new THREE.Mesh(footGeo, furMat);
+        footL.scale.set(0.85, 0.58, 1.38);
+        footL.position.set(-0.2, 0.07, 0.1);
+        footL.castShadow = true;
+        bodyPivot.add(footL);
+
+        const footR = new THREE.Mesh(footGeo, furMat);
+        footR.scale.set(0.85, 0.58, 1.38);
+        footR.position.set(0.2, 0.07, 0.1);
+        footR.castShadow = true;
+        bodyPivot.add(footR);
+
+        // 5. Head Pivot
+        const headPivot = new THREE.Group();
+        headPivot.position.set(0, 0.98, 0.05);
+        bodyPivot.add(headPivot);
+
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 20, 16), furMat);
+        head.scale.set(1.06, 0.96, 0.98);
+        head.castShadow = true;
+        headPivot.add(head);
+
+        // Muzzle & Nose
+        const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), furMat);
+        muzzle.scale.set(1.25, 0.85, 0.85);
+        muzzle.position.set(0, -0.05, 0.28);
+        headPivot.add(muzzle);
+
+        const nose = new THREE.Mesh(new THREE.SphereGeometry(0.04, 10, 8), noseMat);
+        nose.position.set(0, -0.02, 0.36);
+        headPivot.add(nose);
+
+        // Glowing Eyes
+        const eyeGeo = new THREE.SphereGeometry(0.052, 12, 10);
+        const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
+        eyeL.position.set(-0.14, 0.05, 0.27);
+        headPivot.add(eyeL);
+
+        const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
+        eyeR.position.set(0.14, 0.05, 0.27);
+        headPivot.add(eyeR);
+
+        // 6. Articulated Long Ears
+        function makeEar(side) {
+          const earPivot = new THREE.Group();
+          earPivot.position.set(side * 0.15, 0.24, -0.02);
+
+          const outer = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.055, 0.088, 0.54, 12),
+            furMat
+          );
+          outer.position.y = 0.27;
+          outer.scale.set(1, 1, 0.68);
+          outer.castShadow = true;
+          earPivot.add(outer);
+
+          const tip = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), furMat);
+          tip.position.y = 0.54;
+          tip.scale.set(1, 1, 0.68);
+          earPivot.add(tip);
+
+          const inner = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.032, 0.05, 0.42, 10),
+            innerEarMat
+          );
+          inner.position.set(0, 0.26, 0.026);
+          inner.scale.set(1, 1, 0.45);
+          earPivot.add(inner);
+
+          earPivot.rotation.z = -side * 0.14;
+          earPivot.rotation.x = -0.08;
+          headPivot.add(earPivot);
+          return earPivot;
+        }
+        const earL = makeEar(-1);
+        const earR = makeEar(1);
+
+        // 7. Left Arm
+        const armL = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.085, 0.34, 10), furMat);
+        armL.position.set(-0.36, 0.56, 0.08);
+        armL.rotation.set(0.35, 0, 0.45);
+        armL.castShadow = true;
+        bodyPivot.add(armL);
+
+        // 8. Right Arm + Dark Rune Greatsword (longer than body!)
+        const armRightPivot = new THREE.Group();
+        armRightPivot.position.set(0.36, 0.64, 0.06);
+        bodyPivot.add(armRightPivot);
+
+        const armR = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.088, 0.36, 10), furMat);
+        armR.position.set(0.06, -0.1, 0.12);
+        armR.rotation.set(0.85, 0, -0.22);
+        armR.castShadow = true;
+        armRightPivot.add(armR);
+
+        // Sword Group attached to right paw
+        const swordPivot = new THREE.Group();
+        swordPivot.position.set(0.08, -0.18, 0.26);
+        // Default resting carry pose: angled back-right ready to slash
+        swordPivot.rotation.set(0.65, 0.18, -0.25);
+        armRightPivot.add(swordPivot);
+
+        const darkMetalMat = new THREE.MeshStandardMaterial({
+          color: 0x1b202b,
+          metalness: 0.9,
+          roughness: 0.26,
+        });
+        const hiltLeatherMat = new THREE.MeshStandardMaterial({
+          color: 0x1c1714,
+          roughness: 0.85,
+          metalness: 0.08,
+        });
+        const bladeSteelMat = new THREE.MeshStandardMaterial({
+          color: 0x252d3d,
+          metalness: 0.94,
+          roughness: 0.2,
+        });
+        const bladeRuneMat = new THREE.MeshStandardMaterial({
+          color: 0x67e8f9,
+          emissive: 0x06b6d4,
+          emissiveIntensity: 2.35,
+          roughness: 0.2,
+          metalness: 0.1,
+        });
+
+        // Pommel
+        const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.068, 0), darkMetalMat);
+        pommel.position.y = -0.24;
+        swordPivot.add(pommel);
+
+        // Hilt
+        const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.34, 10), hiltLeatherMat);
+        hilt.position.y = -0.05;
+        swordPivot.add(hilt);
+
+        // Gothic Crossguard
+        const guard = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.065, 0.085), darkMetalMat);
+        guard.position.y = 0.14;
+        guard.castShadow = true;
+        swordPivot.add(guard);
+
+        // Extruded Beveled Greatsword Blade (length 1.48m -> total sword ~1.82m, longer than rabbit!)
+        const bladeShape = new THREE.Shape();
+        bladeShape.moveTo(-0.088, 0);
+        bladeShape.lineTo(0.088, 0);
+        bladeShape.lineTo(0.062, 1.24);
+        bladeShape.lineTo(0, 1.48);
+        bladeShape.lineTo(-0.062, 1.24);
+        bladeShape.closePath();
+
+        const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
+          depth: 0.024,
+          bevelEnabled: true,
+          bevelThickness: 0.012,
+          bevelSize: 0.012,
+          bevelSegments: 2,
+        });
+        bladeGeo.translate(0, 0, -0.012);
+        const blade = new THREE.Mesh(bladeGeo, bladeSteelMat);
+        blade.position.y = 0.17;
+        blade.castShadow = true;
+        swordPivot.add(blade);
+
+        // Glowing Cyan Rune Fuller along the blade spine
+        const runeStrip = new THREE.Mesh(new THREE.BoxGeometry(0.024, 1.1, 0.054), bladeRuneMat);
+        runeStrip.position.y = 0.78;
+        swordPivot.add(runeStrip);
+
+        // Follow PointLight on Hero to illuminate surrounding fog
+        const heroLight = new THREE.PointLight(0x5eead4, 2.5, 10.5, 1.7);
+        heroLight.position.set(0, 1.4, 0.35);
+        root.add(heroLight);
+
+        // Soft Contact Shadow beneath Rabbit
+        const contactShadow = new THREE.Mesh(
+          new THREE.CircleGeometry(0.48, 24),
+          new THREE.MeshBasicMaterial({
+            color: 0x020409,
+            transparent: true,
+            opacity: 0.48,
+            depthWrite: false,
+          })
+        );
+        contactShadow.rotation.x = -Math.PI / 2;
+        contactShadow.position.y = 0.015;
+        root.add(contactShadow);
+
+        // Sword Slash Arc VFX (hidden until attack)
+        const slashGeo = new THREE.RingGeometry(0.85, 2.05, 32, 1, -Math.PI * 0.45, Math.PI * 0.9);
+        const slashMat = new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const slashVfx = new THREE.Mesh(slashGeo, slashMat);
+        slashVfx.rotation.x = -Math.PI / 2;
+        slashVfx.position.set(0, 0.72, 0.18);
+        slashVfx.visible = false;
+        root.add(slashVfx);
+
+        scene.add(root);
+
+        return {
+          root,
+          bodyPivot,
+          headPivot,
+          earL,
+          earR,
+          footL,
+          footR,
+          cape,
+          armRightPivot,
+          swordPivot,
+          slashVfx,
+          slashMat,
+          contactShadow,
+          heroLight,
+        };
+      }
+
+      const hero = createRabbitHero();
+
+      // =========================================================================
+      // 8. Particle VFX System (Hit Sparks, Dodge Trails, Death Shards)
+      // =========================================================================
+      const particles = [];
+      const particleGeo = new THREE.OctahedronGeometry(0.08, 0);
+
+      function spawnBurst(x, y, z, colorHex, count = 12, speed = 5.5, life = 0.45) {
+        for (let i = 0; i < count; i++) {
+          const mat = new THREE.MeshBasicMaterial({
+            color: colorHex,
+            transparent: true,
+            opacity: 1,
+          });
+          const mesh = new THREE.Mesh(particleGeo, mat);
+          mesh.position.set(x, y, z);
+          const theta = Math.random() * Math.PI * 2;
+          const up = 0.35 + Math.random() * 0.9;
+          const spd = speed * (0.45 + Math.random() * 0.75);
+          scene.add(mesh);
+          particles.push({
+            mesh,
+            vx: Math.cos(theta) * spd,
+            vy: up * spd * 0.75,
+            vz: Math.sin(theta) * spd,
+            life,
+            maxLife: life,
+            gravity: 11,
+          });
+        }
+      }
+
+      function updateParticles(dt) {
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i];
+          p.life -= dt;
+          if (p.life <= 0) {
+            scene.remove(p.mesh);
+            p.mesh.material.dispose();
+            particles.splice(i, 1);
+            continue;
+          }
+          p.vy -= p.gravity * dt;
+          p.mesh.position.x += p.vx * dt;
+          p.mesh.position.y = Math.max(0.04, p.mesh.position.y + p.vy * dt);
+          p.mesh.position.z += p.vz * dt;
+          p.mesh.rotation.x += 7 * dt;
+          p.mesh.rotation.y += 6 * dt;
+          const t = p.life / p.maxLife;
+          p.mesh.scale.setScalar(t);
+          p.mesh.material.opacity = t;
+        }
+      }
+
+      // =========================================================================
+      // 9. Dark Eclipse Shadow Fiend Enemies (3 Active Monsters + Respawn)
+      // =========================================================================
+      const enemyHudLayer = document.getElementById("enemy-hud-layer");
+      const enemies = [];
+
+      function createShadowFiend(spawnX, spawnZ) {
+        const root = new THREE.Group();
+        root.position.set(spawnX, 0, spawnZ);
+
+        const bodyPivot = new THREE.Group();
+        bodyPivot.position.y = 1.05;
+        root.add(bodyPivot);
+
+        // Cloneable materials per enemy for independent white hit-flash
+        const armorMat = new THREE.MeshStandardMaterial({
+          color: 0x11121a,
+          roughness: 0.35,
+          metalness: 0.75,
+        });
+        const spikeMat = new THREE.MeshStandardMaterial({
+          color: 0x1c192b,
+          roughness: 0.25,
+          metalness: 0.88,
+        });
+        const eyeMat = new THREE.MeshStandardMaterial({
+          color: 0xff3b5c,
+          emissive: 0xff1133,
+          emissiveIntensity: 3.1,
+          roughness: 0.15,
+        });
+
+        const flashableMeshes = [];
+
+        // 1. Armored Core Sphere/Icosahedron
+        const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.48, 1), armorMat);
+        core.castShadow = true;
+        bodyPivot.add(core);
+        flashableMeshes.push(core);
+
+        // 2. Gothic Spikes (Crown & Shoulders)
+        const spikeGeo = new THREE.ConeGeometry(0.11, 0.52, 5);
+        const spikeDirs = [
+          [0, 0.56, 0, 0, 0],
+          [-0.44, 0.34, 0, 0, 0.85],
+          [0.44, 0.34, 0, 0, -0.85],
+          [0, 0.34, -0.44, -0.85, 0],
+          [-0.36, -0.1, -0.25, -0.4, 1.15],
+          [0.36, -0.1, -0.25, -0.4, -1.15],
+        ];
+        spikeDirs.forEach(([px, py, pz, rx, rz]) => {
+          const sp = new THREE.Mesh(spikeGeo, spikeMat);
+          sp.position.set(px, py, pz);
+          sp.rotation.set(rx, 0, rz);
+          sp.castShadow = true;
+          bodyPivot.add(sp);
+          flashableMeshes.push(sp);
+        });
+
+        // 3. Orbiting Shadow Mantle Shards
+        const mantlePivot = new THREE.Group();
+        bodyPivot.add(mantlePivot);
+        const shardGeo = new THREE.ConeGeometry(0.14, 0.65, 4);
+        for (let i = 0; i < 4; i++) {
+          const ang = (i / 4) * Math.PI * 2;
+          const shard = new THREE.Mesh(shardGeo, armorMat);
+          shard.position.set(Math.cos(ang) * 0.52, -0.42, Math.sin(ang) * 0.52);
+          shard.rotation.x = Math.PI;
+          mantlePivot.add(shard);
+          flashableMeshes.push(shard);
+        }
+
+        // 4. Piercing Crimson Eyes
+        const eyeGeo = new THREE.SphereGeometry(0.068, 10, 8);
+        const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
+        eyeL.position.set(-0.16, 0.08, 0.41);
+        bodyPivot.add(eyeL);
+
+        const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
+        eyeR.position.set(0.16, 0.08, 0.41);
+        bodyPivot.add(eyeR);
+
+        // 5. Subtle Crimson Ground Ring
+        const auraRing = new THREE.Mesh(
+          new THREE.RingGeometry(0.48, 0.62, 24),
+          new THREE.MeshBasicMaterial({
+            color: 0xdc2626,
+            transparent: true,
+            opacity: 0.32,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          })
+        );
+        auraRing.rotation.x = -Math.PI / 2;
+        auraRing.position.y = 0.022;
+        root.add(auraRing);
+
+        scene.add(root);
+
+        // Overhead DOM HP Bar
+        const hpWrap = document.createElement("div");
+        hpWrap.className = "enemy-hp-wrap";
+        hpWrap.innerHTML = `<div class="enemy-hp-track"><div class="enemy-hp-fill"></div></div>`;
+        enemyHudLayer.appendChild(hpWrap);
+        const hpFill = hpWrap.querySelector(".enemy-hp-fill");
+
+        return {
+          root,
+          bodyPivot,
+          mantlePivot,
+          armorMat,
+          spikeMat,
+          eyeMat,
+          auraRing,
+          flashableMeshes,
+          hpWrap,
+          hpFill,
+          hp: 100,
+          maxHp: 100,
+          alive: true,
+          respawnTimer: 0,
+          flashTimer: 0,
+          vx: 0,
+          vz: 0,
+          phase: Math.random() * Math.PI * 2,
+          attackCooldown: 1.2 + Math.random() * 0.8,
+          telegraphTimer: 0,
+        };
+      }
+
+      const initialSpawns = [
+        [-6.2, -6.5],
+        [7.2, -5.8],
+        [0.4, -10.5],
+      ];
+      initialSpawns.forEach(([sx, sz]) => enemies.push(createShadowFiend(sx, sz)));
+
+      // =========================================================================
+      // 10. Game State, Input Tracking (Multi-Touch PointerId + Keyboard)
+      // =========================================================================
+      const playerState = {
+        hp: 100,
+        maxHp: 100,
+        kills: 0,
+        x: 0,
+        y: 0,
+        z: 4.5,
+        vy: 0,
+        grounded: true,
+        facingYaw: Math.PI, // Facing north (-Z) toward ruins & enemies
+        walkPhase: 0,
+        squash: 1,
+        // Attack state
+        attacking: false,
+        attackTimer: 0,
+        attackDuration: 0.34,
+        attackHitSet: new Set(),
+        // Dodge state
+        dodging: false,
+        dodgeTimer: 0,
+        dodgeDuration: 0.22,
+        dodgeCooldown: 0,
+        dodgeMaxCooldown: 0.95,
+        dodgeDirX: 0,
+        dodgeDirZ: -1,
+        invulnTimer: 0,
+      };
+
+      const cameraState = {
+        yaw: 0,
+        pitch: 0.42,
+        distance: 6.4,
+        targetX: 0,
+        targetY: 0.9,
+        targetZ: 4.5,
+        shake: 0,
+      };
+
+      // HUD DOM References
+      const playerHpFill = document.getElementById("player-hp-fill");
+      const playerHpText = document.getElementById("player-hp-text");
+      const killCounterEl = document.getElementById("kill-counter");
+      const dodgeCooldownMask = document.getElementById("dodge-cooldown-mask");
+      const damageVignette = document.getElementById("damage-vignette");
+
+      function updatePlayerHud() {
+        const pct = Math.max(0, Math.min(100, (playerState.hp / playerState.maxHp) * 100));
+        playerHpFill.style.width = `${pct}%`;
+        playerHpText.textContent = `${Math.ceil(playerState.hp)} / ${playerState.maxHp}`;
+        killCounterEl.textContent = `討伐 ${playerState.kills}`;
+      }
+      updatePlayerHud();
+
+      // Multi-Touch Input State
+      const joyState = {
+        pointerId: null,
+        centerX: 0,
+        centerY: 0,
+        maxRadius: 44,
+        moveX: 0, // -1..1
+        moveY: 0, // -1..1 (up is -1 in screen coords)
+      };
+
+      const camTouch = {
+        pointerId: null,
+        lastX: 0,
+        lastY: 0,
+      };
+
+      const joystickZone = document.getElementById("joystick-zone");
+      const joystickBase = document.getElementById("joystick-base");
+      const joystickKnob = document.getElementById("joystick-knob");
+      const cameraOrbitZone = document.getElementById("camera-orbit-zone");
+
+      function updateJoystickFromPointer(clientX, clientY) {
+        const dx = clientX - joyState.centerX;
+        const dy = clientY - joyState.centerY;
+        const dist = Math.hypot(dx, dy);
+        const clamped = Math.min(dist, joyState.maxRadius);
+        const angle = Math.atan2(dy, dx);
+        const kx = Math.cos(angle) * clamped;
+        const ky = Math.sin(angle) * clamped;
+
+        joystickKnob.style.transform = `translate3d(${kx.toFixed(1)}px, ${ky.toFixed(1)}px, 0)`;
+
+        if (dist < 6) {
+          joyState.moveX = 0;
+          joyState.moveY = 0;
+        } else {
+          joyState.moveX = kx / joyState.maxRadius;
+          joyState.moveY = ky / joyState.maxRadius;
+        }
+      }
+
+      joystickZone.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        AudioFX.unlock();
+        if (joyState.pointerId !== null) return;
+        joyState.pointerId = e.pointerId;
+        joystickZone.setPointerCapture(e.pointerId);
+        const rect = joystickBase.getBoundingClientRect();
+        joyState.centerX = rect.left + rect.width / 2;
+        joyState.centerY = rect.top + rect.height / 2;
+        joystickZone.classList.add("active");
+        updateJoystickFromPointer(e.clientX, e.clientY);
+      });
+
+      joystickZone.addEventListener("pointermove", (e) => {
+        if (e.pointerId !== joyState.pointerId) return;
+        e.preventDefault();
+        updateJoystickFromPointer(e.clientX, e.clientY);
+      });
+
+      function resetJoystick(e) {
+        if (e.pointerId !== joyState.pointerId) return;
+        joyState.pointerId = null;
+        joyState.moveX = 0;
+        joyState.moveY = 0;
+        joystickZone.classList.remove("active");
+        joystickKnob.style.transform = "translate3d(0px, 0px, 0)";
+      }
+      joystickZone.addEventListener("pointerup", resetJoystick);
+      joystickZone.addEventListener("pointercancel", resetJoystick);
+
+      // Camera Orbit Touch / Mouse Drag on Right Half (and general canvas fallback)
+      function attachOrbitHandlers(el) {
+        el.addEventListener("pointerdown", (e) => {
+          AudioFX.unlock();
+          if (camTouch.pointerId !== null) return;
+          camTouch.pointerId = e.pointerId;
+          camTouch.lastX = e.clientX;
+          camTouch.lastY = e.clientY;
+          el.setPointerCapture(e.pointerId);
+        });
+
+        el.addEventListener("pointermove", (e) => {
+          if (e.pointerId !== camTouch.pointerId) return;
+          const dx = e.clientX - camTouch.lastX;
+          const dy = e.clientY - camTouch.lastY;
+          camTouch.lastX = e.clientX;
+          camTouch.lastY = e.clientY;
+
+          cameraState.yaw -= dx * 0.0062;
+          cameraState.pitch = THREE.MathUtils.clamp(
+            cameraState.pitch + dy * 0.0048,
+            0.18,
+            1.08
+          );
+        });
+
+        const endCam = (e) => {
+          if (e.pointerId === camTouch.pointerId) {
+            camTouch.pointerId = null;
+          }
+        };
+        el.addEventListener("pointerup", endCam);
+        el.addEventListener("pointercancel", endCam);
+      }
+      attachOrbitHandlers(cameraOrbitZone);
+
+      // Actions: Attack, Dodge, Jump
+      function triggerAttack() {
+        AudioFX.unlock();
+        if (playerState.attacking || playerState.dodging) return;
+        playerState.attacking = true;
+        playerState.attackTimer = 0;
+        playerState.attackHitSet.clear();
+        hero.slashVfx.visible = true;
+        AudioFX.playSlash();
+      }
+
+      function triggerJump() {
+        AudioFX.unlock();
+        if (!playerState.grounded) return;
+        playerState.grounded = false;
+        playerState.vy = 7.4;
+        playerState.squash = 1.24;
+        spawnBurst(playerState.x, 0.08, playerState.z, 0x94a3b8, 6, 2.2, 0.28);
+        AudioFX.playJump();
+      }
+
+      function triggerDodge() {
+        AudioFX.unlock();
+        if (playerState.dodging || playerState.dodgeCooldown > 0) return;
+        playerState.dodging = true;
+        playerState.dodgeTimer = 0;
+        playerState.dodgeCooldown = playerState.dodgeMaxCooldown;
+        playerState.invulnTimer = 0.34;
+        // Cancel attack recovery if mid-swing for snappy Souls-like feel
+        playerState.attacking = false;
+        hero.slashVfx.visible = false;
+
+        // Dash along input direction if moving, else facing direction
+        const inputVec = getCameraRelativeInput();
+        if (inputVec.lenSq > 0.02) {
+          playerState.dodgeDirX = inputVec.x;
+          playerState.dodgeDirZ = inputVec.z;
+          playerState.facingYaw = Math.atan2(inputVec.x, inputVec.z);
+        } else {
+          playerState.dodgeDirX = Math.sin(playerState.facingYaw);
+          playerState.dodgeDirZ = Math.cos(playerState.facingYaw);
+        }
+        spawnBurst(playerState.x, 0.45, playerState.z, 0x38bdf8, 10, 3.8, 0.32);
+        AudioFX.playDodge();
+      }
+
+      function bindActionBtn(id, fn) {
+        const btn = document.getElementById(id);
+        btn.addEventListener("pointerdown", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          btn.classList.add("pressed");
+          fn();
+        });
+        const release = (e) => {
+          e.stopPropagation();
+          btn.classList.remove("pressed");
+        };
+        btn.addEventListener("pointerup", release);
+        btn.addEventListener("pointercancel", release);
+        btn.addEventListener("pointerleave", release);
+      }
+
+      bindActionBtn("btn-attack", triggerAttack);
+      bindActionBtn("btn-jump", triggerJump);
+      bindActionBtn("btn-dodge", triggerDodge);
+
+      // Keyboard Support for Desktop Testing
+      const keys = {};
+      window.addEventListener("keydown", (e) => {
+        keys[e.code] = true;
+        if (e.code === "Space") {
+          e.preventDefault();
+          triggerJump();
+        } else if (e.code === "ShiftLeft" || e.code === "ShiftRight") {
+          triggerDodge();
+        } else if (e.code === "KeyJ" || e.code === "KeyK" || e.code === "Enter") {
+          triggerAttack();
+        }
+      });
+      window.addEventListener("keyup", (e) => {
+        keys[e.code] = false;
+      });
+
+      // Top-Right UI Handlers (Audio, Help, PWA Install)
+      const btnAudio = document.getElementById("btn-audio");
+      const audioLabel = document.getElementById("audio-label");
+      const audioWave = document.getElementById("audio-wave");
+      btnAudio.addEventListener("click", () => {
+        AudioFX.unlock();
+        AudioFX.muted = !AudioFX.muted;
+        audioLabel.textContent = AudioFX.muted ? "靜音" : "音效";
+        audioWave.style.opacity = AudioFX.muted ? "0.2" : "1";
+      });
+
+      const helpModal = document.getElementById("help-modal");
+      document.getElementById("btn-help").addEventListener("click", () => {
+        helpModal.classList.add("open");
+      });
+      document.getElementById("close-help-modal").addEventListener("click", () => {
+        helpModal.classList.remove("open");
+      });
+
+      const portraitBanner = document.getElementById("portrait-banner");
+      document.getElementById("dismiss-portrait").addEventListener("click", () => {
+        portraitBanner.classList.remove("visible");
+      });
+
+      // PWA Install Flow (Android Chrome + iOS Safari)
+      const btnPwaInstall = document.getElementById("btn-pwa-install");
+      const iosPwaModal = document.getElementById("ios-pwa-modal");
+      document.getElementById("close-ios-modal").addEventListener("click", () => {
+        iosPwaModal.classList.remove("open");
+      });
+
+      const isStandalone =
+        window.matchMedia("(display-mode: standalone)").matches ||
+        window.matchMedia("(display-mode: fullscreen)").matches ||
+        window.navigator.standalone === true;
+      const isIOS = /iphone|ipad|ipod/i.test(window.navigator.userAgent);
+      let deferredInstallPrompt = null;
+
+      if (!isStandalone) {
+        if (isIOS) {
+          btnPwaInstall.style.display = "inline-flex";
+          document.getElementById("pwa-btn-label").textContent = "主畫面";
+        }
+        window.addEventListener("beforeinstallprompt", (e) => {
+          e.preventDefault();
+          deferredInstallPrompt = e;
+          btnPwaInstall.style.display = "inline-flex";
+          document.getElementById("pwa-btn-label").textContent = "安裝";
+        });
+        btnPwaInstall.addEventListener("click", async () => {
+          if (deferredInstallPrompt) {
+            await deferredInstallPrompt.prompt();
+            const choice = await deferredInstallPrompt.userChoice;
+            if (choice.outcome === "accepted") {
+              btnPwaInstall.style.display = "none";
+            }
+            deferredInstallPrompt = null;
+          } else if (isIOS) {
+            iosPwaModal.classList.add("open");
+          }
+        });
+      }
+
+      // =========================================================================
+      // 11. Movement, Collision & Combat Helpers (Zero GC Reusable Vectors)
+      // =========================================================================
+      const _vec3A = new THREE.Vector3();
+      const _vec3B = new THREE.Vector3();
+      const _projVec = new THREE.Vector3();
+
+      function getCameraRelativeInput() {
+        let ix = joyState.moveX;
+        let iy = joyState.moveY; // screen down = +1, screen up = -1
+
+        if (keys["KeyA"] || keys["ArrowLeft"]) ix -= 1;
+        if (keys["KeyD"] || keys["ArrowRight"]) ix += 1;
+        if (keys["KeyW"] || keys["ArrowUp"]) iy -= 1;
+        if (keys["KeyS"] || keys["ArrowDown"]) iy += 1;
+
+        const len = Math.hypot(ix, iy);
+        if (len > 1) {
+          ix /= len;
+          iy /= len;
+        }
+        if (len < 0.02) {
+          return { x: 0, z: 0, lenSq: 0, mag: 0 };
+        }
+
+        // Camera forward on XZ plane is (-sin(yaw), -cos(yaw)), right is (cos(yaw), -sin(yaw))
+        const sinY = Math.sin(cameraState.yaw);
+        const cosY = Math.cos(cameraState.yaw);
+        const forwardX = -sinY;
+        const forwardZ = -cosY;
+        const rightX = cosY;
+        const rightZ = -sinY;
+
+        // Note: iy < 0 means pushing joystick UP (forward)
+        const wx = rightX * ix + forwardX * -iy;
+        const wz = rightZ * ix + forwardZ * -iy;
+        const mag = Math.min(1, len);
+        return { x: wx, z: wz, lenSq: wx * wx + wz * wz, mag };
+      }
+
+      function resolveWorldCollisions(entity, entityRadius) {
+        // Keep within outer ruins perimeter
+        const maxArenaRadius = 21.5;
+        const r = Math.hypot(entity.x, entity.z);
+        if (r > maxArenaRadius) {
+          const s = maxArenaRadius / r;
+          entity.x *= s;
+          entity.z *= s;
+        }
+        // Push out of stone pillars & crystal outcrops
+        for (let i = 0; i < worldObstacles.length; i++) {
+          const ob = worldObstacles[i];
+          const dx = entity.x - ob.x;
+          const dz = entity.z - ob.z;
+          const dist = Math.hypot(dx, dz);
+          const minDist = ob.radius + entityRadius;
+          if (dist < minDist && dist > 0.0001) {
+            const push = (minDist - dist) / dist;
+            entity.x += dx * push;
+            entity.z += dz * push;
+          }
+        }
+      }
+
+      function lerpAngle(a, b, t) {
+        let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+        if (diff < -Math.PI) diff += Math.PI * 2;
+        return a + diff * t;
+      }
+
+      function flashDamageVignette() {
+        damageVignette.style.opacity = "1";
+        setTimeout(() => {
+          damageVignette.style.opacity = "0";
+        }, 160);
+      }
+
+      // =========================================================================
+      // 12. Main Simulation & Animation Loop
+      // =========================================================================
+      const clock = new THREE.Clock();
+      let frameId = 0;
+
+      function updatePlayer(dt, elapsed) {
+        if (playerState.dodgeCooldown > 0) {
+          playerState.dodgeCooldown = Math.max(0, playerState.dodgeCooldown - dt);
+        }
+        dodgeCooldownMask.style.transform = `scaleY(${(
+          playerState.dodgeCooldown / playerState.dodgeMaxCooldown
+        ).toFixed(3)})`;
+
+        if (playerState.invulnTimer > 0) {
+          playerState.invulnTimer = Math.max(0, playerState.invulnTimer - dt);
+        }
+
+        // Horizontal Movement or Dodge Dash
+        let speedRatio = 0;
+        if (playerState.dodging) {
+          playerState.dodgeTimer += dt;
+          const dashSpeed = 14.5;
+          playerState.x += playerState.dodgeDirX * dashSpeed * dt;
+          playerState.z += playerState.dodgeDirZ * dashSpeed * dt;
+          speedRatio = 1.4;
+          if (Math.random() < 0.5) {
+            spawnBurst(playerState.x, 0.35, playerState.z, 0x38bdf8, 1, 1.2, 0.2);
+          }
+          if (playerState.dodgeTimer >= playerState.dodgeDuration) {
+            playerState.dodging = false;
+          }
+        } else {
+          const input = getCameraRelativeInput();
+          if (input.lenSq > 0.001) {
+            const moveSpeed = playerState.attacking ? 2.8 : 6.1;
+            const norm = Math.sqrt(input.lenSq);
+            const nx = input.x / norm;
+            const nz = input.z / norm;
+            playerState.x += nx * moveSpeed * input.mag * dt;
+            playerState.z += nz * moveSpeed * input.mag * dt;
+
+            const targetYaw = Math.atan2(nx, nz);
+            playerState.facingYaw = lerpAngle(
+              playerState.facingYaw,
+              targetYaw,
+              1 - Math.exp(-15 * dt)
+            );
+            speedRatio = input.mag;
+          }
+        }
+
+        // Jump & Gravity
+        if (!playerState.grounded) {
+          playerState.vy -= 21.5 * dt;
+          playerState.y += playerState.vy * dt;
+          if (playerState.y <= 0) {
+            playerState.y = 0;
+            playerState.vy = 0;
+            playerState.grounded = true;
+            playerState.squash = 0.78;
+            spawnBurst(playerState.x, 0.06, playerState.z, 0x94a3b8, 5, 2.0, 0.25);
+          }
+        }
+
+        resolveWorldCollisions(playerState, 0.45);
+        playerState.squash = THREE.MathUtils.damp(playerState.squash, 1, 12, dt);
+
+        // Apply Root Transform
+        hero.root.position.set(playerState.x, playerState.y, playerState.z);
+        hero.root.rotation.y = playerState.facingYaw;
+
+        // Contact Shadow scaling with jump height
+        const shadowScale = Math.max(0.45, 1 - playerState.y * 0.25);
+        hero.contactShadow.scale.setScalar(shadowScale);
+        hero.contactShadow.position.y = -playerState.y + 0.015;
+
+        // Procedural Rabbit Hop & Idle Breathing Animation
+        if (speedRatio > 0.05 && playerState.grounded) {
+          playerState.walkPhase += dt * (8.5 + speedRatio * 4.5);
+          const hop = Math.abs(Math.sin(playerState.walkPhase));
+          const stride = Math.sin(playerState.walkPhase);
+
+          hero.bodyPivot.position.y = hop * 0.22;
+          hero.bodyPivot.rotation.x = playerState.dodging ? 0.42 : 0.14 * speedRatio;
+          hero.bodyPivot.scale.set(
+            1 + (1 - hop) * 0.06,
+            (0.96 + hop * 0.08) * playerState.squash,
+            1 + (1 - hop) * 0.06
+          );
+
+          hero.footL.position.z = 0.1 + stride * 0.18;
+          hero.footL.position.y = 0.07 + Math.max(0, stride) * 0.09;
+          hero.footR.position.z = 0.1 - stride * 0.18;
+          hero.footR.position.y = 0.07 + Math.max(0, -stride) * 0.09;
+
+          hero.earL.rotation.x = -0.18 - hop * 0.25;
+          hero.earR.rotation.x = -0.18 - hop * 0.22;
+          hero.cape.rotation.x = 0.35 + speedRatio * 0.35;
+        } else {
+          // Idle breathing + mid-air pose
+          const breath = Math.sin(elapsed * 2.8);
+          hero.bodyPivot.position.y = 0;
+          hero.bodyPivot.rotation.x = playerState.dodging
+            ? 0.45
+            : THREE.MathUtils.damp(hero.bodyPivot.rotation.x, 0, 12, dt);
+
+          const sy = (1 + breath * 0.032) * playerState.squash;
+          const sxz = 1 - breath * 0.018;
+          hero.bodyPivot.scale.set(sxz, sy, sxz);
+
+          hero.footL.position.set(-0.2, 0.07, 0.1);
+          hero.footR.position.set(0.2, 0.07, 0.1);
+
+          const earTwitch = Math.sin(elapsed * 2.2) * 0.05;
+          hero.earL.rotation.x = playerState.grounded ? -0.08 + earTwitch : -0.45;
+          hero.earR.rotation.x = playerState.grounded ? -0.08 - earTwitch : -0.45;
+          hero.cape.rotation.x = 0.24 + breath * 0.04;
+        }
+
+        // Sword Slash Animation & Combat Hit Detection
+        if (playerState.attacking) {
+          playerState.attackTimer += dt;
+          const t = Math.min(1, playerState.attackTimer / playerState.attackDuration);
+
+          // 3-phase horizontal sweep: fast windup -> sweeping slash -> follow-through
+          let swingYaw;
+          if (t < 0.2) {
+            const k = t / 0.2;
+            swingYaw = THREE.MathUtils.lerp(0.25, -1.45, k);
+          } else if (t < 0.68) {
+            const k = (t - 0.2) / 0.48;
+            const eased = 1 - Math.pow(1 - k, 2.5);
+            swingYaw = THREE.MathUtils.lerp(-1.45, 1.55, eased);
+          } else {
+            const k = (t - 0.68) / 0.32;
+            swingYaw = THREE.MathUtils.lerp(1.55, 0.25, k);
+          }
+
+          hero.armRightPivot.rotation.set(-0.35, swingYaw, 0.25);
+          hero.swordPivot.rotation.set(1.48, 0.1, -1.35);
+
+          // Slash Crescent VFX
+          if (t > 0.18 && t < 0.78) {
+            const vt = (t - 0.18) / 0.6;
+            hero.slashVfx.visible = true;
+            hero.slashVfx.rotation.z = THREE.MathUtils.lerp(-1.3, 1.4, vt);
+            hero.slashMat.opacity = Math.sin(vt * Math.PI) * 0.82;
+          } else {
+            hero.slashVfx.visible = false;
+          }
+
+          // Active Hitbox Check during blade sweep
+          if (t >= 0.2 && t <= 0.72) {
+            const fwdX = Math.sin(playerState.facingYaw);
+            const fwdZ = Math.cos(playerState.facingYaw);
+
+            for (let i = 0; i < enemies.length; i++) {
+              const en = enemies[i];
+              if (!en.alive || playerState.attackHitSet.has(en)) continue;
+
+              const dx = en.root.position.x - playerState.x;
+              const dz = en.root.position.z - playerState.z;
+              const dist = Math.hypot(dx, dz);
+
+              // Sword reach ~ 2.45m
+              if (dist < 2.55) {
+                const dot = dist > 0.01 ? (dx * fwdX + dz * fwdZ) / dist : 1;
+                if (dot > -0.15) {
+                  playerState.attackHitSet.add(en);
+                  damageEnemy(en, 35, dx, dz, dist);
+                }
+              }
+            }
+          }
+
+          if (t >= 1) {
+            playerState.attacking = false;
+            hero.slashVfx.visible = false;
+          }
+        } else {
+          // Resting Sword Idle / Run Sway
+          const sway = Math.sin(elapsed * 2.6) * 0.05;
+          hero.armRightPivot.rotation.x = THREE.MathUtils.damp(
+            hero.armRightPivot.rotation.x,
+            sway,
+            12,
+            dt
+          );
+          hero.armRightPivot.rotation.y = THREE.MathUtils.damp(
+            hero.armRightPivot.rotation.y,
+            0,
+            12,
+            dt
+          );
+          hero.armRightPivot.rotation.z = THREE.MathUtils.damp(
+            hero.armRightPivot.rotation.z,
+            0,
+            12,
+            dt
+          );
+          hero.swordPivot.rotation.x = THREE.MathUtils.damp(hero.swordPivot.rotation.x, 0.65, 12, dt);
+          hero.swordPivot.rotation.y = THREE.MathUtils.damp(hero.swordPivot.rotation.y, 0.18, 12, dt);
+          hero.swordPivot.rotation.z = THREE.MathUtils.damp(hero.swordPivot.rotation.z, -0.25, 12, dt);
+        }
+      }
+
+      function damageEnemy(en, dmg, dx, dz, dist) {
+        en.hp = Math.max(0, en.hp - dmg);
+        en.hpFill.style.width = `${(en.hp / en.maxHp) * 100}%`;
+
+        // Knockback away from rabbit
+        const nx = dist > 0.01 ? dx / dist : Math.sin(playerState.facingYaw);
+        const nz = dist > 0.01 ? dz / dist : Math.cos(playerState.facingYaw);
+        en.vx = nx * 9.5;
+        en.vz = nz * 9.5;
+        en.telegraphTimer = 0;
+
+        // Flash bright white
+        en.flashTimer = 0.12;
+        en.armorMat.emissive.setHex(0xffffff);
+        en.armorMat.emissiveIntensity = 2.6;
+        en.spikeMat.emissive.setHex(0xffffff);
+        en.spikeMat.emissiveIntensity = 2.6;
+
+        // Impact particles & camera shake
+        spawnBurst(en.root.position.x, 1.05, en.root.position.z, 0x7dd3fc, 12, 6.2, 0.36);
+        cameraState.shake = Math.max(cameraState.shake, 0.14);
+
+        if (en.hp <= 0) {
+          en.alive = false;
+          en.root.visible = false;
+          en.hpWrap.style.opacity = "0";
+          en.respawnTimer = 3.5;
+          playerState.kills += 1;
+          // Slight reward heal on takedown
+          playerState.hp = Math.min(playerState.maxHp, playerState.hp + 10);
+          updatePlayerHud();
+
+          spawnBurst(en.root.position.x, 1.05, en.root.position.z, 0xef4444, 18, 7.2, 0.55);
+          spawnBurst(en.root.position.x, 1.05, en.root.position.z, 0x1e1b4b, 12, 5.0, 0.5);
+          AudioFX.playHit(true);
+        } else {
+          AudioFX.playHit(false);
+        }
+      }
+
+      function updateEnemies(dt, elapsed) {
+        const width = window.innerWidth;
+        const height = window.innerHeight;
+
+        for (let i = 0; i < enemies.length; i++) {
+          const en = enemies[i];
+
+          if (!en.alive) {
+            en.respawnTimer -= dt;
+            if (en.respawnTimer <= 0) {
+              // Respawn at safe radius away from player
+              const ang = Math.random() * Math.PI * 2;
+              const dist = 10.5 + Math.random() * 5.0;
+              en.root.position.x = THREE.MathUtils.clamp(
+                playerState.x + Math.cos(ang) * dist,
+                -18,
+                18
+              );
+              en.root.position.z = THREE.MathUtils.clamp(
+                playerState.z + Math.sin(ang) * dist,
+                -18,
+                18
+              );
+              en.hp = en.maxHp;
+              en.hpFill.style.width = "100%";
+              en.vx = 0;
+              en.vz = 0;
+              en.alive = true;
+              en.root.visible = true;
+              spawnBurst(en.root.position.x, 0.9, en.root.position.z, 0xdc2626, 12, 4.5, 0.45);
+            }
+            continue;
+          }
+
+          // White hit-flash decay
+          if (en.flashTimer > 0) {
+            en.flashTimer -= dt;
+            if (en.flashTimer <= 0) {
+              en.armorMat.emissive.setHex(0x000000);
+              en.armorMat.emissiveIntensity = 0;
+              en.spikeMat.emissive.setHex(0x000000);
+              en.spikeMat.emissiveIntensity = 0;
+            }
+          }
+
+          // Hover & Mantle Rotation
+          en.bodyPivot.position.y = 1.05 + Math.sin(elapsed * 2.6 + en.phase) * 0.16;
+          en.mantlePivot.rotation.y += dt * 1.4;
+
+          // AI: Aggro & Chase Rabbit
+          const dx = playerState.x - en.root.position.x;
+          const dz = playerState.z - en.root.position.z;
+          const dist = Math.hypot(dx, dz);
+
+          if (dist < 16 && dist > 0.05) {
+            const targetYaw = Math.atan2(dx, dz);
+            en.root.rotation.y = lerpAngle(en.root.rotation.y, targetYaw, 1 - Math.exp(-6 * dt));
+
+            if (dist > 1.35) {
+              const chaseSpeed = 2.35;
+              en.root.position.x += (dx / dist) * chaseSpeed * dt;
+              en.root.position.z += (dz / dist) * chaseSpeed * dt;
+            }
+
+            // Enemy Melee Attack Telegraph & Strike
+            en.attackCooldown -= dt;
+            if (dist < 1.95 && en.attackCooldown <= 0 && en.telegraphTimer <= 0) {
+              en.telegraphTimer = 0.42;
+            }
+
+            if (en.telegraphTimer > 0) {
+              en.telegraphTimer -= dt;
+              en.eyeMat.emissiveIntensity = 5.5;
+              en.auraRing.material.opacity = 0.72;
+              if (en.telegraphTimer <= 0) {
+                en.eyeMat.emissiveIntensity = 3.1;
+                en.auraRing.material.opacity = 0.32;
+                en.attackCooldown = 1.85;
+
+                // Check hit on rabbit (can dodge with invulnTimer or jump high!)
+                if (dist < 2.05 && playerState.invulnTimer <= 0 && playerState.y < 0.75) {
+                  playerState.hp = Math.max(0, playerState.hp - 12);
+                  playerState.invulnTimer = 0.45;
+                  cameraState.shake = 0.18;
+                  flashDamageVignette();
+                  AudioFX.playPlayerHurt();
+                  if (playerState.hp <= 0) {
+                    // Instant restorative phoenix revival in MVP so play never dead-ends
+                    playerState.hp = playerState.maxHp;
+                    playerState.x = 0;
+                    playerState.z = 5;
+                    spawnBurst(playerState.x, 1, playerState.z, 0x38bdf8, 20, 6, 0.5);
+                  }
+                  updatePlayerHud();
+                }
+              }
+            }
+          }
+
+          // Knockback velocity damping
+          if (Math.abs(en.vx) > 0.05 || Math.abs(en.vz) > 0.05) {
+            en.root.position.x += en.vx * dt;
+            en.root.position.z += en.vz * dt;
+            const damp = Math.exp(-10 * dt);
+            en.vx *= damp;
+            en.vz *= damp;
+          }
+
+          // Resolve pillar & arena collisions for enemy
+          const posProxy = { x: en.root.position.x, z: en.root.position.z };
+          resolveWorldCollisions(posProxy, 0.58);
+          en.root.position.x = posProxy.x;
+          en.root.position.z = posProxy.z;
+
+          // Project 3D Head Position to 2D Screen Coordinates for HP Bar
+          _projVec.set(en.root.position.x, en.bodyPivot.position.y + 1.05, en.root.position.z);
+          _projVec.project(camera);
+
+          if (_projVec.z > 1 || _projVec.z < -1) {
+            en.hpWrap.style.opacity = "0";
+          } else {
+            const sx = ((_projVec.x + 1) * 0.5) * width;
+            const sy = ((-_projVec.y + 1) * 0.5) * height;
+            en.hpWrap.style.opacity = "1";
+            en.hpWrap.style.left = `${sx.toFixed(1)}px`;
+            en.hpWrap.style.top = `${sy.toFixed(1)}px`;
+          }
+        }
+      }
+
+      function updateCamera(dt) {
+        const followRate = 1 - Math.exp(-11 * dt);
+        cameraState.targetX = THREE.MathUtils.lerp(cameraState.targetX, playerState.x, followRate);
+        cameraState.targetY = THREE.MathUtils.lerp(
+          cameraState.targetY,
+          playerState.y + 0.92,
+          followRate
+        );
+        cameraState.targetZ = THREE.MathUtils.lerp(cameraState.targetZ, playerState.z, followRate);
+
+        const horizDist = Math.cos(cameraState.pitch) * cameraState.distance;
+        const vertDist = Math.sin(cameraState.pitch) * cameraState.distance;
+
+        let shakeX = 0;
+        let shakeY = 0;
+        if (cameraState.shake > 0.005) {
+          shakeX = (Math.random() - 0.5) * cameraState.shake;
+          shakeY = (Math.random() - 0.5) * cameraState.shake;
+          cameraState.shake *= Math.exp(-18 * dt);
+        } else {
+          cameraState.shake = 0;
+        }
+
+        camera.position.set(
+          cameraState.targetX + Math.sin(cameraState.yaw) * horizDist + shakeX,
+          cameraState.targetY + vertDist + shakeY,
+          cameraState.targetZ + Math.cos(cameraState.yaw) * horizDist
+        );
+        camera.lookAt(cameraState.targetX, cameraState.targetY, cameraState.targetZ);
+
+        // Keep shadow camera centered around the hero for crisp mobile shadows
+        moonLight.position.set(playerState.x - 16, 26, playerState.z - 14);
+        moonLight.target.position.set(playerState.x, 0, playerState.z);
+      }
+
+      // Software-WebGL-safe frame loop
+      function afterDraw(cb) {
+        const gl = renderer.getContext();
+        const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        const poll = () => {
+          const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+          if (state === gl.UNSIGNALED) {
+            frameId = window.setTimeout(poll, 5);
+          } else {
+            gl.deleteSync(sync);
+            frameId = window.setTimeout(cb, 80);
+          }
+        };
+        frameId = window.setTimeout(poll, 5);
+      }
+
+      function tick() {
+        const dt = Math.min(clock.getDelta(), 0.05);
+        const elapsed = clock.elapsedTime;
+
+        // Subtle floating dust drift
+        dustMotes.rotation.y = elapsed * 0.025;
+        dustMotes.position.y = Math.sin(elapsed * 0.5) * 0.2;
+
+        updatePlayer(dt, elapsed);
+        updateEnemies(dt, elapsed);
+        updateParticles(dt);
+        updateCamera(dt);
+
+        renderer.render(scene, camera);
+
+        if (isSoftwareGl) afterDraw(tick);
+        else frameId = requestAnimationFrame(tick);
+      }
+
+      // Responsive Resize Handler
+      function onResize() {
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+        renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+      }
+      window.addEventListener("resize", onResize);
+      window.addEventListener("orientationchange", () => setTimeout(onResize, 120));
+
+      // Pre-warm shaders & start game loop
+      if (!isSoftwareGl) {
+        renderer.compile(scene, camera);
+      }
+      tick();
+
+      // Dismiss loading screen smoothly
+      requestAnimationFrame(() => {
+        loadingOverlay.classList.add("hidden");
+      });
+    </script>
+  </body>
+</html>
