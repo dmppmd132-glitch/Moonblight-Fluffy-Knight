@@ -521,6 +521,70 @@
         display: flex;
       }
 
+      /* New Version Update Prompt Banner */
+      #update-banner {
+        position: fixed;
+        top: max(14px, var(--safe-top));
+        left: 50%;
+        transform: translate(-50%, -16px);
+        opacity: 0;
+        pointer-events: none;
+        z-index: 45;
+        background: rgba(12, 20, 36, 0.94);
+        border: 1px solid rgba(56, 189, 248, 0.52);
+        border-radius: 10px;
+        padding: 8px 10px 8px 14px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+        white-space: nowrap;
+        transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+      }
+
+      #update-banner.visible {
+        opacity: 1;
+        transform: translate(-50%, 0);
+        pointer-events: auto;
+      }
+
+      .update-banner-text {
+        font-size: 13px;
+        font-weight: 600;
+        color: #f1f5f9;
+      }
+
+      .update-apply-btn {
+        height: 32px;
+        padding: 0 12px;
+        border-radius: 6px;
+        border: 1px solid rgba(125, 211, 252, 0.6);
+        background: #0284c7;
+        color: #f8fafc;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+
+      .update-apply-btn:active {
+        transform: scale(0.95);
+        background: #0369a1;
+      }
+
+      .update-dismiss-btn {
+        height: 32px;
+        padding: 0 8px;
+        border-radius: 6px;
+        border: none;
+        background: transparent;
+        color: #94a3b8;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+
       /* Loading Screen */
       #loading-overlay {
         position: fixed;
@@ -632,6 +696,13 @@
       <span>離線模式 — 使用快取資源運行中</span>
     </div>
 
+    <!-- New Version Update Toast -->
+    <div id="update-banner" role="alert" aria-live="assertive">
+      <span class="update-banner-text">發現新版本內容</span>
+      <button type="button" class="update-apply-btn" id="btn-apply-update">立即更新</button>
+      <button type="button" class="update-dismiss-btn" id="btn-dismiss-update">稍後</button>
+    </div>
+
     <!-- Right-Half Touch Camera Orbit Surface -->
     <div id="camera-orbit-zone"></div>
 
@@ -679,7 +750,7 @@
         <ul>
           <li><strong>左下角虛擬搖桿</strong>：控制白兔沿著攝影機視角方向移動（電腦支援 WASD / 方向鍵）。</li>
           <li><strong>右半邊螢幕滑動</strong>：旋轉第三人稱跟隨攝影機視角（電腦支援滑鼠拖曳）。</li>
-          <li><strong>攻擊</strong>：揮動黑暗符文大劍進行橫斬，擊中暗影怪可造成擊退與傷害（電腦：J 或 空白鍵旁點擊）。</li>
+          <li><strong>攻擊</strong>：連續點擊可施展三段連擊（橫掃 → 反手斜撩 → 跳躍重劈），命中時附帶頓幀與擊退（電腦：J）。</li>
           <li><strong>閃避</strong>：向前快速衝刺並附帶短暫無敵時間（電腦：Shift）。</li>
           <li><strong>跳躍</strong>：靈巧躍起閃避地面追擊（電腦：Space）。</li>
         </ul>
@@ -726,6 +797,27 @@
       window.addEventListener("online", syncOnlineStatus);
       window.addEventListener("offline", syncOnlineStatus);
       syncOnlineStatus();
+
+      // =========================================================================
+      // 1b. PWA New Version Available Prompt (One-Click Update)
+      // =========================================================================
+      const updateBanner = document.getElementById("update-banner");
+      const btnApplyUpdate = document.getElementById("btn-apply-update");
+      const btnDismissUpdate = document.getElementById("btn-dismiss-update");
+
+      window.addEventListener("pwa:update-available", () => {
+        updateBanner.classList.add("visible");
+      });
+
+      btnApplyUpdate.addEventListener("click", () => {
+        btnApplyUpdate.textContent = "更新中…";
+        btnApplyUpdate.disabled = true;
+        window.dispatchEvent(new CustomEvent("pwa:apply-update"));
+      });
+
+      btnDismissUpdate.addEventListener("click", () => {
+        updateBanner.classList.remove("visible");
+      });
 
       // =========================================================================
       // 2. Load Three.js & RoomEnvironment via CDN (Vite-safe dynamic import)
@@ -1485,8 +1577,38 @@
         contactShadow.position.y = 0.015;
         root.add(contactShadow);
 
-        // Sword Slash Arc VFX (hidden until attack)
-        const slashGeo = new THREE.RingGeometry(0.85, 2.05, 32, 1, -Math.PI * 0.45, Math.PI * 0.9);
+        // Dynamic Crescent Sword Slash Arc VFX (Tapered Half-Moon + Ground Shockwave)
+        function createCrescentGeometry(innerR, outerR, arcAngle, segments) {
+          const geo = new THREE.BufferGeometry();
+          const positions = [];
+          const indices = [];
+          for (let i = 0; i <= segments; i++) {
+            const u = i / segments;
+            const ang = -arcAngle * 0.5 + u * arcAngle;
+            // Taper thickness to sharp points at both tips
+            const taper = Math.sin(u * Math.PI);
+            const rIn = THREE.MathUtils.lerp(outerR - 0.06, innerR, taper);
+            const rOut = outerR;
+            const c = Math.cos(ang);
+            const s = Math.sin(ang);
+            positions.push(c * rIn, 0, s * rIn);
+            positions.push(c * rOut, 0, s * rOut);
+            if (i < segments) {
+              const base = i * 2;
+              indices.push(base, base + 1, base + 2);
+              indices.push(base + 1, base + 3, base + 2);
+            }
+          }
+          geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+          geo.setIndex(indices);
+          geo.computeVertexNormals();
+          return geo;
+        }
+
+        const slashPivot = new THREE.Group();
+        slashPivot.position.set(0, 0.72, 0.24);
+        root.add(slashPivot);
+
         const slashMat = new THREE.MeshBasicMaterial({
           color: 0x38bdf8,
           transparent: true,
@@ -1495,11 +1617,42 @@
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
-        const slashVfx = new THREE.Mesh(slashGeo, slashMat);
-        slashVfx.rotation.x = -Math.PI / 2;
-        slashVfx.position.set(0, 0.72, 0.18);
+        const slashVfx = new THREE.Mesh(
+          createCrescentGeometry(0.95, 2.25, Math.PI * 0.95, 28),
+          slashMat
+        );
         slashVfx.visible = false;
-        root.add(slashVfx);
+        slashPivot.add(slashVfx);
+
+        // Inner bright core crescent for crisp blade gleam
+        const slashCoreMat = new THREE.MeshBasicMaterial({
+          color: 0xe0f2fe,
+          transparent: true,
+          opacity: 0,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const slashCoreVfx = new THREE.Mesh(
+          createCrescentGeometry(1.65, 2.22, Math.PI * 0.85, 24),
+          slashCoreMat
+        );
+        slashVfx.add(slashCoreVfx);
+
+        // Ground Shockwave Ring for Combo 3 Heavy Slam
+        const slamRingMat = new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const slamRing = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.78, 32), slamRingMat);
+        slamRing.rotation.x = -Math.PI / 2;
+        slamRing.position.y = 0.04;
+        slamRing.visible = false;
+        scene.add(slamRing);
 
         scene.add(root);
 
@@ -1514,8 +1667,12 @@
           cape,
           armRightPivot,
           swordPivot,
+          slashPivot,
           slashVfx,
           slashMat,
+          slashCoreMat,
+          slamRing,
+          slamRingMat,
           contactShadow,
           heroLight,
         };
@@ -1728,11 +1885,32 @@
         facingYaw: Math.PI, // Facing north (-Z) toward ruins & enemies
         walkPhase: 0,
         squash: 1,
-        // Attack state
+        // Action lunge & waist momentum
+        lungeVx: 0,
+        lungeVz: 0,
+        prevVelX: 0,
+        prevVelZ: 0,
+        waistYaw: 0,
+        waistLean: 0,
+        // Spring-damper ear physics
+        earPitch: -0.08,
+        earPitchVel: 0,
+        earRoll: 0,
+        earRollVel: 0,
+        // 3-Hit Combo Attack state
         attacking: false,
+        comboStep: 0, // 1: R->L sweep, 2: L->R backhand, 3: Hop heavy slam
+        comboQueued: false,
+        comboResetTimer: 0,
         attackTimer: 0,
-        attackDuration: 0.34,
+        attackDuration: 0.48,
         attackHitSet: new Set(),
+        slamImpactDone: false,
+        // Dynamic slash arc VFX fade state (0.15s rapid fade)
+        slashActive: false,
+        slashFadeTimer: 0,
+        slashFadeDuration: 0.15,
+        slamRingTimer: 0,
         // Dodge state
         dodging: false,
         dodgeTimer: 0,
@@ -1744,6 +1922,10 @@
         invulnTimer: 0,
       };
 
+      const combatJuice = {
+        hitstopTimer: 0,
+      };
+
       const cameraState = {
         yaw: 0,
         pitch: 0.42,
@@ -1751,7 +1933,9 @@
         targetX: 0,
         targetY: 0.9,
         targetZ: 4.5,
-        shake: 0,
+        shakeTimer: 0,
+        shakeDuration: 0.1,
+        shakeIntensity: 0,
       };
 
       // HUD DOM References
@@ -1876,15 +2060,83 @@
       }
       attachOrbitHandlers(cameraOrbitZone);
 
-      // Actions: Attack, Dodge, Jump
-      function triggerAttack() {
-        AudioFX.unlock();
-        if (playerState.attacking || playerState.dodging) return;
+      // Non-linear Easing Functions for Action Game Feel
+      function easeOutExpo(t) {
+        return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t);
+      }
+
+      function easeInOutQuad(t) {
+        return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      }
+
+      function startComboStep(step) {
         playerState.attacking = true;
+        playerState.comboStep = step;
+        playerState.comboQueued = false;
+        playerState.comboResetTimer = 0;
         playerState.attackTimer = 0;
         playerState.attackHitSet.clear();
-        hero.slashVfx.visible = true;
+        playerState.slamImpactDone = false;
+
+        // Re-aim slightly toward movement input when starting each combo hit
+        const input = getCameraRelativeInput();
+        if (input.lenSq > 0.02) {
+          playerState.facingYaw = Math.atan2(input.x, input.z);
+        }
+
+        if (step === 1) {
+          // 1st Hit: 20% anticipation, 25% EaseOutExpo slash, 55% heavy recovery
+          playerState.attackDuration = 0.48;
+          hero.slashPivot.rotation.set(0, 0, 0);
+        } else if (step === 2) {
+          // 2nd Hit: Zero anticipation instant backhand diagonal slash + 70% recovery
+          playerState.attackDuration = 0.38;
+          hero.slashPivot.rotation.set(0.18, 0, 0.52);
+          const fwdX = Math.sin(playerState.facingYaw);
+          const fwdZ = Math.cos(playerState.facingYaw);
+          playerState.lungeVx = fwdX * 6.5;
+          playerState.lungeVz = fwdZ * 6.5;
+          // Immediate slash arc on Hit 2 (no windup)
+          playerState.slashActive = true;
+          playerState.slashFadeTimer = 0;
+          hero.slashVfx.visible = true;
+        } else {
+          // 3rd Hit: Small hop heavy overhead slam
+          playerState.attackDuration = 0.58;
+          hero.slashPivot.rotation.set(0, 0, Math.PI * 0.5);
+          if (playerState.grounded) {
+            playerState.grounded = false;
+            playerState.vy = 4.9;
+            playerState.squash = 1.2;
+          }
+          const fwdX = Math.sin(playerState.facingYaw);
+          const fwdZ = Math.cos(playerState.facingYaw);
+          playerState.lungeVx = fwdX * 7.2;
+          playerState.lungeVz = fwdZ * 7.2;
+        }
+
         AudioFX.playSlash();
+      }
+
+      // Actions: Attack (3-Hit Combo + Input Buffer), Dodge, Jump
+      function triggerAttack() {
+        AudioFX.unlock();
+        if (playerState.dodging) return;
+
+        if (!playerState.attacking) {
+          const nextStep =
+            playerState.comboResetTimer > 0 && playerState.comboStep < 3
+              ? playerState.comboStep + 1
+              : 1;
+          startComboStep(nextStep);
+          return;
+        }
+
+        // Buffer next combo hit if tapped mid-swing
+        const progress = playerState.attackTimer / playerState.attackDuration;
+        if (progress > 0.22 && playerState.comboStep < 3) {
+          playerState.comboQueued = true;
+        }
       }
 
       function triggerJump() {
@@ -1893,6 +2145,7 @@
         playerState.grounded = false;
         playerState.vy = 7.4;
         playerState.squash = 1.24;
+        playerState.earPitchVel += 6.5;
         spawnBurst(playerState.x, 0.08, playerState.z, 0x94a3b8, 6, 2.2, 0.28);
         AudioFX.playJump();
       }
@@ -1906,6 +2159,9 @@
         playerState.invulnTimer = 0.34;
         // Cancel attack recovery if mid-swing for snappy Souls-like feel
         playerState.attacking = false;
+        playerState.comboQueued = false;
+        playerState.comboStep = 0;
+        playerState.slashActive = false;
         hero.slashVfx.visible = false;
 
         // Dash along input direction if moving, else facing direction
@@ -2118,7 +2374,17 @@
           playerState.invulnTimer = Math.max(0, playerState.invulnTimer - dt);
         }
 
-        // Horizontal Movement or Dodge Dash
+        if (!playerState.attacking && playerState.comboResetTimer > 0) {
+          playerState.comboResetTimer = Math.max(0, playerState.comboResetTimer - dt);
+          if (playerState.comboResetTimer <= 0) {
+            playerState.comboStep = 0;
+          }
+        }
+
+        const prevX = playerState.x;
+        const prevZ = playerState.z;
+
+        // Horizontal Movement, Lunge Momentum, or Dodge Dash
         let speedRatio = 0;
         if (playerState.dodging) {
           playerState.dodgeTimer += dt;
@@ -2135,21 +2401,31 @@
         } else {
           const input = getCameraRelativeInput();
           if (input.lenSq > 0.001) {
-            const moveSpeed = playerState.attacking ? 2.8 : 6.1;
+            const moveSpeed = playerState.attacking ? 1.8 : 6.1;
             const norm = Math.sqrt(input.lenSq);
             const nx = input.x / norm;
             const nz = input.z / norm;
             playerState.x += nx * moveSpeed * input.mag * dt;
             playerState.z += nz * moveSpeed * input.mag * dt;
 
+            const turnRate = playerState.attacking ? 5 : 15;
             const targetYaw = Math.atan2(nx, nz);
             playerState.facingYaw = lerpAngle(
               playerState.facingYaw,
               targetYaw,
-              1 - Math.exp(-15 * dt)
+              1 - Math.exp(-turnRate * dt)
             );
             speedRatio = input.mag;
           }
+        }
+
+        // Apply Attack Lunge Impulse & Exponential Friction
+        if (Math.abs(playerState.lungeVx) > 0.02 || Math.abs(playerState.lungeVz) > 0.02) {
+          playerState.x += playerState.lungeVx * dt;
+          playerState.z += playerState.lungeVz * dt;
+          const lungeDamp = Math.exp(-13 * dt);
+          playerState.lungeVx *= lungeDamp;
+          playerState.lungeVz *= lungeDamp;
         }
 
         // Jump & Gravity
@@ -2160,13 +2436,29 @@
             playerState.y = 0;
             playerState.vy = 0;
             playerState.grounded = true;
-            playerState.squash = 0.78;
+            playerState.squash = 0.76;
+            playerState.earPitchVel -= 7.5; // Ears whip downward/forward on landing
             spawnBurst(playerState.x, 0.06, playerState.z, 0x94a3b8, 5, 2.0, 0.25);
           }
         }
 
         resolveWorldCollisions(playerState, 0.45);
         playerState.squash = THREE.MathUtils.damp(playerState.squash, 1, 12, dt);
+
+        // Compute World Acceleration for Spring-Damper Ear Physics
+        const curVelX = dt > 0.0001 ? (playerState.x - prevX) / dt : 0;
+        const curVelZ = dt > 0.0001 ? (playerState.z - prevZ) / dt : 0;
+        const accelX = dt > 0.0001 ? (curVelX - playerState.prevVelX) / dt : 0;
+        const accelZ = dt > 0.0001 ? (curVelZ - playerState.prevVelZ) / dt : 0;
+        playerState.prevVelX = curVelX;
+        playerState.prevVelZ = curVelZ;
+
+        const fwdX = Math.sin(playerState.facingYaw);
+        const fwdZ = Math.cos(playerState.facingYaw);
+        const rightX = Math.cos(playerState.facingYaw);
+        const rightZ = -Math.sin(playerState.facingYaw);
+        const forwardAccel = accelX * fwdX + accelZ * fwdZ;
+        const sideAccel = accelX * rightX + accelZ * rightZ;
 
         // Apply Root Transform
         hero.root.position.set(playerState.x, playerState.y, playerState.z);
@@ -2178,13 +2470,16 @@
         hero.contactShadow.position.y = -playerState.y + 0.015;
 
         // Procedural Rabbit Hop & Idle Breathing Animation
-        if (speedRatio > 0.05 && playerState.grounded) {
+        let targetWaistYaw = 0;
+        let targetWaistLean = 0;
+
+        if (speedRatio > 0.05 && playerState.grounded && !playerState.attacking) {
           playerState.walkPhase += dt * (8.5 + speedRatio * 4.5);
           const hop = Math.abs(Math.sin(playerState.walkPhase));
           const stride = Math.sin(playerState.walkPhase);
 
           hero.bodyPivot.position.y = hop * 0.22;
-          hero.bodyPivot.rotation.x = playerState.dodging ? 0.42 : 0.14 * speedRatio;
+          targetWaistLean = playerState.dodging ? 0.42 : 0.14 * speedRatio;
           hero.bodyPivot.scale.set(
             1 + (1 - hop) * 0.06,
             (0.96 + hop * 0.08) * playerState.squash,
@@ -2195,17 +2490,12 @@
           hero.footL.position.y = 0.07 + Math.max(0, stride) * 0.09;
           hero.footR.position.z = 0.1 - stride * 0.18;
           hero.footR.position.y = 0.07 + Math.max(0, -stride) * 0.09;
-
-          hero.earL.rotation.x = -0.18 - hop * 0.25;
-          hero.earR.rotation.x = -0.18 - hop * 0.22;
           hero.cape.rotation.x = 0.35 + speedRatio * 0.35;
         } else {
           // Idle breathing + mid-air pose
           const breath = Math.sin(elapsed * 2.8);
           hero.bodyPivot.position.y = 0;
-          hero.bodyPivot.rotation.x = playerState.dodging
-            ? 0.45
-            : THREE.MathUtils.damp(hero.bodyPivot.rotation.x, 0, 12, dt);
+          targetWaistLean = playerState.dodging ? 0.45 : 0;
 
           const sy = (1 + breath * 0.032) * playerState.squash;
           const sxz = 1 - breath * 0.018;
@@ -2213,50 +2503,191 @@
 
           hero.footL.position.set(-0.2, 0.07, 0.1);
           hero.footR.position.set(0.2, 0.07, 0.1);
-
-          const earTwitch = Math.sin(elapsed * 2.2) * 0.05;
-          hero.earL.rotation.x = playerState.grounded ? -0.08 + earTwitch : -0.45;
-          hero.earR.rotation.x = playerState.grounded ? -0.08 - earTwitch : -0.45;
           hero.cape.rotation.x = 0.24 + breath * 0.04;
         }
 
-        // Sword Slash Animation & Combat Hit Detection
+        // =====================================================================
+        // 3-Hit Combo Sword Animation, 3-Phase Easing, Body Lunge & Slash Arc
+        // =====================================================================
         if (playerState.attacking) {
+          const prevT = playerState.attackTimer / playerState.attackDuration;
           playerState.attackTimer += dt;
           const t = Math.min(1, playerState.attackTimer / playerState.attackDuration);
 
-          // 3-phase horizontal sweep: fast windup -> sweeping slash -> follow-through
-          let swingYaw;
-          if (t < 0.2) {
-            const k = t / 0.2;
-            swingYaw = THREE.MathUtils.lerp(0.25, -1.45, k);
-          } else if (t < 0.68) {
-            const k = (t - 0.2) / 0.48;
-            const eased = 1 - Math.pow(1 - k, 2.5);
-            swingYaw = THREE.MathUtils.lerp(-1.45, 1.55, eased);
+          const step = playerState.comboStep;
+          let armX = -0.3;
+          let armY = 0;
+          let armZ = 0.2;
+          let swordX = 1.48;
+          let swordY = 0.1;
+          let swordZ = -1.35;
+          let inHitWindow = false;
+          let slashProgress = 0;
+
+          if (step === 1) {
+            // 1st Hit: Right-to-Left Horizontal Sweep
+            // 20% Anticipation -> 25% EaseOutExpo Slash -> 55% Heavy Recovery
+            if (t < 0.2) {
+              const k = t / 0.2;
+              const e = easeInOutQuad(k);
+              armY = THREE.MathUtils.lerp(0.25, -1.7, e);
+              armX = THREE.MathUtils.lerp(-0.1, -0.42, e);
+              armZ = THREE.MathUtils.lerp(0.15, -0.35, e);
+              targetWaistYaw = THREE.MathUtils.lerp(0, -0.45, e);
+              targetWaistLean = THREE.MathUtils.lerp(0, -0.14, e);
+              hero.bodyPivot.scale.y *= THREE.MathUtils.lerp(1, 0.9, e);
+            } else if (t < 0.45) {
+              const k = (t - 0.2) / 0.25;
+              const e = easeOutExpo(k);
+              if (prevT < 0.2) {
+                // Trigger Lunge Impulse & Slash Arc at start of active swing
+                playerState.lungeVx = fwdX * 7.4;
+                playerState.lungeVz = fwdZ * 7.4;
+                playerState.slashActive = true;
+                playerState.slashFadeTimer = 0;
+                hero.slashVfx.visible = true;
+                playerState.earPitchVel -= 5.2;
+              }
+              armY = THREE.MathUtils.lerp(-1.7, 1.75, e);
+              armX = -0.38;
+              armZ = THREE.MathUtils.lerp(-0.35, 0.45, e);
+              targetWaistYaw = THREE.MathUtils.lerp(-0.45, 0.58, e);
+              targetWaistLean = THREE.MathUtils.lerp(-0.14, 0.34, e);
+              inHitWindow = true;
+              slashProgress = e;
+            } else {
+              const k = (t - 0.45) / 0.55;
+              const e = easeInOutQuad(k);
+              armY = THREE.MathUtils.lerp(1.75, 0.3, e);
+              armX = THREE.MathUtils.lerp(-0.38, -0.1, e);
+              armZ = THREE.MathUtils.lerp(0.45, 0.15, e);
+              targetWaistYaw = THREE.MathUtils.lerp(0.58, 0, e);
+              targetWaistLean = THREE.MathUtils.lerp(0.34, 0, e);
+              if (t < 0.54) {
+                inHitWindow = true;
+                slashProgress = 1;
+              }
+            }
+          } else if (step === 2) {
+            // 2nd Hit: Left-to-Right Backhand Diagonal Rising Slash (0% Anticipation!)
+            // 30% EaseOutExpo Instant Slash -> 70% Heavy Recovery
+            if (t < 0.3) {
+              const k = t / 0.3;
+              const e = easeOutExpo(k);
+              armY = THREE.MathUtils.lerp(1.72, -1.6, e);
+              armX = THREE.MathUtils.lerp(-0.05, -0.78, e);
+              armZ = THREE.MathUtils.lerp(0.55, -0.4, e);
+              swordX = 1.45;
+              swordZ = THREE.MathUtils.lerp(1.25, 0.95, e);
+              targetWaistYaw = THREE.MathUtils.lerp(0.55, -0.52, e);
+              targetWaistLean = THREE.MathUtils.lerp(0.28, -0.08, e);
+              inHitWindow = true;
+              slashProgress = e;
+            } else {
+              const k = (t - 0.3) / 0.7;
+              const e = easeInOutQuad(k);
+              armY = THREE.MathUtils.lerp(-1.6, 0.15, e);
+              armX = THREE.MathUtils.lerp(-0.78, -0.1, e);
+              armZ = THREE.MathUtils.lerp(-0.4, 0.15, e);
+              swordX = THREE.MathUtils.lerp(1.45, 0.8, e);
+              swordZ = THREE.MathUtils.lerp(0.95, -0.25, e);
+              targetWaistYaw = THREE.MathUtils.lerp(-0.52, 0, e);
+              targetWaistLean = THREE.MathUtils.lerp(-0.08, 0, e);
+              if (t < 0.38) {
+                inHitWindow = true;
+                slashProgress = 1;
+              }
+            }
           } else {
-            const k = (t - 0.68) / 0.32;
-            swingYaw = THREE.MathUtils.lerp(1.55, 0.25, k);
+            // 3rd Hit: Small Hop Heavy Overhead Cleave
+            // 22% Hop & Overhead Windup -> 25% EaseOutExpo Heavy Slam -> 53% Weighty Recovery
+            if (t < 0.22) {
+              const k = t / 0.22;
+              const e = easeInOutQuad(k);
+              armX = THREE.MathUtils.lerp(-0.2, -2.55, e);
+              armY = THREE.MathUtils.lerp(0.15, 0, e);
+              armZ = -0.18;
+              swordX = THREE.MathUtils.lerp(1.0, 0.65, e);
+              swordZ = 0;
+              targetWaistLean = THREE.MathUtils.lerp(0, -0.26, e);
+            } else if (t < 0.47) {
+              const k = (t - 0.22) / 0.25;
+              const e = easeOutExpo(k);
+              if (prevT < 0.22) {
+                playerState.vy = Math.min(playerState.vy, -8.5);
+                playerState.slashActive = true;
+                playerState.slashFadeTimer = 0;
+                hero.slashVfx.visible = true;
+                playerState.earPitchVel -= 9.0;
+              }
+              armX = THREE.MathUtils.lerp(-2.55, 1.05, e);
+              armY = 0.1;
+              armZ = -0.15;
+              swordX = THREE.MathUtils.lerp(0.65, 1.55, e);
+              swordZ = 0;
+              targetWaistLean = THREE.MathUtils.lerp(-0.26, 0.46, e);
+              inHitWindow = true;
+              slashProgress = e;
+
+              if (k > 0.72 && !playerState.slamImpactDone) {
+                playerState.slamImpactDone = true;
+                playerState.squash = 0.72;
+                playerState.slamRingTimer = 0.26;
+                hero.slamRing.position.set(
+                  playerState.x + fwdX * 1.15,
+                  0.04,
+                  playerState.z + fwdZ * 1.15
+                );
+                hero.slamRing.scale.setScalar(0.5);
+                hero.slamRing.visible = true;
+                cameraState.shakeTimer = Math.max(cameraState.shakeTimer, 0.1);
+                cameraState.shakeIntensity = Math.max(cameraState.shakeIntensity, 0.14);
+                spawnBurst(
+                  playerState.x + fwdX * 1.2,
+                  0.12,
+                  playerState.z + fwdZ * 1.2,
+                  0x38bdf8,
+                  14,
+                  6.2,
+                  0.35
+                );
+              }
+            } else {
+              const k = (t - 0.47) / 0.53;
+              const e = easeInOutQuad(k);
+              armX = THREE.MathUtils.lerp(1.05, 0, e);
+              armY = THREE.MathUtils.lerp(0.1, 0, e);
+              armZ = THREE.MathUtils.lerp(-0.15, 0.1, e);
+              swordX = THREE.MathUtils.lerp(1.55, 0.65, e);
+              swordZ = THREE.MathUtils.lerp(0, -0.25, e);
+              targetWaistLean = THREE.MathUtils.lerp(0.46, 0, e);
+              if (t < 0.56) {
+                inHitWindow = true;
+                slashProgress = 1;
+              }
+            }
           }
 
-          hero.armRightPivot.rotation.set(-0.35, swingYaw, 0.25);
-          hero.swordPivot.rotation.set(1.48, 0.1, -1.35);
+          hero.armRightPivot.rotation.set(armX, armY, armZ);
+          hero.swordPivot.rotation.set(swordX, swordY, swordZ);
 
-          // Slash Crescent VFX
-          if (t > 0.18 && t < 0.78) {
-            const vt = (t - 0.18) / 0.6;
-            hero.slashVfx.visible = true;
-            hero.slashVfx.rotation.z = THREE.MathUtils.lerp(-1.3, 1.4, vt);
-            hero.slashMat.opacity = Math.sin(vt * Math.PI) * 0.82;
-          } else {
-            hero.slashVfx.visible = false;
+          // Unfold Crescent Slash Arc along Swing Angle
+          if (playerState.slashActive) {
+            if (step === 1) {
+              hero.slashVfx.rotation.y = THREE.MathUtils.lerp(-1.15, 1.35, slashProgress);
+            } else if (step === 2) {
+              hero.slashVfx.rotation.y = THREE.MathUtils.lerp(1.35, -1.15, slashProgress);
+            } else {
+              hero.slashVfx.rotation.y = THREE.MathUtils.lerp(-1.0, 0.95, slashProgress);
+            }
+            const arcScale = 0.72 + slashProgress * 0.36;
+            hero.slashVfx.scale.set(arcScale, 1, arcScale);
           }
 
-          // Active Hitbox Check during blade sweep
-          if (t >= 0.2 && t <= 0.72) {
-            const fwdX = Math.sin(playerState.facingYaw);
-            const fwdZ = Math.cos(playerState.facingYaw);
-
+          // Active Hitbox Check during Blade Sweep
+          if (inHitWindow) {
+            const hitDmg = step === 3 ? 55 : step === 2 ? 38 : 34;
+            const hitReach = step === 3 ? 2.85 : 2.6;
             for (let i = 0; i < enemies.length; i++) {
               const en = enemies[i];
               if (!en.alive || playerState.attackHitSet.has(en)) continue;
@@ -2265,20 +2696,23 @@
               const dz = en.root.position.z - playerState.z;
               const dist = Math.hypot(dx, dz);
 
-              // Sword reach ~ 2.45m
-              if (dist < 2.55) {
+              if (dist < hitReach) {
                 const dot = dist > 0.01 ? (dx * fwdX + dz * fwdZ) / dist : 1;
-                if (dot > -0.15) {
+                if (dot > -0.2) {
                   playerState.attackHitSet.add(en);
-                  damageEnemy(en, 35, dx, dz, dist);
+                  damageEnemy(en, hitDmg, dx, dz, dist, step);
                 }
               }
             }
           }
 
-          if (t >= 1) {
+          // Combo Cancel Window: Chain smoothly into next hit if buffered!
+          const cancelPoint = step === 1 ? 0.56 : step === 2 ? 0.52 : 1.0;
+          if (playerState.comboQueued && t >= cancelPoint && step < 3) {
+            startComboStep(step + 1);
+          } else if (t >= 1) {
             playerState.attacking = false;
-            hero.slashVfx.visible = false;
+            playerState.comboResetTimer = 0.45;
           }
         } else {
           // Resting Sword Idle / Run Sway
@@ -2305,29 +2739,111 @@
           hero.swordPivot.rotation.y = THREE.MathUtils.damp(hero.swordPivot.rotation.y, 0.18, 12, dt);
           hero.swordPivot.rotation.z = THREE.MathUtils.damp(hero.swordPivot.rotation.z, -0.25, 12, dt);
         }
+
+        // Dynamic Slash Arc Rapid 0.15s Fade-Out
+        if (playerState.slashActive) {
+          playerState.slashFadeTimer += dt;
+          const ft = playerState.slashFadeTimer / playerState.slashFadeDuration;
+          if (ft >= 1) {
+            playerState.slashActive = false;
+            hero.slashVfx.visible = false;
+            hero.slashMat.opacity = 0;
+            hero.slashCoreMat.opacity = 0;
+          } else {
+            const fade = Math.pow(1 - ft, 2);
+            hero.slashMat.opacity = 0.92 * fade;
+            hero.slashCoreMat.opacity = 0.98 * fade;
+          }
+        }
+
+        // Ground Slam Shockwave Ring Animation
+        if (playerState.slamRingTimer > 0) {
+          playerState.slamRingTimer = Math.max(0, playerState.slamRingTimer - dt);
+          const rt = 1 - playerState.slamRingTimer / 0.26;
+          hero.slamRing.scale.setScalar(0.5 + rt * 3.4);
+          hero.slamRingMat.opacity = (1 - rt) * 0.85;
+          if (playerState.slamRingTimer <= 0) {
+            hero.slamRing.visible = false;
+          }
+        }
+
+        // Smooth Waist Twist & Lean + Head Counter-Stabilization
+        const prevWaistYaw = playerState.waistYaw;
+        playerState.waistYaw = THREE.MathUtils.damp(playerState.waistYaw, targetWaistYaw, 20, dt);
+        playerState.waistLean = THREE.MathUtils.damp(playerState.waistLean, targetWaistLean, 18, dt);
+        hero.bodyPivot.rotation.y = playerState.waistYaw;
+        hero.bodyPivot.rotation.x = playerState.waistLean;
+        hero.headPivot.rotation.y = -playerState.waistYaw * 0.55;
+
+        // Second-Order Spring-Damper Physics for Long Ears (Inertia on lunge/stop!)
+        const waistAngularVel = dt > 0.0001 ? (playerState.waistYaw - prevWaistYaw) / dt : 0;
+        const targetEarPitch = playerState.grounded
+          ? -0.08 + Math.sin(elapsed * 2.2) * 0.04 - speedRatio * 0.22
+          : -0.48;
+        const springK = 145;
+        const springDamp = 10.5;
+
+        // Inject inertia from forward acceleration/braking and waist twist
+        const pitchForce =
+          (targetEarPitch - playerState.earPitch) * springK -
+          playerState.earPitchVel * springDamp -
+          THREE.MathUtils.clamp(forwardAccel * 0.16, -12, 12);
+        playerState.earPitchVel += pitchForce * dt;
+        playerState.earPitch = THREE.MathUtils.clamp(
+          playerState.earPitch + playerState.earPitchVel * dt,
+          -1.15,
+          0.95
+        );
+
+        const rollForce =
+          (0 - playerState.earRoll) * springK -
+          playerState.earRollVel * springDamp -
+          THREE.MathUtils.clamp(sideAccel * 0.12 + waistAngularVel * 0.65, -10, 10);
+        playerState.earRollVel += rollForce * dt;
+        playerState.earRoll = THREE.MathUtils.clamp(
+          playerState.earRoll + playerState.earRollVel * dt,
+          -0.65,
+          0.65
+        );
+
+        hero.earL.rotation.x = playerState.earPitch;
+        hero.earR.rotation.x = playerState.earPitch * 0.94;
+        hero.earL.rotation.z = 0.14 + playerState.earRoll;
+        hero.earR.rotation.z = -0.14 + playerState.earRoll;
       }
 
-      function damageEnemy(en, dmg, dx, dz, dist) {
+      function damageEnemy(en, dmg, dx, dz, dist, comboStep = 1) {
         en.hp = Math.max(0, en.hp - dmg);
         en.hpFill.style.width = `${(en.hp / en.maxHp) * 100}%`;
 
-        // Knockback away from rabbit
+        // Strong Knockback away from rabbit
         const nx = dist > 0.01 ? dx / dist : Math.sin(playerState.facingYaw);
         const nz = dist > 0.01 ? dz / dist : Math.cos(playerState.facingYaw);
-        en.vx = nx * 9.5;
-        en.vz = nz * 9.5;
+        const knockPower = comboStep === 3 ? 13.5 : 10.0;
+        en.vx = nx * knockPower;
+        en.vz = nz * knockPower;
         en.telegraphTimer = 0;
 
         // Flash bright white
-        en.flashTimer = 0.12;
+        en.flashTimer = 0.13;
         en.armorMat.emissive.setHex(0xffffff);
-        en.armorMat.emissiveIntensity = 2.6;
+        en.armorMat.emissiveIntensity = 2.8;
         en.spikeMat.emissive.setHex(0xffffff);
-        en.spikeMat.emissiveIntensity = 2.6;
+        en.spikeMat.emissiveIntensity = 2.8;
 
-        // Impact particles & camera shake
-        spawnBurst(en.root.position.x, 1.05, en.root.position.z, 0x7dd3fc, 12, 6.2, 0.36);
-        cameraState.shake = Math.max(cameraState.shake, 0.14);
+        // Impact Sparks, 0.05s Hitstop Freeze & 0.1s Camera Micro-Shake
+        spawnBurst(
+          en.root.position.x,
+          1.05,
+          en.root.position.z,
+          0x7dd3fc,
+          comboStep === 3 ? 18 : 13,
+          6.8,
+          0.38
+        );
+        combatJuice.hitstopTimer = 0.05;
+        cameraState.shakeTimer = 0.1;
+        cameraState.shakeIntensity = comboStep === 3 ? 0.24 : 0.15;
 
         if (en.hp <= 0) {
           en.alive = false;
@@ -2430,7 +2946,8 @@
                 if (dist < 2.05 && playerState.invulnTimer <= 0 && playerState.y < 0.75) {
                   playerState.hp = Math.max(0, playerState.hp - 12);
                   playerState.invulnTimer = 0.45;
-                  cameraState.shake = 0.18;
+                  cameraState.shakeTimer = 0.1;
+                  cameraState.shakeIntensity = 0.18;
                   flashDamageVignette();
                   AudioFX.playPlayerHurt();
                   if (playerState.hp <= 0) {
@@ -2492,12 +3009,11 @@
 
         let shakeX = 0;
         let shakeY = 0;
-        if (cameraState.shake > 0.005) {
-          shakeX = (Math.random() - 0.5) * cameraState.shake;
-          shakeY = (Math.random() - 0.5) * cameraState.shake;
-          cameraState.shake *= Math.exp(-18 * dt);
-        } else {
-          cameraState.shake = 0;
+        if (cameraState.shakeTimer > 0) {
+          cameraState.shakeTimer = Math.max(0, cameraState.shakeTimer - dt);
+          const amp = (cameraState.shakeTimer / cameraState.shakeDuration) * cameraState.shakeIntensity;
+          shakeX = (Math.random() - 0.5) * amp;
+          shakeY = (Math.random() - 0.5) * amp;
         }
 
         camera.position.set(
@@ -2530,17 +3046,23 @@
       }
 
       function tick() {
-        const dt = Math.min(clock.getDelta(), 0.05);
+        const rawDt = Math.min(clock.getDelta(), 0.05);
         const elapsed = clock.elapsedTime;
 
-        // Subtle floating dust drift
-        dustMotes.rotation.y = elapsed * 0.025;
-        dustMotes.position.y = Math.sin(elapsed * 0.5) * 0.2;
+        // 0.05s Hitstop freeze for heavy impact resistance (camera shake still vibrates!)
+        if (combatJuice.hitstopTimer > 0) {
+          combatJuice.hitstopTimer = Math.max(0, combatJuice.hitstopTimer - rawDt);
+          updateCamera(rawDt);
+        } else {
+          // Subtle floating dust drift
+          dustMotes.rotation.y = elapsed * 0.025;
+          dustMotes.position.y = Math.sin(elapsed * 0.5) * 0.2;
 
-        updatePlayer(dt, elapsed);
-        updateEnemies(dt, elapsed);
-        updateParticles(dt);
-        updateCamera(dt);
+          updatePlayer(rawDt, elapsed);
+          updateEnemies(rawDt, elapsed);
+          updateParticles(rawDt);
+          updateCamera(rawDt);
+        }
 
         renderer.render(scene, camera);
 
