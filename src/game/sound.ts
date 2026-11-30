@@ -1,0 +1,292 @@
+/**
+ * 《月蝕之刃：絨毛騎士》純 Web Audio API 戰鬥音效合成模組
+ * 無需任何外部音效檔案或第三方套件，針對 iOS Safari (iPhone 15) 觸控解鎖最佳化。
+ */
+
+interface WebkitWindow extends Window {
+  webkitAudioContext?: typeof AudioContext;
+}
+
+class SoundManager {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  private muted = false;
+  private unlocked = false;
+  private listenersBound = false;
+
+  constructor() {
+    this.bindFirstGestureUnlock();
+  }
+
+  private bindFirstGestureUnlock(): void {
+    if (this.listenersBound || typeof window === 'undefined') return;
+    this.listenersBound = true;
+
+    const handleFirstGesture = () => {
+      this.unlock();
+      if (this.unlocked && this.ctx?.state === 'running') {
+        window.removeEventListener('touchstart', handleFirstGesture);
+        window.removeEventListener('pointerdown', handleFirstGesture);
+        window.removeEventListener('keydown', handleFirstGesture);
+      }
+    };
+
+    window.addEventListener('touchstart', handleFirstGesture, { passive: true });
+    window.addEventListener('pointerdown', handleFirstGesture, { passive: true });
+    window.addEventListener('keydown', handleFirstGesture, { passive: true });
+  }
+
+  private ensureContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+
+    if (!this.ctx) {
+      const win = window as WebkitWindow;
+      const AudioCtx = window.AudioContext ?? win.webkitAudioContext;
+      if (!AudioCtx) return null;
+
+      this.ctx = new AudioCtx();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.setValueAtTime(this.muted ? 0 : 1, this.ctx.currentTime);
+      this.masterGain.connect(this.ctx.destination);
+      this.noiseBuffer = this.createWhiteNoiseBuffer(this.ctx, 0.5);
+    }
+
+    return this.ctx;
+  }
+
+  private createWhiteNoiseBuffer(ctx: AudioContext, durationSeconds: number): AudioBuffer {
+    const length = Math.max(1, Math.floor(ctx.sampleRate * durationSeconds));
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const channelData = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      channelData[i] = Math.random() * 2 - 1;
+    }
+    return buffer;
+  }
+
+  /**
+   * 在玩家首次觸碰螢幕時喚醒 AudioContext，確保 iOS Safari (iPhone 15) 正常發聲。
+   */
+  public unlock(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {
+        // 忽略非使用者手勢期間的暫停錯誤，待下次觸控再解鎖
+      });
+    }
+
+    if (!this.unlocked) {
+      try {
+        const silentBuffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+        const silentSource = ctx.createBufferSource();
+        silentSource.buffer = silentBuffer;
+        silentSource.connect(ctx.destination);
+        silentSource.start(0);
+        this.unlocked = true;
+      } catch {
+        // 待下次有效互動時重試
+      }
+    }
+  }
+
+  public setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (this.ctx && this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : 1, this.ctx.currentTime, 0.015);
+    }
+  }
+
+  public isMuted(): boolean {
+    return this.muted;
+  }
+
+  private getReadyNodes(): { ctx: AudioContext; out: GainNode; now: number } | null {
+    if (this.muted) return null;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return null;
+
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+
+    return { ctx, out: this.masterGain, now: ctx.currentTime };
+  }
+
+  /**
+   * 揮劍破風聲：白噪音通過帶通濾波器並快速掃頻下滑
+   * - comboStep = 1: 清脆橫掃
+   * - comboStep = 2: 較快反手斜撩
+   * - comboStep = 3: 跳躍重劈（加入低頻轟鳴）
+   */
+  public playSlash(comboStep = 1): void {
+    const ready = this.getReadyNodes();
+    if (!ready || !this.noiseBuffer) return;
+
+    const { ctx, out, now } = ready;
+    const step = comboStep === 2 ? 2 : comboStep >= 3 ? 3 : 1;
+
+    const duration = step === 1 ? 0.17 : step === 2 ? 0.13 : 0.25;
+    const startFreq = step === 1 ? 2100 : step === 2 ? 2650 : 1450;
+    const endFreq = step === 1 ? 260 : step === 2 ? 340 : 130;
+    const filterQ = step === 1 ? 2.6 : step === 2 ? 3.0 : 1.9;
+    const peakGain = step === 1 ? 0.3 : step === 2 ? 0.28 : 0.38;
+
+    const noiseSource = ctx.createBufferSource();
+    noiseSource.buffer = this.noiseBuffer;
+
+    const bandpass = ctx.createBiquadFilter();
+    bandpass.type = 'bandpass';
+    bandpass.Q.setValueAtTime(filterQ, now);
+    bandpass.frequency.setValueAtTime(startFreq, now);
+    bandpass.frequency.exponentialRampToValueAtTime(endFreq, now + duration);
+
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.001, now);
+    noiseGain.gain.linearRampToValueAtTime(peakGain, now + 0.016);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    noiseSource.connect(bandpass).connect(noiseGain).connect(out);
+    noiseSource.start(now);
+    noiseSource.stop(now + duration + 0.01);
+
+    // 第 3 擊重劈加入低頻氣壓轟鳴
+    if (step === 3) {
+      const rumbleOsc = ctx.createOscillator();
+      const rumbleGain = ctx.createGain();
+      rumbleOsc.type = 'sawtooth';
+      rumbleOsc.frequency.setValueAtTime(135, now);
+      rumbleOsc.frequency.exponentialRampToValueAtTime(42, now + duration);
+
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.setValueAtTime(240, now);
+
+      rumbleGain.gain.setValueAtTime(0.001, now);
+      rumbleGain.gain.linearRampToValueAtTime(0.22, now + 0.02);
+      rumbleGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+      rumbleOsc.connect(lowpass).connect(rumbleGain).connect(out);
+      rumbleOsc.start(now);
+      rumbleOsc.stop(now + duration + 0.01);
+    }
+  }
+
+  /**
+   * 擊中怪物音效：低頻正弦波重擊感 + 高頻三角波符文大劍共鳴聲
+   */
+  public playHit(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+
+    // 1. 瞬間下滑的低頻正弦波（肉體重擊感）
+    const bodyOsc = ctx.createOscillator();
+    const bodyGain = ctx.createGain();
+    bodyOsc.type = 'sine';
+    bodyOsc.frequency.setValueAtTime(175, now);
+    bodyOsc.frequency.exponentialRampToValueAtTime(36, now + 0.14);
+
+    bodyGain.gain.setValueAtTime(0.001, now);
+    bodyGain.gain.linearRampToValueAtTime(0.36, now + 0.006);
+    bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+
+    bodyOsc.connect(bodyGain).connect(out);
+    bodyOsc.start(now);
+    bodyOsc.stop(now + 0.16);
+
+    // 2. 高頻金屬三角波（符文大劍清脆共鳴聲）
+    const chimeFrequencies = [1220, 1840];
+    for (let i = 0; i < chimeFrequencies.length; i++) {
+      const metalOsc = ctx.createOscillator();
+      const metalGain = ctx.createGain();
+      const baseFreq = chimeFrequencies[i];
+
+      metalOsc.type = 'triangle';
+      metalOsc.frequency.setValueAtTime(baseFreq, now);
+      metalOsc.frequency.exponentialRampToValueAtTime(baseFreq * 0.84, now + 0.13);
+
+      metalGain.gain.setValueAtTime(0.001, now);
+      metalGain.gain.linearRampToValueAtTime(i === 0 ? 0.12 : 0.08, now + 0.004);
+      metalGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.13);
+
+      metalOsc.connect(metalGain).connect(out);
+      metalOsc.start(now);
+      metalOsc.stop(now + 0.14);
+    }
+  }
+
+  /**
+   * 閃避衝刺聲：短促的氣流噴射聲
+   */
+  public playDodge(): void {
+    const ready = this.getReadyNodes();
+    if (!ready || !this.noiseBuffer) return;
+
+    const { ctx, out, now } = ready;
+    const duration = 0.14;
+
+    const jetNoise = ctx.createBufferSource();
+    jetNoise.buffer = this.noiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.setValueAtTime(1.5, now);
+    filter.frequency.setValueAtTime(1100, now);
+    filter.frequency.exponentialRampToValueAtTime(3400, now + 0.035);
+    filter.frequency.exponentialRampToValueAtTime(650, now + duration);
+
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.001, now);
+    noiseGain.gain.linearRampToValueAtTime(0.26, now + 0.012);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    jetNoise.connect(filter).connect(noiseGain).connect(out);
+    jetNoise.start(now);
+    jetNoise.stop(now + duration + 0.01);
+
+    const airOsc = ctx.createOscillator();
+    const airGain = ctx.createGain();
+    airOsc.type = 'sine';
+    airOsc.frequency.setValueAtTime(380, now);
+    airOsc.frequency.exponentialRampToValueAtTime(110, now + duration);
+
+    airGain.gain.setValueAtTime(0.09, now);
+    airGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    airOsc.connect(airGain).connect(out);
+    airOsc.start(now);
+    airOsc.stop(now + duration + 0.01);
+  }
+
+  /**
+   * 跳躍音效：輕快的低頻彈跳聲
+   */
+  public playJump(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+    const duration = 0.12;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(145, now);
+    osc.frequency.exponentialRampToValueAtTime(355, now + duration);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.16, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    osc.connect(gain).connect(out);
+    osc.start(now);
+    osc.stop(now + duration + 0.01);
+  }
+}
+
+export const soundManager = new SoundManager();
+export default soundManager;
