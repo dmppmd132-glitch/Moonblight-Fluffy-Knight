@@ -261,65 +261,419 @@ function createTeardropEarGeometry(scaleRadius: number, heightScale: number): TH
   return geo;
 }
 
+const HEAD_ELLIPSOID_RX = 0.37 * 1.16;
+const HEAD_ELLIPSOID_RY = 0.37 * 0.92;
+const HEAD_ELLIPSOID_RZ = 0.37 * 1.02;
+
+function evalHeadEllipsoid(
+  phi: number,
+  lat: number,
+  pad: number,
+  target = new THREE.Vector3()
+): THREE.Vector3 {
+  const cosLat = Math.cos(lat);
+  return target.set(
+    (HEAD_ELLIPSOID_RX + pad) * cosLat * Math.sin(phi),
+    (HEAD_ELLIPSOID_RY + pad) * Math.sin(lat),
+    (HEAD_ELLIPSOID_RZ + pad) * cosLat * Math.cos(phi)
+  );
+}
+
 /**
- * 建立頭盔後腦勺微向後翹起的暗銀色騎士護頸甲（Neck Guard）
+ * 建立頭頂可愛立體彎曲絨毛呆毛（Fur Tuft）幾何體
  */
-function createHelmetNeckGuardGeometry(): THREE.BufferGeometry {
-  const profile = [
-    new THREE.Vector2(0.386, 0.015),
-    new THREE.Vector2(0.41, -0.025),
-    new THREE.Vector2(0.442, -0.068),
-    new THREE.Vector2(0.472, -0.096),
-    new THREE.Vector2(0.482, -0.092),
-  ];
-  // LatheGeometry 中 phi = Math.PI 對應 -Z 正後方
-  const geo = new THREE.LatheGeometry(profile, 24, Math.PI * 0.65, Math.PI * 0.7);
+function createFurTuftGeometry(
+  height: number,
+  baseRadius: number,
+  leanX: number,
+  leanZ: number
+): THREE.BufferGeometry {
+  const radialSegs = 12;
+  const heightSegs = 10;
+  const positions: number[] = [];
+  const indices: number[] = [];
+
+  for (let iy = 0; iy <= heightSegs; iy++) {
+    const t = iy / heightSegs;
+    const cx = leanX * Math.pow(t, 1.55);
+    const cy = height * t;
+    const cz = leanZ * Math.pow(t, 1.55);
+
+    const taper =
+      t === 1
+        ? 0
+        : Math.sin(Math.PI * (0.14 + 0.84 * t)) * Math.pow(1 - t, 0.36);
+    const r = baseRadius * taper;
+
+    for (let ix = 0; ix <= radialSegs; ix++) {
+      const ang = (ix / radialSegs) * Math.PI * 2;
+      positions.push(
+        cx + Math.cos(ang) * r,
+        cy,
+        cz + Math.sin(ang) * r * 0.86
+      );
+    }
+  }
+
+  const ringStride = radialSegs + 1;
+  for (let iy = 0; iy < heightSegs; iy++) {
+    for (let ix = 0; ix < radialSegs; ix++) {
+      const a = iy * ringStride + ix;
+      const b = a + 1;
+      const c = (iy + 1) * ringStride + ix;
+      const d = c + 1;
+      indices.push(a, c, b);
+      indices.push(b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
 }
 
 /**
- * 建立戰損迷你騎士半盔幾何體（局部帶戰損缺口與額頭微缺弧線，保留下半張臉）
+ * 建立女武神 V 型白銀頭冠幾何體（環繞額頭與後腦勺，正面形成 V 字護額）
  */
-function createBattleWornHelmetGeometry(radius: number): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(radius, 40, 24, 0, Math.PI * 2, 0, Math.PI * 0.56);
-  const pos = geo.attributes.position as THREE.BufferAttribute;
+function createValkyrieCircletGeometry(): THREE.BufferGeometry {
+  const phiSegs = 72;
+  // 6 個剖面點：內下 -> 外下 -> 外中脊 -> 外上 -> 內上 -> 內中
+  const profileCount = 6;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const p = new THREE.Vector3();
 
-  for (let i = 0; i < pos.count; i++) {
-    let x = pos.getX(i);
-    let y = pos.getY(i);
-    let z = pos.getZ(i);
+  for (let i = 0; i <= phiSegs; i++) {
+    const phi = -Math.PI + (i / phiSegs) * Math.PI * 2;
+    const absPhi = Math.abs(phi);
 
-    // 前額正中略微下壓形成騎士頭盔眉峰（V-peak），兩側保持圓潤不擋豆豆眼
-    if (z > 0.1 && y < 0.12) {
-      const centerFront = Math.exp(-Math.pow(x / 0.11, 2));
-      y -= centerFront * 0.032;
-      z += centerFront * 0.012;
+    let latCenter = 0.255;
+    let halfLat = 0.068;
+
+    if (absPhi < 0.78) {
+      const u = absPhi / 0.78;
+      latCenter = 0.255 - 0.148 * Math.pow(1 - u, 1.15) + 0.052 * Math.sin(u * Math.PI);
+      halfLat = 0.068 + 0.082 * Math.pow(1 - u, 1.35);
     }
 
-    // 右額上方（-X 側）加入一道細緻戰損刀痕凹槽與微缺口
-    const scarDist = Math.abs((x + 0.14) * 0.78 + (y - 0.19) * 0.62);
-    if (z > 0.12 && x < -0.02 && x > -0.26 && y > 0.05 && y < 0.3 && scarDist < 0.024) {
-      const dent = (1 - scarDist / 0.024) * 0.016;
-      const len = Math.hypot(x, y, z) || 1;
-      x -= (x / len) * dent;
-      y -= (y / len) * dent;
-      z -= (z / len) * dent;
-    }
+    const cross: Array<[number, number]> = [
+      [latCenter - halfLat * 0.92, -0.006],
+      [latCenter - halfLat, 0.017],
+      [latCenter - halfLat * 0.12, 0.031],
+      [latCenter + halfLat, 0.017],
+      [latCenter + halfLat * 0.92, -0.006],
+      [latCenter, -0.009],
+    ];
 
-    // 下緣稍微外翻形成厚實鐵甲帽簷感
-    if (y < 0.04) {
-      const flare = (0.04 - y) * 0.18;
-      x *= 1 + flare;
-      z *= 1 + flare;
+    for (const [lat, pad] of cross) {
+      evalHeadEllipsoid(phi, lat, pad, p);
+      positions.push(p.x, p.y, p.z);
     }
-
-    pos.setXYZ(i, x, y, z);
   }
 
-  pos.needsUpdate = true;
+  for (let i = 0; i < phiSegs; i++) {
+    const base = i * profileCount;
+    const next = (i + 1) * profileCount;
+    for (let k = 0; k < profileCount; k++) {
+      const kNext = (k + 1) % profileCount;
+      const a = base + k;
+      const b = base + kNext;
+      const c = next + k;
+      const d = next + kNext;
+      indices.push(a, c, b);
+      indices.push(b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
+}
+
+/**
+ * 建立尖角朝上的對稱新月寶石幾何體（用於女武神頭冠正面護額）
+ */
+function createUpwardCrescentGeometry(outerR: number, depth: number): THREE.BufferGeometry {
+  const theta0 = Math.PI * 0.17;
+  const theta1 = Math.PI - theta0;
+  const x0 = outerR * Math.cos(theta0);
+  const y0 = outerR * Math.sin(theta0);
+  const cy = outerR * 0.35;
+  const innerR = Math.hypot(x0, y0 - cy);
+  const alpha0 = Math.atan2(y0 - cy, x0);
+  const alpha1 = Math.atan2(y0 - cy, -x0);
+
+  const shape = new THREE.Shape();
+  shape.absarc(0, 0, outerR, theta1, Math.PI * 2 + theta0, false);
+  shape.absarc(0, cy, innerR, alpha0, alpha1, true);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: depth * 0.28,
+    bevelSize: depth * 0.22,
+    bevelSegments: 2,
+  });
+  geo.translate(0, 0, -depth * 0.5);
+  return geo;
+}
+
+/**
+ * 建立女武神耳側立體水滴羽毛幾何體
+ */
+function createFeatherGeometry(length: number, width: number, thickness: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, -width * 0.22);
+  shape.quadraticCurveTo(length * 0.36, -width * 0.56, length * 0.78, -width * 0.28);
+  shape.quadraticCurveTo(length * 0.96, -width * 0.08, length, width * 0.08);
+  shape.quadraticCurveTo(length * 0.72, width * 0.44, length * 0.28, width * 0.36);
+  shape.quadraticCurveTo(length * 0.06, width * 0.26, 0, width * 0.12);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness,
+    bevelEnabled: true,
+    bevelThickness: thickness * 0.45,
+    bevelSize: thickness * 0.35,
+    bevelSegments: 2,
+  });
+  geo.translate(0, 0, -thickness * 0.5);
+  return geo;
+}
+
+/**
+ * 計算暗金十字稜角半盔（Crusader Helm）上蓋前緣的倒 V 字眉框高度
+ */
+function getCrusaderVisorLat(phi: number): number {
+  const absPhi = Math.abs(phi);
+  if (absPhi <= 0.56) {
+    // 中央眉心向下尖突 (-0.095)，越過雙眼上方拱起 (+0.16)
+    return THREE.MathUtils.lerp(-0.095, 0.16, absPhi / 0.56);
+  }
+  if (absPhi <= 1.38) {
+    // 由眼尾斜降到兩側太陽穴圓鈕位置 (-0.04)
+    return THREE.MathUtils.lerp(0.16, -0.04, (absPhi - 0.56) / (1.38 - 0.56));
+  }
+  // 後腦勺包覆下降形成護頸輪廓
+  return THREE.MathUtils.lerp(-0.04, -0.44, Math.min(1, (absPhi - 1.38) / (Math.PI - 1.38)));
+}
+
+/**
+ * 建立 Low-Poly 稜角切面十字軍上盔蓋幾何體（含耳洞挖空與後方微翹護頸裙）
+ */
+function createCrusaderDomeGeometry(): THREE.BufferGeometry {
+  const phiSegs = 18;
+  const latSegs = 6;
+  const positions: number[] = [];
+
+  const evalDomePoint = (phi: number, row: number): THREE.Vector3 => {
+    const v = row / latSegs;
+    const minLat = getCrusaderVisorLat(phi);
+    const maxLat = Math.PI * 0.485;
+    const lat = THREE.MathUtils.lerp(minLat, maxLat, v);
+    const pad = 0.032 + Math.sin(v * Math.PI * 0.65) * 0.01;
+    return evalHeadEllipsoid(phi, lat, pad);
+  };
+
+  const pushTri = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => {
+    const cx = (a.x + b.x + c.x) / 3;
+    const cy = (a.y + b.y + c.y) / 3;
+    const cz = (a.z + b.z + c.z) / 3;
+
+    // 挖空頭頂左右兩側水滴兔耳穿出洞口
+    if (cy > 0.21) {
+      const ex = (Math.abs(cx) - 0.166) / 0.068;
+      const ez = (cz + 0.018) / 0.048;
+      if (ex * ex + ez * ez < 1.0) {
+        return;
+      }
+    }
+
+    positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  };
+
+  const dPhi = (Math.PI * 2) / phiSegs;
+  const grid: THREE.Vector3[][] = [];
+
+  for (let r = 0; r <= latSegs; r++) {
+    const rowPts: THREE.Vector3[] = [];
+    const stagger = (r % 2) * dPhi * 0.5;
+    for (let i = 0; i < phiSegs; i++) {
+      let phi = -Math.PI + i * dPhi + stagger;
+      if (phi > Math.PI) phi -= Math.PI * 2;
+      rowPts.push(evalDomePoint(phi, r));
+    }
+    grid.push(rowPts);
+  }
+
+  for (let r = 0; r < latSegs; r++) {
+    const rowA = grid[r];
+    const rowB = grid[r + 1];
+    const even = r % 2 === 0;
+    for (let i = 0; i < phiSegs; i++) {
+      const iNext = (i + 1) % phiSegs;
+      if (even) {
+        pushTri(rowA[i], rowA[iNext], rowB[i]);
+        pushTri(rowA[iNext], rowB[iNext], rowB[i]);
+      } else {
+        pushTri(rowA[i], rowA[iNext], rowB[iNext]);
+        pushTri(rowA[i], rowB[iNext], rowB[i]);
+      }
+    }
+  }
+
+  // 頭頂收口（Low-Poly 尖頂多邊形）
+  const apex = evalHeadEllipsoid(0, Math.PI * 0.5, 0.04);
+  const topRow = grid[latSegs];
+  for (let i = 0; i < phiSegs; i++) {
+    const iNext = (i + 1) % phiSegs;
+    pushTri(topRow[i], topRow[iNext], apex);
+  }
+
+  // 後腦勺下緣微向外翹出的 Low-Poly 護頸裙甲片
+  for (let i = 0; i < phiSegs; i++) {
+    const phi0 = -Math.PI + i * dPhi;
+    const phi1 = -Math.PI + (i + 1) * dPhi;
+    const midPhi = (phi0 + phi1) * 0.5;
+    if (Math.abs(midPhi) > 1.72) {
+      const top0 = evalDomePoint(phi0, 0);
+      const top1 = evalDomePoint(phi1, 0);
+      const bot0 = evalHeadEllipsoid(phi0, getCrusaderVisorLat(phi0) - 0.21, 0.088);
+      const bot1 = evalHeadEllipsoid(phi1, getCrusaderVisorLat(phi1) - 0.21, 0.088);
+      pushTri(top0, bot0, top1);
+      pushTri(top1, bot0, bot1);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * 建立 Low-Poly 稜角切面下臉頰與下巴護甲（Bevor）幾何體，留出清晰眼眶露縫
+ */
+function createCrusaderBevorGeometry(): THREE.BufferGeometry {
+  const phiSegs = 10;
+  const latSegs = 3;
+  const maxPhi = 1.42;
+  const positions: number[] = [];
+
+  const evalBevorPoint = (phi: number, row: number): THREE.Vector3 => {
+    const v = row / latSegs; // 0 = 下緣, 1 = 上緣
+    const absPhi = Math.abs(phi);
+
+    // 上緣：在眼睛正下方平緩掠過（y ≈ -0.10），中央略微上收露鼻頭，兩側斜向上接圓鈕
+    let topLat = -0.225;
+    if (absPhi <= 0.54) {
+      topLat = THREE.MathUtils.lerp(-0.225, -0.29, absPhi / 0.54);
+    } else {
+      topLat = THREE.MathUtils.lerp(-0.29, -0.075, (absPhi - 0.54) / (maxPhi - 0.54));
+    }
+
+    // 下緣：中央下巴微尖包覆（y ≈ -0.31），兩側收高避免穿入胸甲與披風
+    const botLat = THREE.MathUtils.lerp(-1.05, -0.56, Math.pow(absPhi / maxPhi, 1.25));
+    const lat = THREE.MathUtils.lerp(botLat, topLat, v);
+
+    const chinBulge = Math.max(0, 1 - absPhi / 1.1) * 0.016;
+    const pad = 0.032 + chinBulge + (1 - v) * 0.008;
+    return evalHeadEllipsoid(phi, lat, pad);
+  };
+
+  const pushTri = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => {
+    positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  };
+
+  const dPhi = (maxPhi * 2) / phiSegs;
+  const grid: THREE.Vector3[][] = [];
+  for (let r = 0; r <= latSegs; r++) {
+    const rowPts: THREE.Vector3[] = [];
+    for (let i = 0; i <= phiSegs; i++) {
+      const stagger = r % 2 === 1 && i > 0 && i < phiSegs ? dPhi * 0.25 : 0;
+      const phi = -maxPhi + i * dPhi + stagger;
+      rowPts.push(evalBevorPoint(phi, r));
+    }
+    grid.push(rowPts);
+  }
+
+  for (let r = 0; r < latSegs; r++) {
+    const rowA = grid[r];
+    const rowB = grid[r + 1];
+    for (let i = 0; i < phiSegs; i++) {
+      if ((i + r) % 2 === 0) {
+        pushTri(rowA[i], rowA[i + 1], rowB[i]);
+        pushTri(rowA[i + 1], rowB[i + 1], rowB[i]);
+      } else {
+        pushTri(rowA[i], rowA[i + 1], rowB[i + 1]);
+        pushTri(rowA[i], rowB[i + 1], rowB[i]);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * 建立貼合十字軍頭盔弧度的立體十字架幾何體
+ */
+function createCrusaderCrossGeometry(
+  armW: number,
+  armH: number,
+  barThickness: number,
+  depth: number
+): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  const hw = armW * 0.5;
+  const hh = armH * 0.5;
+  const ht = barThickness * 0.5;
+
+  shape.moveTo(-ht, hh);
+  shape.lineTo(ht, hh);
+  shape.lineTo(ht, ht);
+  shape.lineTo(hw, ht);
+  shape.lineTo(hw, -ht);
+  shape.lineTo(ht, -ht);
+  shape.lineTo(ht, -hh);
+  shape.lineTo(-ht, -hh);
+  shape.lineTo(-ht, -ht);
+  shape.lineTo(-hw, -ht);
+  shape.lineTo(-hw, ht);
+  shape.lineTo(-ht, ht);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: 0.004,
+    bevelSize: 0.004,
+    bevelSegments: 1,
+    curveSegments: 4,
+  });
+  geo.translate(0, 0, -depth * 0.5);
+
+  // 微微沿 X 軸與 Y 軸向後彎曲以貼合頭盔額頭曲率
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    pos.setZ(i, z - (x * x * 1.15 + y * y * 0.95));
+  }
+  pos.needsUpdate = true;
+
+  const flatGeo = geo.toNonIndexed();
+  geo.dispose();
+  flatGeo.computeVertexNormals();
+  return flatGeo;
 }
 
 /**
@@ -388,7 +742,7 @@ export interface SkinConfig {
   cloakColor: number;
   trimColor: number;
   armorColor: number;
-  headgear: 'knight_helm' | 'shadow_hood';
+  headgear: 'valkyrie_circlet' | 'crusader_helm';
 }
 
 export const SKIN_CONFIGS: Record<SkinId, SkinConfig> = {
@@ -402,7 +756,7 @@ export const SKIN_CONFIGS: Record<SkinId, SkinConfig> = {
     cloakColor: 0x451238,
     trimColor: 0xcf9e3e,
     armorColor: 0x566070,
-    headgear: 'knight_helm',
+    headgear: 'valkyrie_circlet',
   },
   shadow_assassin: {
     id: 'shadow_assassin',
@@ -414,7 +768,7 @@ export const SKIN_CONFIGS: Record<SkinId, SkinConfig> = {
     cloakColor: 0x0f1117,
     trimColor: 0xfacc15,
     armorColor: 0x262936,
-    headgear: 'shadow_hood',
+    headgear: 'crusader_helm',
   },
 };
 
@@ -576,6 +930,58 @@ export function buildRabbitModel(
       color: 0xcf9e3e,
       metalness: 0.88,
       roughness: 0.24,
+    })
+  );
+
+  // 款式 A：女武神白銀頭冠與珍珠白羽翼材質
+  const valkyrieSilverMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd9e2ec,
+      metalness: 0.88,
+      roughness: 0.2,
+      side: THREE.DoubleSide,
+    })
+  );
+
+  const valkyrieWingMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xf4f7fb,
+      roughness: 0.38,
+      metalness: 0.14,
+      clearcoat: 0.36,
+      clearcoatRoughness: 0.28,
+      sheen: 0.55,
+      sheenColor: new THREE.Color(0xe0f2fe),
+    })
+  );
+
+  const valkyrieGemMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x67e8f9,
+      emissive: 0x06b6d4,
+      emissiveIntensity: 2.35,
+      roughness: 0.14,
+      metalness: 0.16,
+    })
+  );
+
+  // 款式 B：暗金十字 Low-Poly 稜角鍛鐵與古暗金材質
+  const crusaderIronMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x323947,
+      metalness: 0.72,
+      roughness: 0.42,
+      flatShading: true,
+      side: THREE.DoubleSide,
+    })
+  );
+
+  const crusaderGoldMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xc89b3c,
+      metalness: 0.85,
+      roughness: 0.26,
+      flatShading: true,
     })
   );
 
@@ -925,113 +1331,231 @@ export function buildRabbitModel(
   const headSocket = new THREE.Group();
   headPivot.add(headSocket);
 
-  // [配件 A] 戰損迷你騎士半盔組（knight_helm）
-  const helmAssembly = new THREE.Group();
-  headSocket.add(helmAssembly);
+  // [款式 A] 白銀女武神羽翼輕盔組（valkyrie_circlet：露頂呆毛 + V 型白銀頭冠 + 新月寶石 + 雙層白羽翼）
+  const valkyrieCircletGroup = new THREE.Group();
+  headSocket.add(valkyrieCircletGroup);
 
-  const helmetGroup = new THREE.Group();
-  helmetGroup.rotation.x = -0.26;
-  helmAssembly.add(helmetGroup);
+  // 頭頂正中央 3 撮可愛白色絨毛呆毛（完整露出白色頭頂，不覆蓋頭盔）
+  const headTuftGroup = new THREE.Group();
+  headTuftGroup.position.set(0, 0.324, 0.055);
+  valkyrieCircletGroup.add(headTuftGroup);
 
-  const helmetDome = new THREE.Mesh(
-    trackGeo(createBattleWornHelmetGeometry(0.388)),
-    knightHelmMat
+  const tuftCenter = new THREE.Mesh(
+    trackGeo(createFurTuftGeometry(0.145, 0.036, 0.028, -0.032)),
+    furMat
   );
-  helmetDome.scale.set(1.16, 0.92, 1.02);
-  helmetDome.castShadow = true;
-  helmetDome.receiveShadow = true;
-  helmetGroup.add(helmetDome);
+  tuftCenter.castShadow = true;
+  headTuftGroup.add(tuftCenter);
 
-  // 頭盔下緣鍛鐵壓邊環（微微外張包覆帽緣）
-  const helmetBrim = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(0.388, 0.017, 10, 42)),
-    knightSilverMat
+  const tuftRight = new THREE.Mesh(
+    trackGeo(createFurTuftGeometry(0.112, 0.03, -0.036, -0.022)),
+    furMat
   );
-  helmetBrim.rotation.x = Math.PI * 0.5;
-  helmetBrim.position.y = -0.015;
-  helmetBrim.scale.set(1.165, 1.025, 1);
-  helmetBrim.castShadow = true;
-  helmetGroup.add(helmetBrim);
+  tuftRight.position.set(-0.022, -0.005, 0.01);
+  tuftRight.castShadow = true;
+  headTuftGroup.add(tuftRight);
 
-  // 頭盔正中脊線（Knight Comb Ridge）
-  const helmCrestSpine = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(0.39, 0.014, 8, 28, Math.PI * 0.96)),
-    knightSilverMat
+  const tuftFront = new THREE.Mesh(
+    trackGeo(createFurTuftGeometry(0.082, 0.024, 0.034, 0.014)),
+    furMat
   );
-  helmCrestSpine.rotation.y = Math.PI * 0.5;
-  helmCrestSpine.rotation.z = 0.02;
-  helmCrestSpine.scale.set(1.02, 0.92, 1.0);
-  helmetGroup.add(helmCrestSpine);
+  tuftFront.position.set(0.02, -0.008, 0.026);
+  tuftFront.castShadow = true;
+  headTuftGroup.add(tuftFront);
 
-  // 正額頭發光青藍色「新月徽記」
-  const helmCrescentGroup = new THREE.Group();
-  helmCrescentGroup.position.set(0, 0.125, 0.365);
-  helmCrescentGroup.rotation.x = -0.38;
-  helmetGroup.add(helmCrescentGroup);
-
-  const helmCrescentBacking = new THREE.Mesh(
-    trackGeo(createMoonCharmGeometry(0.056, 0.012)),
-    darkGoldMat
+  // V 型白銀金屬弧形頭冠
+  const circletBand = new THREE.Mesh(
+    trackGeo(createValkyrieCircletGeometry()),
+    valkyrieSilverMat
   );
-  helmCrescentBacking.position.z = -0.004;
-  helmCrescentGroup.add(helmCrescentBacking);
+  circletBand.castShadow = true;
+  circletBand.receiveShadow = true;
+  valkyrieCircletGroup.add(circletBand);
 
-  const helmCrescentMoon = new THREE.Mesh(
-    trackGeo(createMoonCharmGeometry(0.044, 0.014)),
-    moonCoreGlowMat
+  // 正面 V 型護額中央鑲嵌發光青藍色「新月寶石」（尖角朝上）
+  const valkyrieCrescentGroup = new THREE.Group();
+  valkyrieCrescentGroup.position.set(0, 0.044, 0.404);
+  valkyrieCrescentGroup.rotation.x = -0.14;
+  valkyrieCircletGroup.add(valkyrieCrescentGroup);
+
+  const valkyrieCrescentBezel = new THREE.Mesh(
+    trackGeo(createUpwardCrescentGeometry(0.052, 0.012)),
+    valkyrieSilverMat
   );
-  helmCrescentMoon.position.z = 0.004;
-  helmCrescentGroup.add(helmCrescentMoon);
+  valkyrieCrescentBezel.position.z = -0.004;
+  valkyrieCrescentGroup.add(valkyrieCrescentBezel);
 
-  // 頭盔後腦勺下緣微向後翹起的「暗銀色金屬護頸甲」（Neck Guard）
-  const neckGuardGroup = new THREE.Group();
-  helmetGroup.add(neckGuardGroup);
-
-  const neckGuardPlate = new THREE.Mesh(
-    trackGeo(createHelmetNeckGuardGeometry()),
-    knightSilverMat
+  const valkyrieCrescentGem = new THREE.Mesh(
+    trackGeo(createUpwardCrescentGeometry(0.043, 0.016)),
+    valkyrieGemMat
   );
-  neckGuardPlate.scale.set(1.15, 1.0, 1.02);
-  neckGuardPlate.castShadow = true;
-  neckGuardGroup.add(neckGuardPlate);
+  valkyrieCrescentGem.position.z = 0.004;
+  valkyrieCrescentGroup.add(valkyrieCrescentGem);
 
-  const neckGuardTrim = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(0.476, 0.01, 8, 22, Math.PI * 0.7)),
-    darkGoldMat
+  // 左右兩側耳側雙層白羽翼（每側 5 片外層主羽 + 3 片內層覆羽 + 銀質翼脊）
+  const primaryFeatherSpecs = [
+    { length: 0.34, width: 0.072, angle: 0.68, y: 0.058, z: -0.036 },
+    { length: 0.30, width: 0.068, angle: 0.48, y: 0.038, z: -0.026 },
+    { length: 0.25, width: 0.064, angle: 0.28, y: 0.016, z: -0.016 },
+    { length: 0.20, width: 0.058, angle: 0.08, y: -0.006, z: -0.006 },
+    { length: 0.15, width: 0.052, angle: -0.14, y: -0.026, z: 0.004 },
+  ];
+  const primaryFeatherGeos = primaryFeatherSpecs.map((spec) =>
+    trackGeo(createFeatherGeometry(spec.length, spec.width, 0.014))
   );
-  neckGuardTrim.rotation.x = Math.PI * 0.5;
-  neckGuardTrim.rotation.z = Math.PI * 1.15;
-  neckGuardTrim.position.y = -0.092;
-  neckGuardTrim.scale.set(1.15, 1.02, 1);
-  neckGuardGroup.add(neckGuardTrim);
 
-  // 護頸甲背面 3 顆暗金色鍛造鉚釘
-  const neckRivetGeo = trackGeo(new THREE.SphereGeometry(0.011, 8, 8));
-  for (const ang of [-0.55, 0, 0.55]) {
-    const rivet = new THREE.Mesh(neckRivetGeo, darkGoldMat);
-    rivet.position.set(Math.sin(ang) * 0.52, -0.058, -Math.cos(ang) * 0.46);
-    neckGuardGroup.add(rivet);
+  const covertFeatherSpecs = [
+    { length: 0.21, width: 0.06, angle: 0.56, y: 0.032, z: 0.016 },
+    { length: 0.17, width: 0.056, angle: 0.3, y: 0.008, z: 0.022 },
+    { length: 0.13, width: 0.05, angle: 0.02, y: -0.016, z: 0.026 },
+  ];
+  const covertFeatherGeos = covertFeatherSpecs.map((spec) =>
+    trackGeo(createFeatherGeometry(spec.length, spec.width, 0.014))
+  );
+
+  const wingSpinePtsL = [
+    new THREE.Vector3(-0.01, -0.01, 0.015),
+    new THREE.Vector3(0.065, 0.038, 0.008),
+    new THREE.Vector3(0.16, 0.125, -0.014),
+    new THREE.Vector3(0.255, 0.235, -0.034),
+  ];
+  const wingSpineGeoL = trackGeo(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(wingSpinePtsL), 18, 0.016, 8, false)
+  );
+  const wingSpineGeoR = trackGeo(
+    new THREE.TubeGeometry(
+      new THREE.CatmullRomCurve3(wingSpinePtsL.map((v) => new THREE.Vector3(v.x, v.y, -v.z))),
+      18,
+      0.016,
+      8,
+      false
+    )
+  );
+  const wingJointCapGeo = trackGeo(new THREE.SphereGeometry(0.026, 12, 10));
+
+  function makeValkyrieWing(side: number): THREE.Group {
+    const wing = new THREE.Group();
+    wing.position.set(side * 0.422, 0.095, 0.045);
+    wing.rotation.order = 'YXZ';
+    if (side > 0) {
+      wing.rotation.set(0.06, 0.42, 0.12);
+    } else {
+      wing.rotation.set(-0.06, Math.PI - 0.42, 0.12);
+    }
+
+    const zSign = side > 0 ? 1 : -1;
+    const spine = new THREE.Mesh(side > 0 ? wingSpineGeoL : wingSpineGeoR, valkyrieSilverMat);
+    spine.castShadow = true;
+    wing.add(spine);
+
+    const jointCap = new THREE.Mesh(wingJointCapGeo, valkyrieSilverMat);
+    jointCap.scale.set(0.75, 1.05, 1.15);
+    jointCap.position.set(0.005, 0.0, zSign * 0.012);
+    wing.add(jointCap);
+
+    primaryFeatherSpecs.forEach((spec, idx) => {
+      const feather = new THREE.Mesh(primaryFeatherGeos[idx], valkyrieWingMat);
+      feather.position.set(0.022, spec.y, zSign * spec.z);
+      feather.rotation.z = spec.angle;
+      feather.rotation.y = zSign * -0.14;
+      feather.castShadow = true;
+      wing.add(feather);
+    });
+
+    covertFeatherSpecs.forEach((spec, idx) => {
+      const covert = new THREE.Mesh(covertFeatherGeos[idx], valkyrieWingMat);
+      covert.position.set(0.018, spec.y, zSign * spec.z);
+      covert.rotation.z = spec.angle;
+      covert.rotation.y = zSign * -0.1;
+      covert.castShadow = true;
+      wing.add(covert);
+    });
+
+    valkyrieCircletGroup.add(wing);
+    return wing;
   }
 
-  // 頭盔兩側太陽穴小鉚釘（左2右2）
-  const helmRivetGeo = trackGeo(new THREE.SphereGeometry(0.011, 8, 8));
-  for (const sx of [-1, 1]) {
-    const rivetA = new THREE.Mesh(helmRivetGeo, darkGoldMat);
-    rivetA.position.set(sx * 0.37, 0.02, 0.235);
-    helmetGroup.add(rivetA);
+  makeValkyrieWing(1);
+  makeValkyrieWing(-1);
 
-    const rivetB = new THREE.Mesh(helmRivetGeo, darkGoldMat);
-    rivetB.position.set(sx * 0.435, 0.015, 0.08);
-    helmetGroup.add(rivetB);
+  // [款式 B] 暗金十字稜角半盔組（crusader_helm：Low-Poly 切面鐵盔 + 下巴面甲 + 立體暗金十字 + 太陽穴圓鈕）
+  const crusaderHelmGroup = new THREE.Group();
+  crusaderHelmGroup.visible = false;
+  headSocket.add(crusaderHelmGroup);
+
+  const crusaderDome = new THREE.Mesh(
+    trackGeo(createCrusaderDomeGeometry()),
+    crusaderIronMat
+  );
+  crusaderDome.castShadow = true;
+  crusaderDome.receiveShadow = true;
+  crusaderHelmGroup.add(crusaderDome);
+
+  const crusaderBevor = new THREE.Mesh(
+    trackGeo(createCrusaderBevorGeometry()),
+    crusaderIronMat
+  );
+  crusaderBevor.castShadow = true;
+  crusaderBevor.receiveShadow = true;
+  crusaderHelmGroup.add(crusaderBevor);
+
+  // 前額眼眶上緣倒 V 字暗金裝飾邊條
+  const browRimPts: THREE.Vector3[] = [];
+  for (let i = 0; i <= 24; i++) {
+    const phi = THREE.MathUtils.lerp(-1.38, 1.38, i / 24);
+    browRimPts.push(evalHeadEllipsoid(phi, getCrusaderVisorLat(phi), 0.039));
   }
+  const crusaderBrowRim = new THREE.Mesh(
+    trackGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(browRimPts), 32, 0.014, 6, false)),
+    crusaderGoldMat
+  );
+  crusaderBrowRim.castShadow = true;
+  crusaderHelmGroup.add(crusaderBrowRim);
 
-  // 頭盔頂部兩側讓長耳朵穿出的金屬圓環護套（貼合微外張水滴耳根）
-  const earSocketGeo = trackGeo(new THREE.TorusGeometry(0.06, 0.015, 10, 24));
-  const earSocketRimGeo = trackGeo(new THREE.TorusGeometry(0.062, 0.008, 8, 24));
+  // 頭盔正中央暗金脊線（由眉心貫穿頭頂至後腦勺）
+  const crestPts: THREE.Vector3[] = [];
+  for (let i = 0; i <= 18; i++) {
+    const lat = THREE.MathUtils.lerp(-0.095, Math.PI - 0.1, i / 18);
+    if (lat <= Math.PI * 0.5) {
+      crestPts.push(evalHeadEllipsoid(0, lat, 0.044));
+    } else {
+      crestPts.push(evalHeadEllipsoid(Math.PI, Math.PI - lat, 0.044));
+    }
+  }
+  const crusaderCrest = new THREE.Mesh(
+    trackGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(crestPts), 28, 0.015, 6, false)),
+    crusaderGoldMat
+  );
+  crusaderCrest.castShadow = true;
+  crusaderHelmGroup.add(crusaderCrest);
+
+  // 額頭正中央立體暗金十字架（外框暗金 + 內嵌鍛鐵十字）
+  const crusaderCrossGroup = new THREE.Group();
+  crusaderCrossGroup.position.set(0, 0.132, 0.388);
+  crusaderCrossGroup.rotation.x = -0.44;
+  crusaderHelmGroup.add(crusaderCrossGroup);
+
+  const crossGoldFrame = new THREE.Mesh(
+    trackGeo(createCrusaderCrossGeometry(0.185, 0.215, 0.056, 0.018)),
+    crusaderGoldMat
+  );
+  crossGoldFrame.castShadow = true;
+  crusaderCrossGroup.add(crossGoldFrame);
+
+  const crossIronInlay = new THREE.Mesh(
+    trackGeo(createCrusaderCrossGeometry(0.158, 0.188, 0.03, 0.022)),
+    crusaderIronMat
+  );
+  crossIronInlay.position.z = 0.002;
+  crusaderCrossGroup.add(crossIronInlay);
+
+  // 頭盔頂部兩側讓水滴兔耳穿出的暗金護圈
+  const earSocketGeo = trackGeo(new THREE.TorusGeometry(0.058, 0.013, 8, 22));
+  const earSocketRimGeo = trackGeo(new THREE.TorusGeometry(0.061, 0.007, 6, 22));
 
   function makeEarSocket(side: number, parent: THREE.Group, ringMat: THREE.Material): void {
     const socket = new THREE.Group();
-    socket.position.set(side * 0.175, 0.308, -0.015);
+    socket.position.set(side * 0.168, 0.314, -0.018);
     socket.rotation.set(Math.PI * 0.48, side * 0.14, side * 0.21);
 
     const ring = new THREE.Mesh(earSocketGeo, ringMat);
@@ -1039,76 +1563,43 @@ export function buildRabbitModel(
     ring.castShadow = true;
     socket.add(ring);
 
-    const goldAccent = new THREE.Mesh(earSocketRimGeo, darkGoldMat);
-    goldAccent.position.z = -0.009;
+    const goldAccent = new THREE.Mesh(earSocketRimGeo, crusaderGoldMat);
+    goldAccent.position.z = -0.008;
     goldAccent.scale.set(1.08, 0.74, 1.0);
     socket.add(goldAccent);
 
     parent.add(socket);
   }
 
-  makeEarSocket(1, helmAssembly, knightSilverMat);
-  makeEarSocket(-1, helmAssembly, knightSilverMat);
+  makeEarSocket(1, crusaderHelmGroup, crusaderGoldMat);
+  makeEarSocket(-1, crusaderHelmGroup, crusaderGoldMat);
 
-  // [配件 B] 暗影兜帽飾品組（shadow_hood：覆蓋頭頂與後腦勺，保留豆豆眼與腮紅）
-  const shadowHoodGroup = new THREE.Group();
-  shadowHoodGroup.visible = false;
-  headSocket.add(shadowHoodGroup);
+  // 左右太陽穴圓形暗金護鈕（銜接上蓋與下巴面甲的關節飾扣）
+  const cheekStudRingGeo = trackGeo(new THREE.TorusGeometry(0.064, 0.016, 8, 20));
+  const cheekStudCoreGeo = trackGeo(new THREE.CylinderGeometry(0.05, 0.052, 0.02, 16));
+  const cheekStudCenterGeo = trackGeo(new THREE.CylinderGeometry(0.022, 0.026, 0.028, 12));
 
-  const hoodTilt = new THREE.Group();
-  hoodTilt.rotation.x = -0.24;
-  shadowHoodGroup.add(hoodTilt);
+  for (const side of [-1, 1]) {
+    const studGroup = new THREE.Group();
+    studGroup.position.set(side * 0.448, -0.024, 0.052);
+    studGroup.rotation.set(0.04, side * Math.PI * 0.46, side * 0.08);
 
-  const hoodShell = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.396, 36, 22, 0, Math.PI * 2, 0, Math.PI * 0.58)),
-    cloakVelvetMat
-  );
-  hoodShell.scale.set(1.18, 0.94, 1.05);
-  hoodShell.castShadow = true;
-  hoodShell.receiveShadow = true;
-  hoodTilt.add(hoodShell);
+    const studRing = new THREE.Mesh(cheekStudRingGeo, crusaderGoldMat);
+    studRing.castShadow = true;
+    studGroup.add(studRing);
 
-  const hoodGoldBrim = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(0.396, 0.013, 10, 42)),
-    darkGoldMat
-  );
-  hoodGoldBrim.rotation.x = Math.PI * 0.5;
-  hoodGoldBrim.position.y = -0.025;
-  hoodGoldBrim.scale.set(1.18, 1.05, 1);
-  hoodTilt.add(hoodGoldBrim);
+    const studCore = new THREE.Mesh(cheekStudCoreGeo, crusaderIronMat);
+    studCore.rotation.x = Math.PI * 0.5;
+    studCore.position.z = -0.002;
+    studGroup.add(studCore);
 
-  // 兜帽前額尖角兜簷
-  const hoodBrowPeak = new THREE.Mesh(
-    trackGeo(new THREE.ConeGeometry(0.088, 0.16, 12)),
-    cloakVelvetMat
-  );
-  hoodBrowPeak.position.set(0, 0.055, 0.41);
-  hoodBrowPeak.rotation.x = Math.PI * 0.62;
-  hoodBrowPeak.scale.set(1.1, 1.0, 0.55);
-  hoodTilt.add(hoodBrowPeak);
+    const studCenter = new THREE.Mesh(cheekStudCenterGeo, crusaderGoldMat);
+    studCenter.rotation.x = Math.PI * 0.5;
+    studCenter.position.z = 0.006;
+    studGroup.add(studCenter);
 
-  // 兜帽後方尖尾垂墜
-  const hoodRearTail = new THREE.Mesh(
-    trackGeo(new THREE.ConeGeometry(0.22, 0.34, 16)),
-    cloakVelvetMat
-  );
-  hoodRearTail.position.set(0, 0.015, -0.39);
-  hoodRearTail.rotation.x = -Math.PI * 0.68;
-  hoodRearTail.scale.set(1.12, 1.0, 0.52);
-  hoodRearTail.castShadow = true;
-  hoodTilt.add(hoodRearTail);
-
-  // 兜帽前額暗金發光魔紋寶石
-  const hoodForeheadGem = new THREE.Mesh(
-    trackGeo(new THREE.OctahedronGeometry(0.032, 0)),
-    moonCoreGlowMat
-  );
-  hoodForeheadGem.position.set(0, 0.12, 0.39);
-  hoodForeheadGem.scale.set(0.8, 1.25, 0.5);
-  hoodTilt.add(hoodForeheadGem);
-
-  makeEarSocket(1, shadowHoodGroup, cloakVelvetMat);
-  makeEarSocket(-1, shadowHoodGroup, cloakVelvetMat);
+    crusaderHelmGroup.add(studGroup);
+  }
 
   // 小巧粉嫩兔鼻（保留原本可愛表情）
   const nose = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.028, 14, 12)), noseMat);
@@ -1585,6 +2076,7 @@ export function buildRabbitModel(
       twinRuneMat.opacity = 0.76 + Math.sin(elapsed * 5.0) * 0.2;
     }
     moonCoreGlowMat.emissiveIntensity = 2.15 + Math.sin(elapsed * 2.8) * 0.35;
+    valkyrieGemMat.emissiveIntensity = 2.15 + Math.sin(elapsed * 2.8) * 0.35;
   }
 
   function setWeaponVisual(weapon: WeaponType): void {
@@ -1719,9 +2211,9 @@ export function buildRabbitModel(
     moonCoreGlowMat.color.setHex(isShadow ? 0xfca5a5 : 0x7dd3fc);
     moonCoreGlowMat.emissive.setHex(isShadow ? 0xef4444 : 0x0ea5e9);
 
-    const useHelm = cfg.headgear === 'knight_helm';
-    helmAssembly.visible = useHelm;
-    shadowHoodGroup.visible = !useHelm;
+    const useValkyrie = cfg.headgear === 'valkyrie_circlet';
+    valkyrieCircletGroup.visible = useValkyrie;
+    crusaderHelmGroup.visible = !useValkyrie;
   }
 
   applySkin(initialSkin);
