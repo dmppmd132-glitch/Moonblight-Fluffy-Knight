@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createPlayer } from './game/player';
 import { soundManager } from './game/sound';
+import { createWorld } from './game/world';
 import './pwa';
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
@@ -101,12 +102,9 @@ renderer.domElement.addEventListener('webglcontextrestored', () => {
 });
 
 // =========================================================================
-// 4. 黑暗奇幻遺跡場景、指數霧、環境反射與冷冽月光
+// 4. 場景初始化、環境反射與獨立場景模組 (./game/world)
 // =========================================================================
 const scene = new THREE.Scene();
-const FOG_COLOR = 0x090d17;
-scene.background = new THREE.Color(FOG_COLOR);
-scene.fog = new THREE.FogExp2(FOG_COLOR, 0.031);
 
 const pmremGenerator = new THREE.PMREMGenerator(renderer);
 scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -114,331 +112,7 @@ scene.environmentIntensity = 0.36;
 pmremGenerator.dispose();
 
 const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.1, 140);
-
-const moonLight = new THREE.DirectionalLight(0xaec8ff, 2.25);
-moonLight.position.set(-16, 26, -14);
-moonLight.castShadow = !isSoftwareGl;
-moonLight.shadow.mapSize.set(1024, 1024);
-moonLight.shadow.camera.near = 2;
-moonLight.shadow.camera.far = 70;
-const dShadow = 24;
-moonLight.shadow.camera.left = -dShadow;
-moonLight.shadow.camera.right = dShadow;
-moonLight.shadow.camera.top = dShadow;
-moonLight.shadow.camera.bottom = -dShadow;
-moonLight.shadow.bias = -0.0005;
-moonLight.shadow.normalBias = 0.025;
-scene.add(moonLight);
-scene.add(moonLight.target);
-
-scene.add(new THREE.HemisphereLight(0x3b4d78, 0x10131c, 0.72));
-scene.add(new THREE.AmbientLight(0x192033, 0.35));
-
-// =========================================================================
-// 5. 程序化石板紋理與遺跡結構（祭壇、石柱、月光水晶、外圍巨石）
-// =========================================================================
-function createStoneTextures(): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
-  const size = 512;
-  const albedoCanvas = document.createElement('canvas');
-  albedoCanvas.width = size;
-  albedoCanvas.height = size;
-  const aCtx = albedoCanvas.getContext('2d')!;
-
-  const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = size;
-  bumpCanvas.height = size;
-  const bCtx = bumpCanvas.getContext('2d')!;
-
-  aCtx.fillStyle = '#1d222c';
-  aCtx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#909090';
-  bCtx.fillRect(0, 0, size, size);
-
-  const rows = 4;
-  const cols = 4;
-  const cellW = size / cols;
-  const cellH = size / rows;
-
-  for (let r = 0; r < rows; r++) {
-    const offset = (r % 2) * (cellW * 0.5);
-    for (let c = -1; c <= cols; c++) {
-      const x = c * cellW + offset;
-      const y = r * cellH;
-      const shade = 26 + ((r * 7 + c * 13) & 15);
-      aCtx.fillStyle = `rgb(${shade}, ${shade + 4}, ${shade + 12})`;
-      aCtx.fillRect(x + 3, y + 3, cellW - 6, cellH - 6);
-
-      const bVal = 135 + ((r * 11 + c * 5) % 45);
-      bCtx.fillStyle = `rgb(${bVal}, ${bVal}, ${bVal})`;
-      bCtx.fillRect(x + 3, y + 3, cellW - 6, cellH - 6);
-
-      aCtx.strokeStyle = '#0b0e14';
-      aCtx.lineWidth = 4;
-      aCtx.strokeRect(x, y, cellW, cellH);
-
-      bCtx.strokeStyle = '#222222';
-      bCtx.lineWidth = 5;
-      bCtx.strokeRect(x, y, cellW, cellH);
-    }
-  }
-
-  const aImg = aCtx.getImageData(0, 0, size, size);
-  const bImg = bCtx.getImageData(0, 0, size, size);
-  for (let i = 0; i < aImg.data.length; i += 4) {
-    const n = (Math.random() - 0.5) * 20;
-    aImg.data[i] = Math.max(0, Math.min(255, aImg.data[i] + n));
-    aImg.data[i + 1] = Math.max(0, Math.min(255, aImg.data[i + 1] + n));
-    aImg.data[i + 2] = Math.max(0, Math.min(255, aImg.data[i + 2] + n + 2));
-
-    const bn = (Math.random() - 0.5) * 42;
-    bImg.data[i] = Math.max(0, Math.min(255, bImg.data[i] + bn));
-    bImg.data[i + 1] = bImg.data[i];
-    bImg.data[i + 2] = bImg.data[i];
-  }
-  aCtx.putImageData(aImg, 0, 0);
-  bCtx.putImageData(bImg, 0, 0);
-
-  const maxAniso = renderer.capabilities.getMaxAnisotropy();
-
-  const map = new THREE.CanvasTexture(albedoCanvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.wrapS = THREE.RepeatWrapping;
-  map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(16, 16);
-  map.anisotropy = maxAniso;
-
-  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
-  bumpMap.wrapS = THREE.RepeatWrapping;
-  bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.set(16, 16);
-  bumpMap.anisotropy = maxAniso;
-
-  return { map, bumpMap };
-}
-
-const stoneTextures = createStoneTextures();
-const ground = new THREE.Mesh(
-  new THREE.CircleGeometry(55, 64),
-  new THREE.MeshStandardMaterial({
-    map: stoneTextures.map,
-    bumpMap: stoneTextures.bumpMap,
-    bumpScale: 0.08,
-    roughness: 0.88,
-    metalness: 0.08,
-  })
-);
-ground.rotation.x = -Math.PI / 2;
-ground.receiveShadow = true;
-scene.add(ground);
-
-const altarOuter = new THREE.Mesh(
-  new THREE.RingGeometry(4.2, 5.2, 48),
-  new THREE.MeshStandardMaterial({
-    color: 0x222938,
-    roughness: 0.72,
-    metalness: 0.22,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  })
-);
-altarOuter.rotation.x = -Math.PI / 2;
-altarOuter.position.y = 0.02;
-altarOuter.receiveShadow = true;
-scene.add(altarOuter);
-
-const runeRing = new THREE.Mesh(
-  new THREE.RingGeometry(4.62, 4.74, 48),
-  new THREE.MeshStandardMaterial({
-    color: 0x164e63,
-    emissive: 0x22d3ee,
-    emissiveIntensity: 0.9,
-    roughness: 0.4,
-    metalness: 0.2,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  })
-);
-runeRing.rotation.x = -Math.PI / 2;
-runeRing.position.y = 0.025;
-scene.add(runeRing);
-
-interface ObstacleCollider {
-  x: number;
-  z: number;
-  radius: number;
-}
-const worldObstacles: ObstacleCollider[] = [];
-
-const pillarStoneMat = new THREE.MeshStandardMaterial({
-  color: 0x2a3140,
-  bumpMap: stoneTextures.bumpMap,
-  bumpScale: 0.05,
-  roughness: 0.86,
-  metalness: 0.1,
-});
-const pillarTrimMat = new THREE.MeshStandardMaterial({
-  color: 0x1c222e,
-  roughness: 0.55,
-  metalness: 0.38,
-});
-const crystalMat = new THREE.MeshStandardMaterial({
-  color: 0x7dd3fc,
-  emissive: 0x0ea5e9,
-  emissiveIntensity: 1.85,
-  roughness: 0.18,
-  metalness: 0.25,
-});
-
-function createAncientPillar(
-  x: number,
-  z: number,
-  height = 4.6,
-  broken = false,
-  withCrystal = false
-): void {
-  const group = new THREE.Group();
-  group.position.set(x, 0, z);
-
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.45, 1.75), pillarTrimMat);
-  plinth.position.y = 0.225;
-  plinth.castShadow = true;
-  plinth.receiveShadow = true;
-  group.add(plinth);
-
-  const subBase = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.78, 0.35, 8), pillarStoneMat);
-  subBase.position.y = 0.62;
-  subBase.castShadow = true;
-  subBase.receiveShadow = true;
-  group.add(subBase);
-
-  const shaftH = broken ? height * 0.65 : height;
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.58, shaftH, 8), pillarStoneMat);
-  shaft.position.y = 0.78 + shaftH * 0.5;
-  if (broken) shaft.rotation.z = 0.06;
-  shaft.castShadow = true;
-  shaft.receiveShadow = true;
-  group.add(shaft);
-
-  if (!broken) {
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.42, 1.5), pillarTrimMat);
-    cap.position.y = 0.78 + shaftH + 0.21;
-    cap.castShadow = true;
-    cap.receiveShadow = true;
-    group.add(cap);
-  } else {
-    const shard = new THREE.Mesh(new THREE.ConeGeometry(0.5, 0.9, 6), pillarStoneMat);
-    shard.position.set(-0.08, 0.78 + shaftH + 0.32, 0);
-    shard.rotation.z = 0.22;
-    shard.castShadow = true;
-    group.add(shard);
-  }
-
-  if (withCrystal) {
-    const c1 = new THREE.Mesh(new THREE.CylinderGeometry(0, 0.16, 0.85, 6), crystalMat);
-    c1.position.set(0.65, 0.68, 0.55);
-    c1.rotation.set(0.25, 0.4, -0.3);
-    group.add(c1);
-
-    const c2 = new THREE.Mesh(new THREE.CylinderGeometry(0, 0.11, 0.55, 6), crystalMat);
-    c2.position.set(0.45, 0.55, 0.72);
-    c2.rotation.set(0.45, 0.1, -0.15);
-    group.add(c2);
-  }
-
-  scene.add(group);
-  worldObstacles.push({ x, z, radius: 1.05 });
-}
-
-[
-  { x: -9.5, z: -8.5, h: 5.2, broken: false, crystal: true },
-  { x: 9.5, z: -8.5, h: 4.4, broken: true, crystal: false },
-  { x: -11.0, z: 4.5, h: 4.9, broken: true, crystal: false },
-  { x: 10.5, z: 5.5, h: 5.3, broken: false, crystal: true },
-  { x: -4.2, z: -13.0, h: 5.0, broken: false, crystal: false },
-  { x: 4.8, z: 12.8, h: 4.2, broken: true, crystal: true },
-  { x: -14.5, z: -3.2, h: 5.6, broken: false, crystal: false },
-  { x: 14.8, z: -2.0, h: 4.7, broken: true, crystal: false },
-].forEach((p) => createAncientPillar(p.x, p.z, p.h, p.broken, p.crystal));
-
-function createCrystalCluster(x: number, z: number, scale = 1, addLight = false): void {
-  const grp = new THREE.Group();
-  grp.position.set(x, 0, z);
-
-  const rockBase = new THREE.Mesh(new THREE.DodecahedronGeometry(0.65 * scale, 0), pillarTrimMat);
-  rockBase.scale.set(1.2, 0.55, 1.1);
-  rockBase.position.y = 0.2 * scale;
-  rockBase.castShadow = true;
-  rockBase.receiveShadow = true;
-  grp.add(rockBase);
-
-  const spikes = [
-    { rx: 0.12, rz: -0.18, h: 1.55, r: 0.22, ox: 0, oz: 0 },
-    { rx: -0.35, rz: 0.22, h: 1.05, r: 0.16, ox: -0.22, oz: 0.18 },
-    { rx: 0.3, rz: 0.35, h: 0.9, r: 0.14, ox: 0.24, oz: 0.15 },
-  ];
-  spikes.forEach((s) => {
-    const cry = new THREE.Mesh(new THREE.CylinderGeometry(0, s.r * scale, s.h * scale, 6), crystalMat);
-    cry.position.set(s.ox * scale, (0.35 + s.h * 0.45) * scale, s.oz * scale);
-    cry.rotation.set(s.rx, 0, s.rz);
-    grp.add(cry);
-  });
-
-  if (addLight) {
-    const pLight = new THREE.PointLight(0x38bdf8, 1.8, 11, 2);
-    pLight.position.set(0, 1.4 * scale, 0);
-    grp.add(pLight);
-  }
-
-  scene.add(grp);
-  worldObstacles.push({ x, z, radius: 0.72 * scale });
-}
-
-createCrystalCluster(-6.8, 8.6, 1.15, true);
-createCrystalCluster(7.4, -4.5, 1.05, true);
-createCrystalCluster(-1.8, -10.5, 0.9, false);
-createCrystalCluster(12.2, 9.5, 1.25, false);
-
-const monolithInst = new THREE.InstancedMesh(
-  new THREE.BoxGeometry(2.2, 9.5, 1.8),
-  pillarStoneMat,
-  22
-);
-const dummyObj = new THREE.Object3D();
-for (let i = 0; i < 22; i++) {
-  const ang = (i / 22) * Math.PI * 2 + (i % 3) * 0.08;
-  const rad = 24 + (i % 4) * 3.5;
-  const hScale = 0.75 + (i % 5) * 0.22;
-  dummyObj.position.set(Math.cos(ang) * rad, 9.5 * hScale * 0.42, Math.sin(ang) * rad);
-  dummyObj.rotation.set(((i % 3) - 1) * 0.08, ang + 0.4, ((i % 2) - 0.5) * 0.09);
-  dummyObj.scale.set(0.8 + (i % 3) * 0.25, hScale, 0.8 + (i % 2) * 0.3);
-  dummyObj.updateMatrix();
-  monolithInst.setMatrixAt(i, dummyObj.matrix);
-}
-monolithInst.computeBoundingSphere();
-scene.add(monolithInst);
-
-const moteCount = 160;
-const motePos = new Float32Array(moteCount * 3);
-for (let i = 0; i < moteCount; i++) {
-  motePos[i * 3] = (Math.random() - 0.5) * 42;
-  motePos[i * 3 + 1] = 0.3 + Math.random() * 6.5;
-  motePos[i * 3 + 2] = (Math.random() - 0.5) * 42;
-}
-const moteGeo = new THREE.BufferGeometry();
-moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
-const dustMotes = new THREE.Points(
-  moteGeo,
-  new THREE.PointsMaterial({
-    color: 0x93c5fd,
-    size: 0.09,
-    transparent: true,
-    opacity: 0.65,
-    depthWrite: false,
-  })
-);
-scene.add(dustMotes);
+const world = createWorld(scene);
 
 // =========================================================================
 // 6. 載入獨立主角模組 (./game/player)
@@ -936,28 +610,6 @@ if (!isStandalone) {
 const _projVec = new THREE.Vector3();
 const _moveInput = { x: 0, y: 0 };
 
-function resolveWorldCollisions(pos: { x: number; z: number }, entityRadius: number): void {
-  const maxArenaRadius = 21.5;
-  const r = Math.hypot(pos.x, pos.z);
-  if (r > maxArenaRadius) {
-    const s = maxArenaRadius / r;
-    pos.x *= s;
-    pos.z *= s;
-  }
-  for (let i = 0; i < worldObstacles.length; i++) {
-    const ob = worldObstacles[i];
-    const dx = pos.x - ob.x;
-    const dz = pos.z - ob.z;
-    const dist = Math.hypot(dx, dz);
-    const minDist = ob.radius + entityRadius;
-    if (dist < minDist && dist > 0.0001) {
-      const push = (minDist - dist) / dist;
-      pos.x += dx * push;
-      pos.z += dz * push;
-    }
-  }
-}
-
 function lerpAngle(a: number, b: number, t: number): number {
   let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
   if (diff < -Math.PI) diff += Math.PI * 2;
@@ -1172,7 +824,7 @@ function updateEnemies(dt: number, elapsed: number): void {
       en.vz *= damp;
     }
 
-    resolveWorldCollisions(en.root.position, 0.58);
+    world.resolveCollisions(en.root.position, 0.58);
 
     _projVec.set(en.root.position.x, en.bodyPivot.position.y + 1.05, en.root.position.z);
     _projVec.project(camera);
@@ -1214,9 +866,6 @@ function updateCamera(dt: number): void {
     cameraState.targetZ + Math.cos(cameraState.yaw) * horizDist
   );
   camera.lookAt(cameraState.targetX, cameraState.targetY, cameraState.targetZ);
-
-  moonLight.position.set(pPos.x - 16, 26, pPos.z - 14);
-  moonLight.target.position.set(pPos.x, 0, pPos.z);
 }
 
 const clock = new THREE.Clock();
@@ -1263,11 +912,10 @@ function tick(): void {
     hudState.hitstopTimer = Math.max(0, hudState.hitstopTimer - rawDt);
     updateCamera(rawDt);
   } else {
-    dustMotes.rotation.y = elapsed * 0.025;
-    dustMotes.position.y = Math.sin(elapsed * 0.5) * 0.2;
+    world.update(rawDt, elapsed, player.mesh.position);
 
     player.update(rawDt, getCombinedMoveInput(), cameraState.yaw);
-    resolveWorldCollisions(player.mesh.position, 0.45);
+    world.resolveCollisions(player.mesh.position, 0.45);
     dodgeCooldownMask.style.transform = `scaleY(${player.getDodgeCooldownRatio().toFixed(3)})`;
 
     checkSwordHits();

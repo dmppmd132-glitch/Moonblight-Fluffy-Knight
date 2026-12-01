@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { alignLimbCylinder, buildRabbitModel } from './rabbitModel';
 import { soundManager } from './sound';
 
 export interface MoveInput {
@@ -55,8 +56,6 @@ export interface PlayerController {
 // 模組層級重用向量（確保遊戲迴圈零 GC）
 const _vec3A = new THREE.Vector3();
 const _vec3B = new THREE.Vector3();
-const _vec3C = new THREE.Vector3();
-const _upAxis = new THREE.Vector3(0, 1, 0);
 
 function easeOutExpo(t: number): number {
   return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t);
@@ -72,53 +71,6 @@ function lerpAngle(a: number, b: number, t: number): number {
   return a + diff * t;
 }
 
-function alignLimbCylinder(
-  mesh: THREE.Mesh,
-  startPos: THREE.Vector3,
-  endPos: THREE.Vector3
-): void {
-  _vec3C.subVectors(endPos, startPos);
-  const len = Math.max(0.02, _vec3C.length());
-  mesh.position.copy(startPos).addScaledVector(_vec3C, 0.5);
-  mesh.scale.y = len;
-  mesh.quaternion.setFromUnitVectors(_upAxis, _vec3C.normalize());
-}
-
-function createCrescentGeometry(
-  innerR: number,
-  outerR: number,
-  arcAngle: number,
-  segments: number
-): THREE.BufferGeometry {
-  const geo = new THREE.BufferGeometry();
-  const positions: number[] = [];
-  const indices: number[] = [];
-
-  for (let i = 0; i <= segments; i++) {
-    const u = i / segments;
-    const ang = -arcAngle * 0.5 + u * arcAngle;
-    const taper = Math.sin(u * Math.PI);
-    const rIn = THREE.MathUtils.lerp(outerR - 0.06, innerR, taper);
-    const rOut = outerR;
-    const c = Math.cos(ang);
-    const s = Math.sin(ang);
-
-    positions.push(c * rIn, 0, s * rIn);
-    positions.push(c * rOut, 0, s * rOut);
-
-    if (i < segments) {
-      const base = i * 2;
-      indices.push(base, base + 1, base + 2);
-      indices.push(base + 1, base + 3, base + 2);
-    }
-  }
-
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
-
 /**
  * 建立《月蝕之刃：絨毛騎士》主角控制器，包含：
  * - 雙手共握大劍結構（右肩前方 weaponPivot + rightHand 中心嵌劍柄 + leftHand 扶握）
@@ -126,384 +78,37 @@ function createCrescentGeometry(
  * - 三段連擊、踏步前衝（Lunge）、扭腰與長耳二階彈簧慣性
  */
 export function createPlayer(scene: THREE.Scene): PlayerController {
-  const root = new THREE.Group();
-  const bodyPivot = new THREE.Group();
-  root.add(bodyPivot);
-
-  const disposableGeometries: THREE.BufferGeometry[] = [];
-  const disposableMaterials: THREE.Material[] = [];
-  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
-    disposableGeometries.push(g);
-    return g;
-  };
-  const trackMat = <T extends THREE.Material>(m: T): T => {
-    disposableMaterials.push(m);
-    return m;
-  };
-
-  // PBR 材質群
-  const furMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xf4f5f9,
-      roughness: 0.82,
-      metalness: 0.02,
-    })
-  );
-  const innerEarMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xf0a8bc,
-      roughness: 0.72,
-      metalness: 0.02,
-    })
-  );
-  const cloakMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x2d1832,
-      roughness: 0.86,
-      metalness: 0.08,
-      side: THREE.DoubleSide,
-    })
-  );
-  const eyeMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xe0f2fe,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 1.9,
-      roughness: 0.15,
-      metalness: 0.1,
-    })
-  );
-  const noseMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xf472b6,
-      roughness: 0.5,
-      metalness: 0.05,
-    })
-  );
-
-  // 1. 圓滾滾軀幹與暗黑披風
-  const torso = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.4, 20, 16)), furMat);
-  torso.scale.set(0.96, 1.12, 0.9);
-  torso.position.y = 0.52;
-  torso.castShadow = true;
-  torso.receiveShadow = true;
-  bodyPivot.add(torso);
-
-  const collar = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.3, 0.42, 0.2, 16, 1, true)),
-    cloakMat
-  );
-  collar.position.y = 0.74;
-  collar.castShadow = true;
-  bodyPivot.add(collar);
-
-  const cape = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.48, 0.05)), cloakMat);
-  cape.position.set(0, 0.52, -0.34);
-  cape.rotation.x = 0.26;
-  cape.castShadow = true;
-  bodyPivot.add(cape);
-
-  // 2. 圓球尾巴
-  const tail = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.15, 14, 12)), furMat);
-  tail.position.set(0, 0.34, -0.38);
-  tail.castShadow = true;
-  bodyPivot.add(tail);
-
-  // 3. 雙腳（面向 +Z 時，左腳為 +X、右腳為 -X）
-  const footGeo = trackGeo(new THREE.SphereGeometry(0.12, 12, 10));
-  const footL = new THREE.Mesh(footGeo, furMat);
-  footL.scale.set(0.85, 0.58, 1.38);
-  footL.position.set(0.2, 0.07, 0.1);
-  footL.castShadow = true;
-  bodyPivot.add(footL);
-
-  const footR = new THREE.Mesh(footGeo, furMat);
-  footR.scale.set(0.85, 0.58, 1.38);
-  footR.position.set(-0.2, 0.07, 0.1);
-  footR.castShadow = true;
-  bodyPivot.add(footR);
-
-  // 4. 頭部與發光雙眼
-  const headPivot = new THREE.Group();
-  headPivot.position.set(0, 0.98, 0.05);
-  bodyPivot.add(headPivot);
-
-  const head = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.32, 20, 16)), furMat);
-  head.scale.set(1.06, 0.96, 0.98);
-  head.castShadow = true;
-  headPivot.add(head);
-
-  const muzzle = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.11, 12, 10)), furMat);
-  muzzle.scale.set(1.25, 0.85, 0.85);
-  muzzle.position.set(0, -0.05, 0.28);
-  headPivot.add(muzzle);
-
-  const nose = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.04, 10, 8)), noseMat);
-  nose.position.set(0, -0.02, 0.36);
-  headPivot.add(nose);
-
-  const eyeGeo = trackGeo(new THREE.SphereGeometry(0.052, 12, 10));
-  const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
-  eyeL.position.set(0.14, 0.05, 0.27);
-  headPivot.add(eyeL);
-
-  const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
-  eyeR.position.set(-0.14, 0.05, 0.27);
-  headPivot.add(eyeR);
-
-  // 5. 兩隻長耳朵（含物理慣性樞紐）
-  const earOuterGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.088, 0.54, 12));
-  const earTipGeo = trackGeo(new THREE.SphereGeometry(0.055, 10, 8));
-  const earInnerGeo = trackGeo(new THREE.CylinderGeometry(0.032, 0.05, 0.42, 10));
-
-  function makeEar(side: number): THREE.Group {
-    const earPivot = new THREE.Group();
-    earPivot.position.set(side * 0.15, 0.24, -0.02);
-
-    const outer = new THREE.Mesh(earOuterGeo, furMat);
-    outer.position.y = 0.27;
-    outer.scale.set(1, 1, 0.68);
-    outer.castShadow = true;
-    earPivot.add(outer);
-
-    const tip = new THREE.Mesh(earTipGeo, furMat);
-    tip.position.y = 0.54;
-    tip.scale.set(1, 1, 0.68);
-    earPivot.add(tip);
-
-    const inner = new THREE.Mesh(earInnerGeo, innerEarMat);
-    inner.position.set(0, 0.26, 0.026);
-    inner.scale.set(1, 1, 0.45);
-    earPivot.add(inner);
-
-    earPivot.rotation.z = -side * 0.14;
-    earPivot.rotation.x = -0.08;
-    headPivot.add(earPivot);
-    return earPivot;
-  }
-
-  const earL = makeEar(1);
-  const earR = makeEar(-1);
-
-  // =========================================================================
-  // 6. 真實握劍結構：右肩前方 weaponPivot + rightHand 中心嵌劍柄 + 黑暗符文大劍
-  // =========================================================================
-  const weaponPivot = new THREE.Group();
-  weaponPivot.position.set(-0.24, 0.68, 0.18);
-  bodyPivot.add(weaponPivot);
-
-  // 右手白色圓球（置於 weaponPivot 內，作為大劍劍柄的實體握持中心）
-  const rightHand = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.088, 14, 12)), furMat);
-  rightHand.position.set(-0.04, -0.05, 0.24);
-  rightHand.castShadow = true;
-  weaponPivot.add(rightHand);
-
-  // 右手臂（連接右肩至 rightHand）
-  const armUnitGeo = trackGeo(new THREE.CylinderGeometry(0.056, 0.072, 1, 10));
-  const rightArmMesh = new THREE.Mesh(armUnitGeo, furMat);
-  rightArmMesh.castShadow = true;
-  const rShoulderLocal = new THREE.Vector3(-0.11, -0.02, -0.1);
-  alignLimbCylinder(rightArmMesh, rShoulderLocal, rightHand.position);
-  weaponPivot.add(rightArmMesh);
-
-  // 大劍直接綁定於 rightHand 原點，確保手與劍 100% 同步不分離
-  const swordPivot = new THREE.Group();
-  rightHand.add(swordPivot);
-
-  const darkMetalMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x1b202b,
-      metalness: 0.9,
-      roughness: 0.26,
-    })
-  );
-  const hiltLeatherMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x1c1714,
-      roughness: 0.85,
-      metalness: 0.08,
-    })
-  );
-  const bladeSteelMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x252d3d,
-      metalness: 0.94,
-      roughness: 0.2,
-    })
-  );
-  const bladeRuneMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x67e8f9,
-      emissive: 0x06b6d4,
-      emissiveIntensity: 2.35,
-      roughness: 0.2,
-      metalness: 0.1,
-    })
-  );
-
-  // 劍首配重
-  const pommel = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.068, 0)), darkMetalMat);
-  pommel.position.y = -0.27;
-  swordPivot.add(pommel);
-
-  // 劍柄精準穿過 rightHand (0, 0, 0) 中心
-  const hilt = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.032, 0.036, 0.38, 10)),
-    hiltLeatherMat
-  );
-  hilt.position.y = -0.04;
-  swordPivot.add(hilt);
-
-  // 供左手共握的劍柄下方錨點
-  const lowerGripAnchor = new THREE.Object3D();
-  lowerGripAnchor.position.set(0, -0.15, 0);
-  swordPivot.add(lowerGripAnchor);
-
-  // 哥德護手
-  const guard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.42, 0.065, 0.085)), darkMetalMat);
-  guard.position.y = 0.16;
-  guard.castShadow = true;
-  swordPivot.add(guard);
-
-  // 倒角巨劍劍刃（總長約 1.94m，比兔子身體更長）
-  const bladeShape = new THREE.Shape();
-  bladeShape.moveTo(-0.088, 0);
-  bladeShape.lineTo(0.088, 0);
-  bladeShape.lineTo(0.062, 1.24);
-  bladeShape.lineTo(0, 1.48);
-  bladeShape.lineTo(-0.062, 1.24);
-  bladeShape.closePath();
-
-  const bladeGeo = trackGeo(
-    new THREE.ExtrudeGeometry(bladeShape, {
-      depth: 0.024,
-      bevelEnabled: true,
-      bevelThickness: 0.012,
-      bevelSize: 0.012,
-      bevelSegments: 2,
-    })
-  );
-  bladeGeo.translate(0, 0, -0.012);
-  const blade = new THREE.Mesh(bladeGeo, bladeSteelMat);
-  blade.position.y = 0.19;
-  blade.castShadow = true;
-  swordPivot.add(blade);
-
-  // 劍脊青藍發光符文槽
-  const runeStrip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.024, 1.1, 0.054)), bladeRuneMat);
-  runeStrip.position.y = 0.8;
-  swordPivot.add(runeStrip);
-
-  // 劍刃世界判定點（根部與劍尖）
-  const bladeBaseAnchor = new THREE.Object3D();
-  bladeBaseAnchor.position.set(0, 0.22, 0);
-  swordPivot.add(bladeBaseAnchor);
-
-  const bladeTipAnchor = new THREE.Object3D();
-  bladeTipAnchor.position.set(0, 1.66, 0);
-  swordPivot.add(bladeTipAnchor);
-
-  // =========================================================================
-  // 7. 左手白色圓球與雙節手臂（待機／奔跑／重劈時伸向劍柄下方扶握）
-  // =========================================================================
-  const leftHand = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.086, 14, 12)), furMat);
-  leftHand.position.set(0.24, 0.52, 0.34);
-  leftHand.castShadow = true;
-  bodyPivot.add(leftHand);
-
-  const leftUpperArm = new THREE.Mesh(armUnitGeo, furMat);
-  leftUpperArm.castShadow = true;
-  bodyPivot.add(leftUpperArm);
-
-  const leftForearm = new THREE.Mesh(armUnitGeo, furMat);
-  leftForearm.castShadow = true;
-  bodyPivot.add(leftForearm);
-
-  const leftShoulderLocal = new THREE.Vector3(0.32, 0.66, 0.08);
-  const leftElbowHint = new THREE.Vector3(0.38, 0.51, 0.24);
-
-  // =========================================================================
-  // 8. 跟隨點光源、接觸陰影與半月形青藍劍氣特效
-  // =========================================================================
-  const heroLight = new THREE.PointLight(0x5eead4, 2.5, 10.5, 1.7);
-  heroLight.position.set(0, 1.4, 0.35);
-  root.add(heroLight);
-
-  const contactShadowMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0x020409,
-      transparent: true,
-      opacity: 0.48,
-      depthWrite: false,
-    })
-  );
-  const contactShadow = new THREE.Mesh(
-    trackGeo(new THREE.CircleGeometry(0.48, 24)),
-    contactShadowMat
-  );
-  contactShadow.rotation.x = -Math.PI / 2;
-  contactShadow.position.y = 0.015;
-  root.add(contactShadow);
-
-  const slashPivot = new THREE.Group();
-  slashPivot.position.set(0, 0.72, 0.24);
-  root.add(slashPivot);
-
-  const slashMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  );
-  const slashVfx = new THREE.Mesh(
-    trackGeo(createCrescentGeometry(0.95, 2.25, Math.PI * 0.95, 28)),
-    slashMat
-  );
-  slashVfx.visible = false;
-  slashPivot.add(slashVfx);
-
-  const slashCoreMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xe0f2fe,
-      transparent: true,
-      opacity: 0,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  );
-  const slashCoreVfx = new THREE.Mesh(
-    trackGeo(createCrescentGeometry(1.65, 2.22, Math.PI * 0.85, 24)),
-    slashCoreMat
-  );
-  slashVfx.add(slashCoreVfx);
-
-  const slamRingMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  );
-  const slamRing = new THREE.Mesh(
-    trackGeo(new THREE.RingGeometry(0.45, 0.78, 32)),
-    slamRingMat
-  );
-  slamRing.rotation.x = -Math.PI / 2;
-  slamRing.position.y = 0.04;
-  slamRing.visible = false;
-  scene.add(slamRing);
-
-  root.position.set(0, 0, 4.5);
-  root.rotation.y = Math.PI;
-  scene.add(root);
+  const {
+    root,
+    bodyPivot,
+    headPivot,
+    earL,
+    earR,
+    footL,
+    footR,
+    cape,
+    weaponPivot,
+    weaponPivotBasePos,
+    swordGroup,
+    rightShoulderLocal,
+    rightArmMesh,
+    leftHand,
+    leftUpperArm,
+    leftForearm,
+    leftShoulderLocal,
+    leftElbowHint,
+    lowerGripAnchor,
+    bladeBaseAnchor,
+    bladeTipAnchor,
+    contactShadow,
+    slashPivot,
+    slashVfx,
+    slashMat,
+    slashCoreMat,
+    slamRing,
+    slamRingMat,
+    dispose,
+  } = buildRabbitModel(scene);
 
   // =========================================================================
   // 9. 角色移動、跳躍、閃避與三段連擊狀態機
@@ -856,14 +461,21 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
 
     // =========================================================================
-    // 雙手共握姿態 & 三階段非線性揮劍動畫
+    // 雙手共握姿態 & 三階段非線性揮劍動畫（YXZ 歐拉角確保劍身全程懸空不穿模）
     // =========================================================================
     let useLeftGrip = true;
-    let leftHandBlendRate = 18;
+    let leftHandBlendRate = 26;
     let freeLeftTargetX = 0.36;
-    let freeLeftTargetY = 0.56;
-    let freeLeftTargetZ = -0.14;
+    let freeLeftTargetY = 0.58;
+    let freeLeftTargetZ = 0.08;
+    let targetPivotPosX = weaponPivotBasePos.x;
+    let targetPivotPosY = weaponPivotBasePos.y;
+    let targetPivotPosZ = weaponPivotBasePos.z;
     state.inHitWindow = false;
+
+    const idleWpX = 0.38 + breath * 0.035;
+    const idleWpY = -0.22;
+    const idleWpZ = 0.52;
 
     if (state.attacking) {
       const prevT = state.attackTimer / state.attackDuration;
@@ -871,25 +483,25 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       const t = Math.min(1, state.attackTimer / state.attackDuration);
       const step = state.comboStep;
 
-      let wpX = -0.15;
-      let wpY = 0;
-      let wpZ = 0;
-      let swordX = 1.48;
-      const swordY = 0;
-      let swordZ = -1.35;
+      let wpX = idleWpX;
+      let wpY = idleWpY;
+      let wpZ = idleWpZ;
+      let swordTwistY = 0;
       let slashProgress = 0;
 
       if (step === 1) {
         // 第 1 擊：右至左橫掃（20% 蓄力前搖 -> 25% EaseOutExpo 極速揮砍 -> 55% 收劍）
         if (t < 0.2) {
           const e = easeInOutQuad(t / 0.2);
-          wpY = THREE.MathUtils.lerp(0.2, -1.65, e);
-          wpX = THREE.MathUtils.lerp(-0.08, -0.36, e);
-          wpZ = THREE.MathUtils.lerp(0.06, -0.32, e);
-          swordX = THREE.MathUtils.lerp(-0.46, 1.48, e);
-          swordZ = THREE.MathUtils.lerp(-0.28, -1.32, e);
-          targetWaistYaw = THREE.MathUtils.lerp(0, -0.48, e);
-          targetWaistLean = THREE.MathUtils.lerp(0, -0.14, e);
+          wpX = THREE.MathUtils.lerp(idleWpX, 0.16, e);
+          wpY = THREE.MathUtils.lerp(idleWpY, -0.35, e);
+          wpZ = THREE.MathUtils.lerp(idleWpZ, 1.42, e);
+          swordTwistY = THREE.MathUtils.lerp(0, 0.25, e);
+          targetPivotPosX = THREE.MathUtils.lerp(weaponPivotBasePos.x, -0.44, e);
+          targetPivotPosY = THREE.MathUtils.lerp(weaponPivotBasePos.y, 0.72, e);
+          targetPivotPosZ = THREE.MathUtils.lerp(weaponPivotBasePos.z, 0.28, e);
+          targetWaistYaw = THREE.MathUtils.lerp(0, -0.46, e);
+          targetWaistLean = THREE.MathUtils.lerp(0, -0.12, e);
           bodyPivot.scale.y *= THREE.MathUtils.lerp(1, 0.9, e);
           useLeftGrip = true;
         } else if (t < 0.45) {
@@ -902,31 +514,35 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             slashVfx.visible = true;
             state.earPitchVel -= 5.2;
           }
-          wpY = THREE.MathUtils.lerp(-1.65, 1.72, e);
-          wpX = -0.32;
-          wpZ = THREE.MathUtils.lerp(-0.32, 0.42, e);
-          swordX = 1.48;
-          swordZ = THREE.MathUtils.lerp(-1.32, -1.05, e);
-          targetWaistYaw = THREE.MathUtils.lerp(-0.48, 0.58, e);
-          targetWaistLean = THREE.MathUtils.lerp(-0.14, 0.34, e);
+          wpX = 0.18;
+          wpY = THREE.MathUtils.lerp(-0.35, 2.72, e);
+          wpZ = THREE.MathUtils.lerp(1.42, 1.32, e);
+          swordTwistY = 0.25;
+          targetPivotPosX = THREE.MathUtils.lerp(-0.44, -0.24, e);
+          targetPivotPosY = 0.72;
+          targetPivotPosZ = THREE.MathUtils.lerp(0.28, 0.48, e);
+          targetWaistYaw = THREE.MathUtils.lerp(-0.46, 0.56, e);
+          targetWaistLean = THREE.MathUtils.lerp(-0.12, 0.32, e);
           useLeftGrip = false;
-          freeLeftTargetX = THREE.MathUtils.lerp(0.18, 0.44, e);
-          freeLeftTargetY = 0.56;
-          freeLeftTargetZ = THREE.MathUtils.lerp(0.22, -0.22, e);
+          freeLeftTargetX = THREE.MathUtils.lerp(0.22, 0.44, e);
+          freeLeftTargetY = 0.58;
+          freeLeftTargetZ = THREE.MathUtils.lerp(0.28, -0.12, e);
           state.inHitWindow = true;
           slashProgress = e;
         } else {
           const k = (t - 0.45) / 0.55;
           const e = easeInOutQuad(k);
-          wpY = THREE.MathUtils.lerp(1.72, 0.26, e);
-          wpX = THREE.MathUtils.lerp(-0.32, -0.08, e);
-          wpZ = THREE.MathUtils.lerp(0.42, 0.06, e);
-          swordX = THREE.MathUtils.lerp(1.48, -0.46, e);
-          swordZ = THREE.MathUtils.lerp(-1.05, -0.28, e);
-          targetWaistYaw = THREE.MathUtils.lerp(0.58, 0, e);
-          targetWaistLean = THREE.MathUtils.lerp(0.34, 0, e);
-          useLeftGrip = k > 0.32;
-          leftHandBlendRate = 14;
+          wpX = THREE.MathUtils.lerp(0.18, idleWpX, e);
+          wpY = THREE.MathUtils.lerp(2.72, idleWpY, e);
+          wpZ = THREE.MathUtils.lerp(1.32, idleWpZ, e);
+          swordTwistY = THREE.MathUtils.lerp(0.25, 0, e);
+          targetPivotPosX = THREE.MathUtils.lerp(-0.24, weaponPivotBasePos.x, e);
+          targetPivotPosY = THREE.MathUtils.lerp(0.72, weaponPivotBasePos.y, e);
+          targetPivotPosZ = THREE.MathUtils.lerp(0.48, weaponPivotBasePos.z, e);
+          targetWaistYaw = THREE.MathUtils.lerp(0.56, 0, e);
+          targetWaistLean = THREE.MathUtils.lerp(0.32, 0, e);
+          useLeftGrip = k > 0.35;
+          leftHandBlendRate = 16;
           if (t < 0.54) {
             state.inHitWindow = true;
             slashProgress = 1;
@@ -936,31 +552,35 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         // 第 2 擊：左至右反手斜撩（無前搖瞬發 -> 70% 重量感收劍）
         if (t < 0.3) {
           const e = easeOutExpo(t / 0.3);
-          wpY = THREE.MathUtils.lerp(1.68, -1.58, e);
-          wpX = THREE.MathUtils.lerp(-0.04, -0.72, e);
-          wpZ = THREE.MathUtils.lerp(0.48, -0.38, e);
-          swordX = 1.46;
-          swordZ = THREE.MathUtils.lerp(1.22, 0.92, e);
-          targetWaistYaw = THREE.MathUtils.lerp(0.55, -0.52, e);
-          targetWaistLean = THREE.MathUtils.lerp(0.28, -0.08, e);
+          wpX = THREE.MathUtils.lerp(0.32, -0.22, e);
+          wpY = THREE.MathUtils.lerp(2.65, -0.32, e);
+          wpZ = THREE.MathUtils.lerp(1.26, 1.18, e);
+          swordTwistY = -0.22;
+          targetPivotPosX = THREE.MathUtils.lerp(-0.24, -0.44, e);
+          targetPivotPosY = THREE.MathUtils.lerp(0.68, 0.82, e);
+          targetPivotPosZ = THREE.MathUtils.lerp(0.46, 0.32, e);
+          targetWaistYaw = THREE.MathUtils.lerp(0.55, -0.5, e);
+          targetWaistLean = THREE.MathUtils.lerp(0.28, -0.06, e);
           useLeftGrip = false;
           freeLeftTargetX = 0.42;
-          freeLeftTargetY = THREE.MathUtils.lerp(0.54, 0.66, e);
-          freeLeftTargetZ = THREE.MathUtils.lerp(-0.18, 0.14, e);
+          freeLeftTargetY = THREE.MathUtils.lerp(0.56, 0.68, e);
+          freeLeftTargetZ = THREE.MathUtils.lerp(-0.08, 0.2, e);
           state.inHitWindow = true;
           slashProgress = e;
         } else {
           const k = (t - 0.3) / 0.7;
           const e = easeInOutQuad(k);
-          wpY = THREE.MathUtils.lerp(-1.58, 0.26, e);
-          wpX = THREE.MathUtils.lerp(-0.72, -0.08, e);
-          wpZ = THREE.MathUtils.lerp(-0.38, 0.06, e);
-          swordX = THREE.MathUtils.lerp(1.46, -0.46, e);
-          swordZ = THREE.MathUtils.lerp(0.92, -0.28, e);
-          targetWaistYaw = THREE.MathUtils.lerp(-0.52, 0, e);
-          targetWaistLean = THREE.MathUtils.lerp(-0.08, 0, e);
-          useLeftGrip = k > 0.28;
-          leftHandBlendRate = 14;
+          wpX = THREE.MathUtils.lerp(-0.22, idleWpX, e);
+          wpY = THREE.MathUtils.lerp(-0.32, idleWpY, e);
+          wpZ = THREE.MathUtils.lerp(1.18, idleWpZ, e);
+          swordTwistY = THREE.MathUtils.lerp(-0.22, 0, e);
+          targetPivotPosX = THREE.MathUtils.lerp(-0.44, weaponPivotBasePos.x, e);
+          targetPivotPosY = THREE.MathUtils.lerp(0.82, weaponPivotBasePos.y, e);
+          targetPivotPosZ = THREE.MathUtils.lerp(0.32, weaponPivotBasePos.z, e);
+          targetWaistYaw = THREE.MathUtils.lerp(-0.5, 0, e);
+          targetWaistLean = THREE.MathUtils.lerp(-0.06, 0, e);
+          useLeftGrip = k > 0.32;
+          leftHandBlendRate = 16;
           if (t < 0.38) {
             state.inHitWindow = true;
             slashProgress = 1;
@@ -969,15 +589,16 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       } else {
         // 第 3 擊：小跳躍雙手重劈
         useLeftGrip = true;
-        leftHandBlendRate = 32;
+        leftHandBlendRate = 34;
         if (t < 0.22) {
           const e = easeInOutQuad(t / 0.22);
-          wpX = THREE.MathUtils.lerp(-0.1, -2.35, e);
-          wpY = THREE.MathUtils.lerp(0.24, 0.12, e);
-          wpZ = THREE.MathUtils.lerp(0.06, 0.16, e);
-          swordX = THREE.MathUtils.lerp(-0.46, 0.58, e);
-          swordZ = THREE.MathUtils.lerp(-0.28, 0.12, e);
-          targetWaistLean = THREE.MathUtils.lerp(0, -0.26, e);
+          wpX = THREE.MathUtils.lerp(idleWpX, -0.25, e);
+          wpY = THREE.MathUtils.lerp(idleWpY, 0.35, e);
+          wpZ = THREE.MathUtils.lerp(idleWpZ, 0.78, e);
+          targetPivotPosX = THREE.MathUtils.lerp(weaponPivotBasePos.x, -0.32, e);
+          targetPivotPosY = THREE.MathUtils.lerp(weaponPivotBasePos.y, 0.94, e);
+          targetPivotPosZ = THREE.MathUtils.lerp(weaponPivotBasePos.z, 0.38, e);
+          targetWaistLean = THREE.MathUtils.lerp(0, -0.24, e);
         } else if (t < 0.47) {
           const k = (t - 0.22) / 0.25;
           const e = easeOutExpo(k);
@@ -988,12 +609,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             slashVfx.visible = true;
             state.earPitchVel -= 9.0;
           }
-          wpX = THREE.MathUtils.lerp(-2.35, 1.05, e);
-          wpY = 0.12;
-          wpZ = 0.16;
-          swordX = THREE.MathUtils.lerp(0.58, 1.48, e);
-          swordZ = 0.08;
-          targetWaistLean = THREE.MathUtils.lerp(-0.26, 0.46, e);
+          wpX = THREE.MathUtils.lerp(-0.92, 1.85, e);
+          wpY = THREE.MathUtils.lerp(0.68, 0.26, e);
+          wpZ = THREE.MathUtils.lerp(0.22, 0.12, e);
+          targetPivotPosX = THREE.MathUtils.lerp(-0.32, -0.24, e);
+          targetPivotPosY = THREE.MathUtils.lerp(0.94, 0.72, e);
+          targetPivotPosZ = THREE.MathUtils.lerp(0.38, 0.46, e);
+          targetWaistLean = THREE.MathUtils.lerp(-0.24, 0.44, e);
           state.inHitWindow = true;
           slashProgress = e;
 
@@ -1007,12 +629,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           }
         } else {
           const e = easeInOutQuad((t - 0.47) / 0.53);
-          wpX = THREE.MathUtils.lerp(1.05, -0.08, e);
-          wpY = THREE.MathUtils.lerp(0.12, 0.26, e);
-          wpZ = THREE.MathUtils.lerp(0.16, 0.06, e);
-          swordX = THREE.MathUtils.lerp(1.48, -0.46, e);
-          swordZ = THREE.MathUtils.lerp(0.08, -0.28, e);
-          targetWaistLean = THREE.MathUtils.lerp(0.46, 0, e);
+          wpX = THREE.MathUtils.lerp(1.85, idleWpX, e);
+          wpY = THREE.MathUtils.lerp(0.26, idleWpY, e);
+          wpZ = THREE.MathUtils.lerp(0.12, idleWpZ, e);
+          targetPivotPosX = THREE.MathUtils.lerp(-0.24, weaponPivotBasePos.x, e);
+          targetPivotPosY = THREE.MathUtils.lerp(0.72, weaponPivotBasePos.y, e);
+          targetPivotPosZ = THREE.MathUtils.lerp(0.46, weaponPivotBasePos.z, e);
+          targetWaistLean = THREE.MathUtils.lerp(0.44, 0, e);
           if (t < 0.56) {
             state.inHitWindow = true;
             slashProgress = 1;
@@ -1020,8 +643,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         }
       }
 
+      weaponPivot.position.set(targetPivotPosX, targetPivotPosY, targetPivotPosZ);
       weaponPivot.rotation.set(wpX, wpY, wpZ);
-      swordPivot.rotation.set(swordX, swordY, swordZ);
+      swordGroup.rotation.set(0, swordTwistY, 0);
 
       if (state.slashActive) {
         if (step === 1) {
@@ -1044,23 +668,26 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.comboResetTimer = 0.45;
       }
     } else {
-      // 待機／奔跑：雙手共握大劍斜扛右肩上，隨呼吸與步伐微微起伏
-      const guardBob = breath * 0.045 + Math.sin(state.walkPhase) * speedRatio * 0.035;
-      weaponPivot.rotation.x = THREE.MathUtils.damp(weaponPivot.rotation.x, -0.08 + guardBob, 12, dt);
-      weaponPivot.rotation.y = THREE.MathUtils.damp(weaponPivot.rotation.y, 0.26, 12, dt);
-      weaponPivot.rotation.z = THREE.MathUtils.damp(weaponPivot.rotation.z, 0.06, 12, dt);
-
-      swordPivot.rotation.x = THREE.MathUtils.damp(
-        swordPivot.rotation.x,
-        -0.46 + breath * 0.025,
-        12,
+      // 待機／奔跑：大劍向身體右後方傾斜約 35 度、向外側張開約 20 度，完全懸空於右肩外側
+      const walkBob = Math.sin(state.walkPhase) * speedRatio * 0.03;
+      weaponPivot.position.x = THREE.MathUtils.damp(weaponPivot.position.x, weaponPivotBasePos.x, 14, dt);
+      weaponPivot.position.y = THREE.MathUtils.damp(
+        weaponPivot.position.y,
+        weaponPivotBasePos.y + breath * 0.018 + walkBob,
+        14,
         dt
       );
-      swordPivot.rotation.y = THREE.MathUtils.damp(swordPivot.rotation.y, 0, 12, dt);
-      swordPivot.rotation.z = THREE.MathUtils.damp(swordPivot.rotation.z, -0.28, 12, dt);
+      weaponPivot.position.z = THREE.MathUtils.damp(weaponPivot.position.z, weaponPivotBasePos.z, 14, dt);
+
+      weaponPivot.rotation.x = THREE.MathUtils.damp(weaponPivot.rotation.x, idleWpX + walkBob * 0.8, 12, dt);
+      weaponPivot.rotation.y = THREE.MathUtils.damp(weaponPivot.rotation.y, idleWpY, 12, dt);
+      weaponPivot.rotation.z = THREE.MathUtils.damp(weaponPivot.rotation.z, idleWpZ, 12, dt);
+      swordGroup.rotation.x = THREE.MathUtils.damp(swordGroup.rotation.x, 0, 14, dt);
+      swordGroup.rotation.y = THREE.MathUtils.damp(swordGroup.rotation.y, 0, 14, dt);
+      swordGroup.rotation.z = THREE.MathUtils.damp(swordGroup.rotation.z, 0, 14, dt);
 
       useLeftGrip = true;
-      leftHandBlendRate = 24;
+      leftHandBlendRate = 28;
     }
 
     // 劍氣弧線快速淡出 (0.15s)
@@ -1098,7 +725,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     bodyPivot.rotation.x = state.waistLean;
     headPivot.rotation.y = -state.waistYaw * 0.55;
 
-    // 同步左手至劍柄下方扶握點（或單手橫掃時展開平衡），並更新雙節左手臂
+    // 同步右手臂至 weaponPivot 內的 rightHand(0,0,0)
+    alignLimbCylinder(rightArmMesh, rightShoulderLocal, weaponPivot.position);
+
+    // 計算 swordGroup 劍柄下方 (y = -0.1) 的世界座標，讓左手精準貼合共握，並防止手臂穿過胸口
     bodyPivot.updateMatrixWorld(true);
     if (useLeftGrip) {
       lowerGripAnchor.getWorldPosition(_vec3A);
@@ -1111,8 +741,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
     _vec3B
       .copy(leftShoulderLocal)
-      .lerp(leftHand.position, 0.48)
-      .lerp(leftElbowHint, 0.45);
+      .lerp(leftHand.position, 0.45)
+      .lerp(leftElbowHint, 0.72);
+    if (_vec3B.z < 0.36 && leftHand.position.z > 0.2) {
+      _vec3B.z = 0.36;
+    }
     alignLimbCylinder(leftUpperArm, leftShoulderLocal, _vec3B);
     alignLimbCylinder(leftForearm, _vec3B, leftHand.position);
 
@@ -1159,16 +792,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     return hitboxCache;
   }
 
-  function dispose(): void {
-    scene.remove(root);
-    scene.remove(slamRing);
-    for (const geo of disposableGeometries) {
-      geo.dispose();
-    }
-    for (const mat of disposableMaterials) {
-      mat.dispose();
-    }
-  }
+
 
   return {
     mesh: root,
