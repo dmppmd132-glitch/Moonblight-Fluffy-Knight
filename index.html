@@ -226,10 +226,34 @@
         background: rgba(30, 41, 59, 0.85);
       }
 
+      .hud-shard-badge {
+        height: 36px;
+        padding: 0 11px;
+        border-radius: 8px;
+        border: 1px solid rgba(56, 189, 248, 0.38);
+        background: var(--surface-hud);
+        color: #bae6fd;
+        font-size: 12px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        white-space: nowrap;
+        pointer-events: none;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+      }
+
       .hud-icon-btn.shadow-mode {
         border-color: rgba(250, 204, 21, 0.65);
         background: rgba(15, 17, 23, 0.86);
         color: #fde047;
+      }
+
+      .hud-icon-btn.unlock-ready {
+        border-color: rgba(56, 189, 248, 0.72);
+        background: rgba(8, 47, 73, 0.82);
+        color: #7dd3fc;
       }
 
       .hud-icon-btn svg {
@@ -685,6 +709,11 @@
 
     <!-- Top-Right Compact Controls -->
     <div class="hud-top-right">
+      <div class="hud-shard-badge" id="shard-counter" aria-label="微光碎片數量">
+        <span aria-hidden="true">💎</span>
+        <span>微光碎片：</span>
+        <span id="shard-count">0</span>
+      </div>
       <button type="button" class="hud-icon-btn" id="btn-audio" aria-label="切換音效">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M11 5L6 9H2v6h4l5 4V5z" />
@@ -703,9 +732,9 @@
         </svg>
         <span id="audio-label">音效</span>
       </button>
-      <button type="button" class="hud-icon-btn" id="btn-switch-skin" aria-label="切換造型">
+      <button type="button" class="hud-icon-btn" id="btn-switch-skin" aria-label="切換或解鎖造型">
         <span aria-hidden="true">🎭</span>
-        <span id="skin-label">換裝</span>
+        <span id="skin-label">解鎖暗影黑兔 (💎30)</span>
       </button>
       <button type="button" class="hud-icon-btn" id="btn-pwa-install" style="display: none;">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

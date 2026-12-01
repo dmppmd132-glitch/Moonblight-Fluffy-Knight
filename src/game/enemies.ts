@@ -15,6 +15,8 @@ export interface EnemyUpdateResult {
   killedCount: number;
   /** 本幀怪物攻擊對玩家造成的總傷害 */
   playerDamaged: number;
+  /** 本幀磁吸拾取到的微光碎片數量 */
+  collectedShards: number;
 }
 
 export interface EnemyEntity {
@@ -84,6 +86,17 @@ interface EnemyBurstParticle {
   life: number;
   maxLife: number;
   gravity: number;
+}
+
+interface DroppedShard {
+  mesh: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshStandardMaterial>;
+  vx: number;
+  vy: number;
+  vz: number;
+  phase: number;
+  grounded: boolean;
+  magnetized: boolean;
+  pullSpeed: number;
 }
 
 const _projVec = new THREE.Vector3();
@@ -166,6 +179,7 @@ export function createEnemyManager(
     aura: new THREE.RingGeometry(0.48, 0.62, 24),
     shadow: new THREE.CircleGeometry(0.55, 20),
     particle: new THREE.OctahedronGeometry(0.08, 0),
+    lootShard: new THREE.OctahedronGeometry(0.14, 0),
   };
 
   const shadowMat = new THREE.MeshBasicMaterial({
@@ -175,7 +189,16 @@ export function createEnemyManager(
     depthWrite: false,
   });
 
+  const lootShardMat = new THREE.MeshStandardMaterial({
+    color: 0x67e8f9,
+    emissive: 0x06b6d4,
+    emissiveIntensity: 2.6,
+    roughness: 0.14,
+    metalness: 0.25,
+  });
+
   const particles: EnemyBurstParticle[] = [];
+  const droppedShards: DroppedShard[] = [];
   const enemies: EnemyEntity[] = [];
   const hpBarCanvases = new Map<
     EnemyEntity,
@@ -235,6 +258,119 @@ export function createEnemyManager(
       p.mesh.scale.setScalar(t);
       p.mesh.material.opacity = t;
     }
+  }
+
+  function spawnDroppedShards(x: number, z: number): void {
+    const count = 3 + Math.floor(Math.random() * 3); // 3~5 顆微光碎片
+    for (let i = 0; i < count; i++) {
+      const mesh = new THREE.Mesh(sharedGeos.lootShard, lootShardMat);
+      mesh.position.set(x, 0.95, z);
+      mesh.scale.set(0.85, 1.35, 0.85);
+      mesh.rotation.set(Math.random() * 0.4, Math.random() * Math.PI * 2, Math.random() * 0.4);
+      scene.add(mesh);
+
+      const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.8;
+      const outSpeed = 2.4 + Math.random() * 2.2;
+      droppedShards.push({
+        mesh,
+        vx: Math.cos(angle) * outSpeed,
+        vy: 3.6 + Math.random() * 1.9,
+        vz: Math.sin(angle) * outSpeed,
+        phase: Math.random() * Math.PI * 2,
+        grounded: false,
+        magnetized: false,
+        pullSpeed: 5.5,
+      });
+    }
+  }
+
+  function updateDroppedShards(dt: number, playerPos: THREE.Vector3): number {
+    let collected = 0;
+    const chestX = playerPos.x;
+    const chestY = playerPos.y + 0.55;
+    const chestZ = playerPos.z;
+    const groundY = 0.26;
+    const gravity = 13.5;
+
+    for (let i = droppedShards.length - 1; i >= 0; i--) {
+      const s = droppedShards[i];
+      const pos = s.mesh.position;
+
+      const distToPlayer = pos.distanceTo(playerPos);
+      const dx = chestX - pos.x;
+      const dy = chestY - pos.y;
+      const dz = chestZ - pos.z;
+      const distToChest = Math.hypot(dx, dy, dz);
+
+      if (!s.magnetized && (distToPlayer < 3.2 || distToChest < 3.2)) {
+        s.magnetized = true;
+      }
+
+      if (s.magnetized) {
+        if (distToChest < 0.65 || distToPlayer < 0.65) {
+          scene.remove(s.mesh);
+          droppedShards.splice(i, 1);
+          soundManager.playPickupShard();
+          collected += 1;
+          continue;
+        }
+
+        s.pullSpeed = Math.min(24, s.pullSpeed + 38 * dt);
+        const step = Math.min(distToChest, s.pullSpeed * dt);
+        const invDist = distToChest > 0.0001 ? 1 / distToChest : 0;
+        pos.x += dx * invDist * step;
+        pos.y += dy * invDist * step;
+        pos.z += dz * invDist * step;
+        s.mesh.rotation.y += 7.5 * dt;
+
+        // 移動後若已進入胸口半徑則立即拾取
+        const nextDist = Math.hypot(chestX - pos.x, chestY - pos.y, chestZ - pos.z);
+        if (nextDist < 0.65) {
+          scene.remove(s.mesh);
+          droppedShards.splice(i, 1);
+          soundManager.playPickupShard();
+          collected += 1;
+          continue;
+        }
+      } else if (!s.grounded) {
+        s.vy -= gravity * dt;
+        pos.x += s.vx * dt;
+        pos.y += s.vy * dt;
+        pos.z += s.vz * dt;
+        s.mesh.rotation.y += 4.2 * dt;
+
+        // 限制在競技場範圍內
+        const r = Math.hypot(pos.x, pos.z);
+        if (r > 21.2) {
+          const clampScale = 21.2 / r;
+          pos.x *= clampScale;
+          pos.z *= clampScale;
+          s.vx *= -0.4;
+          s.vz *= -0.4;
+        }
+
+        if (pos.y <= groundY) {
+          pos.y = groundY;
+          if (Math.abs(s.vy) > 1.8) {
+            s.vy = -s.vy * 0.36;
+            s.vx *= 0.55;
+            s.vz *= 0.55;
+          } else {
+            s.vy = 0;
+            s.vx = 0;
+            s.vz = 0;
+            s.grounded = true;
+          }
+        }
+      } else {
+        // 落地後上下懸浮並自轉
+        pos.y = groundY + Math.sin(elapsed * 3.8 + s.phase) * 0.08;
+        s.mesh.rotation.y += 2.8 * dt;
+        s.mesh.rotation.x = Math.sin(elapsed * 2.1 + s.phase) * 0.16;
+      }
+    }
+
+    return collected;
   }
 
   function pickPatrolTarget(en: EnemyEntity): void {
@@ -505,6 +641,7 @@ export function createEnemyManager(
 
       spawnBurst(en.root.position.x, 1.05, en.root.position.z, 0xef4444, 18, 7.2, 0.55);
       spawnBurst(en.root.position.x, 1.05, en.root.position.z, 0x1e1b4b, 12, 5.0, 0.5);
+      spawnDroppedShards(en.root.position.x, en.root.position.z);
       return true;
     }
 
@@ -573,7 +710,7 @@ export function createEnemyManager(
     }
 
     if (dt <= 0) {
-      return { didHit: false, killedCount: 0, playerDamaged: 0 };
+      return { didHit: false, killedCount: 0, playerDamaged: 0, collectedShards: 0 };
     }
     elapsed += dt;
 
@@ -761,11 +898,13 @@ export function createEnemyManager(
     }
 
     updateParticles(dt);
+    const collectedShards = updateDroppedShards(dt, playerPos);
 
     return {
       didHit: hitRes.didHit,
       killedCount: hitRes.killedCount,
       playerDamaged,
+      collectedShards,
     };
   }
 
@@ -796,6 +935,12 @@ export function createEnemyManager(
     }
     particles.length = 0;
 
+    for (let i = 0; i < droppedShards.length; i++) {
+      scene.remove(droppedShards[i].mesh);
+    }
+    droppedShards.length = 0;
+
+    lootShardMat.dispose();
     shadowMat.dispose();
     Object.values(sharedGeos).forEach((geo) => geo.dispose());
   }

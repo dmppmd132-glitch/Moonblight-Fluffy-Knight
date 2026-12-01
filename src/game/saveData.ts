@@ -1,0 +1,145 @@
+import { SKIN_CONFIGS, type SkinId } from './rabbitModel';
+
+export interface SaveData {
+  /** 微光碎片數量 */
+  shards: number;
+  /** 已解鎖造型列表 */
+  unlockedSkins: SkinId[];
+  /** 目前穿戴造型 */
+  equippedSkin: SkinId;
+}
+
+export const SKIN_PRICES: Record<SkinId, number> = {
+  moonlight_knight: 0,
+  shadow_assassin: 30,
+};
+
+const STORAGE_KEY = 'eclipse_blade_fluffy_knight_save_v1';
+
+const DEFAULT_SAVE_DATA: SaveData = {
+  shards: 0,
+  unlockedSkins: ['moonlight_knight'],
+  equippedSkin: 'moonlight_knight',
+};
+
+function isValidSkinId(value: unknown): value is SkinId {
+  return typeof value === 'string' && value in SKIN_CONFIGS;
+}
+
+function cloneSaveData(data: SaveData): SaveData {
+  return {
+    shards: data.shards,
+    unlockedSkins: [...data.unlockedSkins],
+    equippedSkin: data.equippedSkin,
+  };
+}
+
+function normalizeSaveData(raw: unknown): SaveData {
+  if (!raw || typeof raw !== 'object') {
+    return cloneSaveData(DEFAULT_SAVE_DATA);
+  }
+
+  const record = raw as Partial<SaveData>;
+
+  const shards =
+    typeof record.shards === 'number' && Number.isFinite(record.shards)
+      ? Math.max(0, Math.floor(record.shards))
+      : DEFAULT_SAVE_DATA.shards;
+
+  const unlockedSet = new Set<SkinId>(['moonlight_knight']);
+  if (Array.isArray(record.unlockedSkins)) {
+    for (const item of record.unlockedSkins) {
+      if (isValidSkinId(item)) {
+        unlockedSet.add(item);
+      }
+    }
+  }
+  const unlockedSkins = Array.from(unlockedSet);
+
+  const equippedSkin =
+    isValidSkinId(record.equippedSkin) && unlockedSet.has(record.equippedSkin)
+      ? record.equippedSkin
+      : 'moonlight_knight';
+
+  return {
+    shards,
+    unlockedSkins,
+    equippedSkin,
+  };
+}
+
+class SaveManager {
+  private memoryFallback: SaveData = cloneSaveData(DEFAULT_SAVE_DATA);
+
+  private persist(data: SaveData): void {
+    const normalized = normalizeSaveData(data);
+    this.memoryFallback = cloneSaveData(normalized);
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+      }
+    } catch {
+      // 忽略 iOS Safari 無痕模式或儲存配額限制所拋出的例外，保留記憶體內存檔狀態
+    }
+  }
+
+  public load(): SaveData {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed: unknown = JSON.parse(raw);
+          const normalized = normalizeSaveData(parsed);
+          this.memoryFallback = cloneSaveData(normalized);
+          return cloneSaveData(normalized);
+        }
+      }
+    } catch {
+      // localStorage 無法讀取或 JSON 損毀時退回預設值／記憶體快取
+    }
+
+    return cloneSaveData(this.memoryFallback);
+  }
+
+  public addShards(amount: number): SaveData {
+    const current = this.load();
+    const delta = Number.isFinite(amount) ? Math.floor(amount) : 0;
+    const next: SaveData = {
+      ...current,
+      shards: Math.max(0, current.shards + delta),
+    };
+    this.persist(next);
+    return cloneSaveData(next);
+  }
+
+  public unlockAndEquipSkin(skinId: SkinId): { success: boolean; data: SaveData } {
+    if (!isValidSkinId(skinId)) {
+      return { success: false, data: this.load() };
+    }
+
+    const current = this.load();
+    if (current.unlockedSkins.includes(skinId)) {
+      const updated: SaveData = {
+        ...current,
+        equippedSkin: skinId,
+      };
+      this.persist(updated);
+      return { success: true, data: cloneSaveData(updated) };
+    }
+
+    const price = SKIN_PRICES[skinId];
+    if (current.shards < price) {
+      return { success: false, data: cloneSaveData(current) };
+    }
+
+    const updated: SaveData = {
+      shards: current.shards - price,
+      unlockedSkins: [...current.unlockedSkins, skinId],
+      equippedSkin: skinId,
+    };
+    this.persist(updated);
+    return { success: true, data: cloneSaveData(updated) };
+  }
+}
+
+export const saveManager = new SaveManager();

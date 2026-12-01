@@ -364,6 +364,95 @@ class SoundManager {
       osc.stop(t0 + c.dur + 0.01);
     }
   }
+
+  /**
+   * 拾取微光碎片音效：高頻正弦波 1100Hz 快速跳升至 1650Hz，帶短促水晶回音感
+   */
+  public playPickupShard(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+
+    // 主水晶叮噹聲（1100Hz -> 1650Hz）
+    const mainOsc = ctx.createOscillator();
+    const mainGain = ctx.createGain();
+    mainOsc.type = 'sine';
+    mainOsc.frequency.setValueAtTime(1100, now);
+    mainOsc.frequency.exponentialRampToValueAtTime(1650, now + 0.048);
+
+    mainGain.gain.setValueAtTime(0.001, now);
+    mainGain.gain.linearRampToValueAtTime(0.18, now + 0.008);
+    mainGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.2);
+
+    mainOsc.connect(mainGain).connect(out);
+    mainOsc.start(now);
+    mainOsc.stop(now + 0.21);
+
+    // 短促清亮回音餘韻（延遲 60ms 輕聲重現 1650Hz）
+    const echoTime = now + 0.06;
+    const echoOsc = ctx.createOscillator();
+    const echoGain = ctx.createGain();
+    echoOsc.type = 'sine';
+    echoOsc.frequency.setValueAtTime(1650, echoTime);
+    echoOsc.frequency.exponentialRampToValueAtTime(1680, echoTime + 0.16);
+
+    echoGain.gain.setValueAtTime(0.001, echoTime);
+    echoGain.gain.linearRampToValueAtTime(0.075, echoTime + 0.01);
+    echoGain.gain.exponentialRampToValueAtTime(0.0006, echoTime + 0.22);
+
+    echoOsc.connect(echoGain).connect(out);
+    echoOsc.start(echoTime);
+    echoOsc.stop(echoTime + 0.23);
+  }
+
+  /**
+   * 解鎖新造型神聖和弦音效：連續三個快速上升的清亮音階 C6 -> E6 -> G6
+   */
+  public playUnlockSkin(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+    // C6 (1046.50 Hz), E6 (1318.51 Hz), G6 (1567.98 Hz)
+    const notes: Array<{ delay: number; freq: number; dur: number; peak: number }> = [
+      { delay: 0, freq: 1046.5, dur: 0.34, peak: 0.14 },
+      { delay: 0.07, freq: 1318.51, dur: 0.36, peak: 0.15 },
+      { delay: 0.14, freq: 1567.98, dur: 0.48, peak: 0.17 },
+    ];
+
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i];
+      const t0 = now + n.delay;
+
+      const bodyOsc = ctx.createOscillator();
+      const bodyGain = ctx.createGain();
+      bodyOsc.type = 'sine';
+      bodyOsc.frequency.setValueAtTime(n.freq, t0);
+
+      bodyGain.gain.setValueAtTime(0.001, t0);
+      bodyGain.gain.linearRampToValueAtTime(n.peak, t0 + 0.014);
+      bodyGain.gain.exponentialRampToValueAtTime(0.0008, t0 + n.dur);
+
+      bodyOsc.connect(bodyGain).connect(out);
+      bodyOsc.start(t0);
+      bodyOsc.stop(t0 + n.dur + 0.01);
+
+      // 疊加輕柔三角波泛音提升神聖共鳴感
+      const shimmerOsc = ctx.createOscillator();
+      const shimmerGain = ctx.createGain();
+      shimmerOsc.type = 'triangle';
+      shimmerOsc.frequency.setValueAtTime(n.freq * 2, t0);
+
+      shimmerGain.gain.setValueAtTime(0.001, t0);
+      shimmerGain.gain.linearRampToValueAtTime(n.peak * 0.22, t0 + 0.01);
+      shimmerGain.gain.exponentialRampToValueAtTime(0.0005, t0 + n.dur * 0.72);
+
+      shimmerOsc.connect(shimmerGain).connect(out);
+      shimmerOsc.start(t0);
+      shimmerOsc.stop(t0 + n.dur * 0.75);
+    }
+  }
 }
 
 export const soundManager = new SoundManager();

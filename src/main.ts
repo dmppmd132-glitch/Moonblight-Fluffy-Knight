@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { createEnemyManager } from './game/enemies';
 import { createPlayer, type SkinId, type WeaponType } from './game/player';
+import { saveManager, SKIN_PRICES } from './game/saveData';
 import { soundManager } from './game/sound';
 import { createWorld } from './game/world';
 import './pwa';
@@ -115,9 +117,16 @@ const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerH
 const world = createWorld(scene);
 
 // =========================================================================
-// 6. 載入獨立主角模組 (./game/player)
+// 6. 載入獨立主角模組 (./game/player)、存檔造型與怪物管理器 (./game/enemies)
 // =========================================================================
 const player = createPlayer(scene);
+let saveData = saveManager.load();
+player.setSkin(saveData.equippedSkin);
+
+const enemyManager = createEnemyManager(scene, {
+  camera,
+  obstacles: world.getObstacles(),
+});
 
 // =========================================================================
 // 7. 粒子特效系統
@@ -186,154 +195,7 @@ function updateParticles(dt: number): void {
 }
 
 // =========================================================================
-// 8. 黑蝕暗影怪 AI 與血條系統（3 隻主動追擊 + 擊殺重生）
-// =========================================================================
-interface EnemyEntity {
-  root: THREE.Group;
-  bodyPivot: THREE.Group;
-  mantlePivot: THREE.Group;
-  armorMat: THREE.MeshStandardMaterial;
-  spikeMat: THREE.MeshStandardMaterial;
-  eyeMat: THREE.MeshStandardMaterial;
-  auraRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
-  hpWrap: HTMLDivElement;
-  hpFill: HTMLDivElement;
-  hp: number;
-  maxHp: number;
-  alive: boolean;
-  respawnTimer: number;
-  flashTimer: number;
-  vx: number;
-  vz: number;
-  phase: number;
-  attackCooldown: number;
-  telegraphTimer: number;
-}
-
-const enemyHudLayer = document.getElementById('enemy-hud-layer') as HTMLElement;
-const enemies: EnemyEntity[] = [];
-
-function createShadowFiend(spawnX: number, spawnZ: number): EnemyEntity {
-  const root = new THREE.Group();
-  root.position.set(spawnX, 0, spawnZ);
-
-  const bodyPivot = new THREE.Group();
-  bodyPivot.position.y = 1.05;
-  root.add(bodyPivot);
-
-  const armorMat = new THREE.MeshStandardMaterial({
-    color: 0x11121a,
-    roughness: 0.35,
-    metalness: 0.75,
-  });
-  const spikeMat = new THREE.MeshStandardMaterial({
-    color: 0x1c192b,
-    roughness: 0.25,
-    metalness: 0.88,
-  });
-  const eyeMat = new THREE.MeshStandardMaterial({
-    color: 0xff3b5c,
-    emissive: 0xff1133,
-    emissiveIntensity: 3.1,
-    roughness: 0.15,
-  });
-
-  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.48, 1), armorMat);
-  core.castShadow = true;
-  bodyPivot.add(core);
-
-  const spikeGeo = new THREE.ConeGeometry(0.11, 0.52, 5);
-  const spikeDirs: Array<[number, number, number, number, number]> = [
-    [0, 0.56, 0, 0, 0],
-    [-0.44, 0.34, 0, 0, 0.85],
-    [0.44, 0.34, 0, 0, -0.85],
-    [0, 0.34, -0.44, -0.85, 0],
-    [-0.36, -0.1, -0.25, -0.4, 1.15],
-    [0.36, -0.1, -0.25, -0.4, -1.15],
-  ];
-  spikeDirs.forEach(([px, py, pz, rx, rz]) => {
-    const sp = new THREE.Mesh(spikeGeo, spikeMat);
-    sp.position.set(px, py, pz);
-    sp.rotation.set(rx, 0, rz);
-    sp.castShadow = true;
-    bodyPivot.add(sp);
-  });
-
-  const mantlePivot = new THREE.Group();
-  bodyPivot.add(mantlePivot);
-  const shardGeo = new THREE.ConeGeometry(0.14, 0.65, 4);
-  for (let i = 0; i < 4; i++) {
-    const ang = (i / 4) * Math.PI * 2;
-    const shard = new THREE.Mesh(shardGeo, armorMat);
-    shard.position.set(Math.cos(ang) * 0.52, -0.42, Math.sin(ang) * 0.52);
-    shard.rotation.x = Math.PI;
-    mantlePivot.add(shard);
-  }
-
-  const eyeGeo = new THREE.SphereGeometry(0.068, 10, 8);
-  const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
-  eyeL.position.set(-0.16, 0.08, 0.41);
-  bodyPivot.add(eyeL);
-
-  const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
-  eyeR.position.set(0.16, 0.08, 0.41);
-  bodyPivot.add(eyeR);
-
-  const auraRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.48, 0.62, 24),
-    new THREE.MeshBasicMaterial({
-      color: 0xdc2626,
-      transparent: true,
-      opacity: 0.32,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    })
-  );
-  auraRing.rotation.x = -Math.PI / 2;
-  auraRing.position.y = 0.022;
-  root.add(auraRing);
-
-  scene.add(root);
-
-  const hpWrap = document.createElement('div');
-  hpWrap.className = 'enemy-hp-wrap';
-  hpWrap.innerHTML = `<div class="enemy-hp-track"><div class="enemy-hp-fill"></div></div>`;
-  enemyHudLayer.appendChild(hpWrap);
-  const hpFill = hpWrap.querySelector('.enemy-hp-fill') as HTMLDivElement;
-
-  return {
-    root,
-    bodyPivot,
-    mantlePivot,
-    armorMat,
-    spikeMat,
-    eyeMat,
-    auraRing,
-    hpWrap,
-    hpFill,
-    hp: 100,
-    maxHp: 100,
-    alive: true,
-    respawnTimer: 0,
-    flashTimer: 0,
-    vx: 0,
-    vz: 0,
-    phase: Math.random() * Math.PI * 2,
-    attackCooldown: 1.2 + Math.random() * 0.8,
-    telegraphTimer: 0,
-  };
-}
-
-(
-  [
-    [-6.2, -6.5],
-    [7.2, -5.8],
-    [0.4, -10.5],
-  ] as Array<[number, number]>
-).forEach(([sx, sz]) => enemies.push(createShadowFiend(sx, sz)));
-
-// =========================================================================
-// 9. HUD、戰鬥狀態、虛擬搖桿、攝影機環繞與按鈕綁定
+// 8. HUD、戰鬥狀態、虛擬搖桿、攝影機環繞與按鈕綁定
 // =========================================================================
 const hudState = {
   hp: 100,
@@ -341,8 +203,6 @@ const hudState = {
   kills: 0,
   playerHurtInvuln: 0,
   hitstopTimer: 0,
-  lastAttackId: -1,
-  hitEnemiesThisSwing: new Set<EnemyEntity>(),
 };
 
 const cameraState = {
@@ -575,23 +435,55 @@ btnAudio.addEventListener('click', () => {
   audioMuteLine.style.display = nextMuted ? 'block' : 'none';
 });
 
-let skinId: SkinId = 'moonlight_knight';
+const shardCountEl = document.getElementById('shard-count') as HTMLElement;
 const btnSwitchSkin = document.getElementById('btn-switch-skin') as HTMLElement;
 const skinLabel = document.getElementById('skin-label') as HTMLElement;
+
+function syncSaveHud(): void {
+  shardCountEl.textContent = String(saveData.shards);
+  const shadowUnlocked = saveData.unlockedSkins.includes('shadow_assassin');
+
+  if (!shadowUnlocked) {
+    btnSwitchSkin.classList.remove('shadow-mode');
+    btnSwitchSkin.classList.toggle('unlock-ready', saveData.shards >= SKIN_PRICES.shadow_assassin);
+    skinLabel.textContent = `解鎖暗影黑兔 (💎${SKIN_PRICES.shadow_assassin})`;
+  } else {
+    btnSwitchSkin.classList.remove('unlock-ready');
+    const isShadow = saveData.equippedSkin === 'shadow_assassin';
+    btnSwitchSkin.classList.toggle('shadow-mode', isShadow);
+    skinLabel.textContent = isShadow ? '暗影黑兔' : '月光騎士';
+  }
+}
+syncSaveHud();
 
 btnSwitchSkin.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   e.stopPropagation();
   soundManager.unlock();
+
+  const shadowUnlocked = saveData.unlockedSkins.includes('shadow_assassin');
+  if (!shadowUnlocked) {
+    const result = saveManager.unlockAndEquipSkin('shadow_assassin');
+    saveData = result.data;
+    if (result.success) {
+      soundManager.playUnlockSkin();
+      player.setSkin('shadow_assassin');
+      const pos = player.mesh.position;
+      spawnBurst(pos.x, 0.9, pos.z, 0xfacc15, 16, 4.5, 0.42);
+    }
+    syncSaveHud();
+    return;
+  }
+
   const nextSkin: SkinId =
-    skinId === 'moonlight_knight' ? 'shadow_assassin' : 'moonlight_knight';
-  skinId = nextSkin;
-  player.setSkin(nextSkin);
-  const isShadow = nextSkin === 'shadow_assassin';
-  btnSwitchSkin.classList.toggle('shadow-mode', isShadow);
-  skinLabel.textContent = isShadow ? '暗影黑兔' : '月光白兔';
+    saveData.equippedSkin === 'moonlight_knight' ? 'shadow_assassin' : 'moonlight_knight';
+  const result = saveManager.unlockAndEquipSkin(nextSkin);
+  saveData = result.data;
+  player.setSkin(saveData.equippedSkin);
+  const isShadow = saveData.equippedSkin === 'shadow_assassin';
   const pos = player.mesh.position;
   spawnBurst(pos.x, 0.9, pos.z, isShadow ? 0xfacc15 : 0x38bdf8, 10, 3.6, 0.32);
+  syncSaveHud();
 });
 
 const helpModal = document.getElementById('help-modal') as HTMLElement;
@@ -647,241 +539,9 @@ if (!isStandalone) {
 }
 
 // =========================================================================
-// 10. 碰撞推擠、戰鬥判定、怪物 AI 與主迴圈
+// 9. 戰鬥回饋與主迴圈
 // =========================================================================
-const _projVec = new THREE.Vector3();
 const _moveInput = { x: 0, y: 0 };
-
-function lerpAngle(a: number, b: number, t: number): number {
-  let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
-  if (diff < -Math.PI) diff += Math.PI * 2;
-  return a + diff * t;
-}
-
-function distanceToSegmentXZ(
-  px: number,
-  pz: number,
-  ax: number,
-  az: number,
-  bx: number,
-  bz: number
-): number {
-  const abx = bx - ax;
-  const abz = bz - az;
-  const lenSq = abx * abx + abz * abz;
-  if (lenSq < 0.00001) return Math.hypot(px - ax, pz - az);
-  const t = Math.max(0, Math.min(1, ((px - ax) * abx + (pz - az) * abz) / lenSq));
-  return Math.hypot(px - (ax + abx * t), pz - (az + abz * t));
-}
-
-function damageEnemy(
-  en: EnemyEntity,
-  dmg: number,
-  dx: number,
-  dz: number,
-  dist: number,
-  comboStep: number
-): void {
-  en.hp = Math.max(0, en.hp - dmg);
-  en.hpFill.style.width = `${(en.hp / en.maxHp) * 100}%`;
-
-  const fwd = player.getSwordHitbox().forward;
-  const nx = dist > 0.01 ? dx / dist : fwd.x;
-  const nz = dist > 0.01 ? dz / dist : fwd.z;
-  const knockPower = comboStep === 3 ? 13.5 : 10.0;
-  en.vx = nx * knockPower;
-  en.vz = nz * knockPower;
-  en.telegraphTimer = 0;
-
-  en.flashTimer = 0.13;
-  en.armorMat.emissive.setHex(0xffffff);
-  en.armorMat.emissiveIntensity = 2.8;
-  en.spikeMat.emissive.setHex(0xffffff);
-  en.spikeMat.emissiveIntensity = 2.8;
-
-  spawnBurst(
-    en.root.position.x,
-    1.05,
-    en.root.position.z,
-    0x7dd3fc,
-    comboStep === 3 ? 18 : 13,
-    6.8,
-    0.38
-  );
-
-  // 0.05 秒頓幀（Hitstop）與 0.1 秒鏡頭微震
-  hudState.hitstopTimer = 0.05;
-  cameraState.shakeTimer = 0.1;
-  cameraState.shakeIntensity = comboStep === 3 ? 0.24 : 0.15;
-  soundManager.playHit();
-
-  if (en.hp <= 0) {
-    en.alive = false;
-    en.root.visible = false;
-    en.hpWrap.style.opacity = '0';
-    en.respawnTimer = 3.5;
-    hudState.kills += 1;
-    hudState.hp = Math.min(hudState.maxHp, hudState.hp + 10);
-    updatePlayerHud();
-
-    spawnBurst(en.root.position.x, 1.05, en.root.position.z, 0xef4444, 18, 7.2, 0.55);
-    spawnBurst(en.root.position.x, 1.05, en.root.position.z, 0x1e1b4b, 12, 5.0, 0.5);
-  }
-}
-
-function checkSwordHits(): void {
-  const hitbox = player.getSwordHitbox();
-  if (!hitbox.active) return;
-
-  if (hitbox.attackId !== hudState.lastAttackId) {
-    hudState.lastAttackId = hitbox.attackId;
-    hudState.hitEnemiesThisSwing.clear();
-  }
-
-  for (let i = 0; i < enemies.length; i++) {
-    const en = enemies[i];
-    if (!en.alive || hudState.hitEnemiesThisSwing.has(en)) continue;
-
-    const ex = en.root.position.x;
-    const ez = en.root.position.z;
-    const dx = ex - hitbox.origin.x;
-    const dz = ez - hitbox.origin.z;
-    const dist = Math.hypot(dx, dz);
-
-    const bladeDist = distanceToSegmentXZ(
-      ex,
-      ez,
-      hitbox.bladeBase.x,
-      hitbox.bladeBase.z,
-      hitbox.bladeTip.x,
-      hitbox.bladeTip.z
-    );
-    const dot = dist > 0.01 ? (dx * hitbox.forward.x + dz * hitbox.forward.z) / dist : 1;
-    const hitByArc = dist < hitbox.reach && dot > -0.2;
-    const hitByBlade = bladeDist < hitbox.radius + 0.55;
-
-    if (hitByArc || hitByBlade) {
-      hudState.hitEnemiesThisSwing.add(en);
-      damageEnemy(en, hitbox.damage, dx, dz, dist, hitbox.comboStep);
-    }
-  }
-}
-
-function updateEnemies(dt: number, elapsed: number): void {
-  const width = window.innerWidth;
-  const height = window.innerHeight;
-  const pPos = player.mesh.position;
-
-  for (let i = 0; i < enemies.length; i++) {
-    const en = enemies[i];
-
-    if (!en.alive) {
-      en.respawnTimer -= dt;
-      if (en.respawnTimer <= 0) {
-        const ang = Math.random() * Math.PI * 2;
-        const dist = 10.5 + Math.random() * 5.0;
-        en.root.position.x = THREE.MathUtils.clamp(pPos.x + Math.cos(ang) * dist, -18, 18);
-        en.root.position.z = THREE.MathUtils.clamp(pPos.z + Math.sin(ang) * dist, -18, 18);
-        en.hp = en.maxHp;
-        en.hpFill.style.width = '100%';
-        en.vx = 0;
-        en.vz = 0;
-        en.alive = true;
-        en.root.visible = true;
-        spawnBurst(en.root.position.x, 0.9, en.root.position.z, 0xdc2626, 12, 4.5, 0.45);
-      }
-      continue;
-    }
-
-    if (en.flashTimer > 0) {
-      en.flashTimer -= dt;
-      if (en.flashTimer <= 0) {
-        en.armorMat.emissive.setHex(0x000000);
-        en.armorMat.emissiveIntensity = 0;
-        en.spikeMat.emissive.setHex(0x000000);
-        en.spikeMat.emissiveIntensity = 0;
-      }
-    }
-
-    en.bodyPivot.position.y = 1.05 + Math.sin(elapsed * 2.6 + en.phase) * 0.16;
-    en.mantlePivot.rotation.y += dt * 1.4;
-
-    const dx = pPos.x - en.root.position.x;
-    const dz = pPos.z - en.root.position.z;
-    const dist = Math.hypot(dx, dz);
-
-    if (dist < 16 && dist > 0.05) {
-      const targetYaw = Math.atan2(dx, dz);
-      en.root.rotation.y = lerpAngle(en.root.rotation.y, targetYaw, 1 - Math.exp(-6 * dt));
-
-      if (dist > 1.35) {
-        const chaseSpeed = 2.35;
-        en.root.position.x += (dx / dist) * chaseSpeed * dt;
-        en.root.position.z += (dz / dist) * chaseSpeed * dt;
-      }
-
-      en.attackCooldown -= dt;
-      if (dist < 1.95 && en.attackCooldown <= 0 && en.telegraphTimer <= 0) {
-        en.telegraphTimer = 0.42;
-      }
-
-      if (en.telegraphTimer > 0) {
-        en.telegraphTimer -= dt;
-        en.eyeMat.emissiveIntensity = 5.5;
-        en.auraRing.material.opacity = 0.72;
-        if (en.telegraphTimer <= 0) {
-          en.eyeMat.emissiveIntensity = 3.1;
-          en.auraRing.material.opacity = 0.32;
-          en.attackCooldown = 1.85;
-
-          if (
-            dist < 2.05 &&
-            !player.isInvulnerable() &&
-            hudState.playerHurtInvuln <= 0 &&
-            pPos.y < 0.75
-          ) {
-            hudState.hp = Math.max(0, hudState.hp - 12);
-            hudState.playerHurtInvuln = 0.45;
-            cameraState.shakeTimer = 0.1;
-            cameraState.shakeIntensity = 0.18;
-            flashDamageVignette();
-            soundManager.playHit();
-
-            if (hudState.hp <= 0) {
-              hudState.hp = hudState.maxHp;
-              pPos.set(0, 0, 5);
-              spawnBurst(pPos.x, 1, pPos.z, 0x38bdf8, 20, 6, 0.5);
-            }
-            updatePlayerHud();
-          }
-        }
-      }
-    }
-
-    if (Math.abs(en.vx) > 0.05 || Math.abs(en.vz) > 0.05) {
-      en.root.position.x += en.vx * dt;
-      en.root.position.z += en.vz * dt;
-      const damp = Math.exp(-10 * dt);
-      en.vx *= damp;
-      en.vz *= damp;
-    }
-
-    world.resolveCollisions(en.root.position, 0.58);
-
-    _projVec.set(en.root.position.x, en.bodyPivot.position.y + 1.05, en.root.position.z);
-    _projVec.project(camera);
-
-    if (_projVec.z > 1 || _projVec.z < -1) {
-      en.hpWrap.style.opacity = '0';
-    } else {
-      const sx = (_projVec.x + 1) * 0.5 * width;
-      const sy = (-_projVec.y + 1) * 0.5 * height;
-      en.hpWrap.style.opacity = '1';
-      en.hpWrap.style.left = `${sx.toFixed(1)}px`;
-      en.hpWrap.style.top = `${sy.toFixed(1)}px`;
-    }
-  }
-}
 
 function updateCamera(dt: number): void {
   const pPos = player.mesh.position;
@@ -960,8 +620,48 @@ function tick(): void {
     world.resolveCollisions(player.mesh.position, 0.45);
     dodgeCooldownMask.style.transform = `scaleY(${player.getDodgeCooldownRatio().toFixed(3)})`;
 
-    checkSwordHits();
-    updateEnemies(rawDt, elapsed);
+    const hitbox = player.getSwordHitbox();
+    const combatResult = enemyManager.update(
+      rawDt,
+      player.mesh.position,
+      hitbox,
+      camera,
+      player.isInvulnerable() || hudState.playerHurtInvuln > 0
+    );
+
+    if (combatResult.didHit) {
+      hudState.hitstopTimer = 0.05;
+      cameraState.shakeTimer = 0.1;
+      cameraState.shakeIntensity = hitbox.comboStep === 3 ? 0.24 : 0.15;
+    }
+
+    if (combatResult.killedCount > 0) {
+      hudState.kills += combatResult.killedCount;
+      hudState.hp = Math.min(hudState.maxHp, hudState.hp + 10 * combatResult.killedCount);
+      updatePlayerHud();
+    }
+
+    if (combatResult.collectedShards > 0) {
+      saveData = saveManager.addShards(combatResult.collectedShards);
+      syncSaveHud();
+    }
+
+    if (combatResult.playerDamaged > 0 && hudState.playerHurtInvuln <= 0) {
+      hudState.hp = Math.max(0, hudState.hp - combatResult.playerDamaged);
+      hudState.playerHurtInvuln = 0.45;
+      cameraState.shakeTimer = 0.1;
+      cameraState.shakeIntensity = 0.18;
+      flashDamageVignette();
+      soundManager.playHit();
+
+      if (hudState.hp <= 0) {
+        hudState.hp = hudState.maxHp;
+        player.mesh.position.set(0, 0, 5);
+        spawnBurst(0, 1, 5, 0x38bdf8, 20, 6, 0.5);
+      }
+      updatePlayerHud();
+    }
+
     updateParticles(rawDt);
     updateCamera(rawDt);
   }
