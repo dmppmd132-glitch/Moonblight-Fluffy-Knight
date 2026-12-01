@@ -186,7 +186,7 @@ function createRuneSparkleTexture(): THREE.CanvasTexture {
 }
 
 /**
- * 建立帶弧度與下擺展開的深紫紅天鵝絨小斗篷幾何體（樞紐位於領口上緣）
+ * 建立帶弧度與下擺微翹展開的短版騎士肩披風幾何體（樞紐位於領口上緣）
  */
 function createCurvedCapeGeometry(
   topWidth: number,
@@ -203,10 +203,11 @@ function createCurvedCapeGeometry(
     const nx = pos.getX(i);
     const y = pos.getY(i);
     const v = Math.min(1, Math.max(0, -y / height));
-    const width = THREE.MathUtils.lerp(topWidth, bottomWidth, Math.pow(v, 0.86));
-    const wrapArc = Math.cos(nx * Math.PI) * 0.045;
-    const wave = Math.cos(nx * Math.PI * 3.0) * 0.012 * v;
-    const archZ = wrapArc - 0.045 - v * v * 0.11 + wave;
+    const width = THREE.MathUtils.lerp(topWidth, bottomWidth, Math.pow(v, 0.85));
+    // 中央向後凸出包覆上背，避免穿入軀幹與尾巴
+    const wrapArc = -Math.cos(nx * Math.PI) * 0.052;
+    const wave = Math.cos(nx * Math.PI * 3.0) * 0.011 * v;
+    const archZ = wrapArc - 0.022 - v * 0.1 - v * v * 0.065 + wave;
 
     pos.setX(i, nx * width);
     pos.setZ(i, archZ);
@@ -218,7 +219,7 @@ function createCurvedCapeGeometry(
 }
 
 /**
- * 建立貼合斗篷底緣的暗金色圓滑滾邊
+ * 建立貼合短披風底緣的暗金色圓滑滾邊
  */
 function createCapeTrimGeometry(
   topWidth: number,
@@ -230,14 +231,51 @@ function createCapeTrimGeometry(
   for (let i = 0; i <= segW; i++) {
     const nx = -0.5 + i / segW;
     const v = 0.97;
-    const width = THREE.MathUtils.lerp(topWidth, bottomWidth, Math.pow(v, 0.86));
-    const wrapArc = Math.cos(nx * Math.PI) * 0.045;
-    const wave = Math.cos(nx * Math.PI * 3.0) * 0.012 * v;
-    const archZ = wrapArc - 0.045 - v * v * 0.11 + wave;
+    const width = THREE.MathUtils.lerp(topWidth, bottomWidth, Math.pow(v, 0.85));
+    const wrapArc = -Math.cos(nx * Math.PI) * 0.052;
+    const wave = Math.cos(nx * Math.PI * 3.0) * 0.011 * v;
+    const archZ = wrapArc - 0.022 - v * 0.1 - v * v * 0.065 + wave;
     points.push(new THREE.Vector3(nx * width, -height * v, archZ - 0.006));
   }
   const curve = new THREE.CatmullRomCurve3(points);
-  return new THREE.TubeGeometry(curve, 24, 0.013, 8, false);
+  return new THREE.TubeGeometry(curve, 24, 0.012, 8, false);
+}
+
+/**
+ * 建立「耳根微窄、中段飽滿、耳尖微尖」的水滴型柔美兔耳（LatheGeometry）
+ */
+function createTeardropEarGeometry(scaleRadius: number, heightScale: number): THREE.BufferGeometry {
+  const profile = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.04 * scaleRadius, 0.02 * heightScale),
+    new THREE.Vector2(0.044 * scaleRadius, 0.095 * heightScale),
+    new THREE.Vector2(0.066 * scaleRadius, 0.21 * heightScale),
+    new THREE.Vector2(0.082 * scaleRadius, 0.32 * heightScale),
+    new THREE.Vector2(0.072 * scaleRadius, 0.41 * heightScale),
+    new THREE.Vector2(0.044 * scaleRadius, 0.485 * heightScale),
+    new THREE.Vector2(0.016 * scaleRadius, 0.53 * heightScale),
+    new THREE.Vector2(0.0, 0.545 * heightScale),
+  ];
+  const geo = new THREE.LatheGeometry(profile, 24);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * 建立頭盔後腦勺微向後翹起的暗銀色騎士護頸甲（Neck Guard）
+ */
+function createHelmetNeckGuardGeometry(): THREE.BufferGeometry {
+  const profile = [
+    new THREE.Vector2(0.386, 0.015),
+    new THREE.Vector2(0.41, -0.025),
+    new THREE.Vector2(0.442, -0.068),
+    new THREE.Vector2(0.472, -0.096),
+    new THREE.Vector2(0.482, -0.092),
+  ];
+  // LatheGeometry 中 phi = Math.PI 對應 -Z 正後方
+  const geo = new THREE.LatheGeometry(profile, 24, Math.PI * 0.65, Math.PI * 0.7);
+  geo.computeVertexNormals();
+  return geo;
 }
 
 /**
@@ -443,26 +481,27 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
     })
   );
 
-  // 戰損迷你騎士半盔材質（深鐵灰、金屬度 0.85、粗糙度 0.28）
+  // 戰損迷你騎士半盔材質（霧面鍛造鐵灰：金屬度 0.88、粗糙度 0.42）
   const knightHelmMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x3b424e,
-      metalness: 0.85,
-      roughness: 0.28,
+      metalness: 0.88,
+      roughness: 0.42,
       bumpMap: metalBumpTex,
-      bumpScale: 0.006,
+      bumpScale: 0.009,
       side: THREE.DoubleSide,
     })
   );
 
-  // 暗銀色騎士胸甲與腰間護裙材質
+  // 暗銀色騎士胸甲、護頸甲與腰間護裙材質
   const knightSilverMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x566070,
       metalness: 0.86,
-      roughness: 0.24,
+      roughness: 0.32,
       bumpMap: metalBumpTex,
-      bumpScale: 0.005,
+      bumpScale: 0.006,
+      side: THREE.DoubleSide,
     })
   );
 
@@ -555,13 +594,23 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
   torso.receiveShadow = true;
   bodyPivot.add(torso);
 
-  // 暗銀色騎士小胸甲（包覆上半胸腹，下緣剛好銜接皮革腰帶）
+  // 暗銀色騎士半身胸甲（僅覆蓋前半身 180 度，背面絕不凸出穿模）
   const cuirassGroup = new THREE.Group();
-  cuirassGroup.position.set(0, 0.38, 0);
+  cuirassGroup.position.set(0, 0.38, 0.006);
   bodyPivot.add(cuirassGroup);
 
   const cuirassShell = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.292, 32, 16, 0, Math.PI * 2, Math.PI * 0.21, Math.PI * 0.34)),
+    trackGeo(
+      new THREE.SphereGeometry(
+        0.29,
+        28,
+        16,
+        Math.PI * 0.07,
+        Math.PI * 0.86,
+        Math.PI * 0.21,
+        Math.PI * 0.34
+      )
+    ),
     knightSilverMat
   );
   cuirassShell.scale.set(1.06, 0.94, 0.94);
@@ -569,22 +618,24 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
   cuirassShell.receiveShadow = true;
   cuirassGroup.add(cuirassShell);
 
-  // 胸甲領口護領邊（Gorget Rim）
+  // 胸甲前領口護領半環（Gorget Rim，僅覆蓋前方）
   const cuirassNeckRim = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(0.184, 0.015, 10, 28)),
+    trackGeo(new THREE.TorusGeometry(0.184, 0.015, 10, 22, Math.PI * 0.9)),
     darkGoldMat
   );
   cuirassNeckRim.rotation.x = Math.PI * 0.5;
+  cuirassNeckRim.rotation.z = Math.PI * 0.05;
   cuirassNeckRim.position.set(0, 0.205, 0);
   cuirassNeckRim.scale.set(1.06, 0.94, 1);
   cuirassGroup.add(cuirassNeckRim);
 
-  // 胸甲下緣暗金鑲邊
+  // 胸甲下緣前方暗金半弧鑲邊
   const cuirassLowerRim = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(0.288, 0.011, 8, 32)),
+    trackGeo(new THREE.TorusGeometry(0.286, 0.011, 8, 24, Math.PI * 0.88)),
     darkGoldMat
   );
   cuirassLowerRim.rotation.x = Math.PI * 0.5;
+  cuirassLowerRim.rotation.z = Math.PI * 0.06;
   cuirassLowerRim.position.set(0, -0.042, 0);
   cuirassLowerRim.scale.set(1.06, 0.94, 1);
   cuirassGroup.add(cuirassLowerRim);
@@ -736,7 +787,7 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
   makeHipTasset(1);
   makeHipTasset(-1);
 
-  // 深紫紅金邊小斗篷（保持 cape 為 THREE.Mesh 以相容 player.ts）
+  // 短版騎士肩披風（Shoulder Cape：僅覆蓋上背並微向後飄起，下緣停在腰帶上方，完整露出圓尾巴）
   const cloakShoulderWrap = new THREE.Mesh(
     trackGeo(new THREE.TorusGeometry(0.222, 0.024, 12, 28)),
     cloakVelvetMat
@@ -748,25 +799,25 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
   bodyPivot.add(cloakShoulderWrap);
 
   const cape = new THREE.Mesh(
-    trackGeo(createCurvedCapeGeometry(0.36, 0.58, 0.43)),
+    trackGeo(createCurvedCapeGeometry(0.35, 0.52, 0.22)),
     cloakVelvetMat
   );
-  cape.position.set(0, 0.585, -0.2);
-  cape.rotation.x = 0.26;
+  cape.position.set(0, 0.585, -0.205);
+  cape.rotation.x = 0.32;
   cape.castShadow = true;
   bodyPivot.add(cape);
 
   const capeTrim = new THREE.Mesh(
-    trackGeo(createCapeTrimGeometry(0.36, 0.58, 0.43)),
+    trackGeo(createCapeTrimGeometry(0.35, 0.52, 0.22)),
     darkGoldMat
   );
   cape.add(capeTrim);
 
   const capeRuneSigil = new THREE.Mesh(
-    trackGeo(createMoonCharmGeometry(0.052, 0.008)),
+    trackGeo(createMoonCharmGeometry(0.045, 0.008)),
     darkGoldMat
   );
-  capeRuneSigil.position.set(0, -0.265, -0.105);
+  capeRuneSigil.position.set(0, -0.135, -0.148);
   capeRuneSigil.rotation.y = Math.PI;
   cape.add(capeRuneSigil);
 
@@ -868,6 +919,36 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
   helmCrescentMoon.position.z = 0.004;
   helmCrescentGroup.add(helmCrescentMoon);
 
+  // 頭盔後腦勺下緣微向後翹起的「暗銀色金屬護頸甲」（Neck Guard）
+  const neckGuardGroup = new THREE.Group();
+  helmetGroup.add(neckGuardGroup);
+
+  const neckGuardPlate = new THREE.Mesh(
+    trackGeo(createHelmetNeckGuardGeometry()),
+    knightSilverMat
+  );
+  neckGuardPlate.scale.set(1.15, 1.0, 1.02);
+  neckGuardPlate.castShadow = true;
+  neckGuardGroup.add(neckGuardPlate);
+
+  const neckGuardTrim = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.476, 0.01, 8, 22, Math.PI * 0.7)),
+    darkGoldMat
+  );
+  neckGuardTrim.rotation.x = Math.PI * 0.5;
+  neckGuardTrim.rotation.z = Math.PI * 1.15;
+  neckGuardTrim.position.y = -0.092;
+  neckGuardTrim.scale.set(1.15, 1.02, 1);
+  neckGuardGroup.add(neckGuardTrim);
+
+  // 護頸甲背面 3 顆暗金色鍛造鉚釘
+  const neckRivetGeo = trackGeo(new THREE.SphereGeometry(0.011, 8, 8));
+  for (const ang of [-0.55, 0, 0.55]) {
+    const rivet = new THREE.Mesh(neckRivetGeo, darkGoldMat);
+    rivet.position.set(Math.sin(ang) * 0.52, -0.058, -Math.cos(ang) * 0.46);
+    neckGuardGroup.add(rivet);
+  }
+
   // 頭盔兩側太陽穴小鉚釘（左2右2）
   const helmRivetGeo = trackGeo(new THREE.SphereGeometry(0.011, 8, 8));
   for (const sx of [-1, 1]) {
@@ -880,14 +961,14 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
     helmetGroup.add(rivetB);
   }
 
-  // 頭盔頂部兩側讓長耳朵穿出的金屬圓環護套（Ear Sockets）
-  const earSocketGeo = trackGeo(new THREE.TorusGeometry(0.088, 0.017, 10, 24));
-  const earSocketRimGeo = trackGeo(new THREE.TorusGeometry(0.09, 0.009, 8, 24));
+  // 頭盔頂部兩側讓長耳朵穿出的金屬圓環護套（貼合微外張水滴耳根）
+  const earSocketGeo = trackGeo(new THREE.TorusGeometry(0.06, 0.015, 10, 24));
+  const earSocketRimGeo = trackGeo(new THREE.TorusGeometry(0.062, 0.008, 8, 24));
 
   function makeEarSocket(side: number): void {
     const socket = new THREE.Group();
-    socket.position.set(side * 0.175, 0.312, -0.012);
-    socket.rotation.set(Math.PI * 0.48, side * 0.12, side * 0.14);
+    socket.position.set(side * 0.175, 0.308, -0.015);
+    socket.rotation.set(Math.PI * 0.48, side * 0.14, side * 0.21);
 
     const ring = new THREE.Mesh(earSocketGeo, knightSilverMat);
     ring.scale.set(1.06, 0.72, 1.0);
@@ -895,7 +976,7 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
     socket.add(ring);
 
     const goldAccent = new THREE.Mesh(earSocketRimGeo, darkGoldMat);
-    goldAccent.position.z = -0.01;
+    goldAccent.position.z = -0.009;
     goldAccent.scale.set(1.08, 0.74, 1.0);
     socket.add(goldAccent);
 
@@ -963,51 +1044,58 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
   headPivot.add(blushR);
 
   // =========================================================================
-  // 5. 平滑膠囊體長耳朵（精準從頭盔金屬圓環護套穿出，保留 earL/earR 動態彈簧物理）
+  // 5. 水滴型柔美兔耳（LatheGeometry 塑形 + 微微向外張開約 12 度，保留 earL/earR 動態物理）
   // =========================================================================
-  const earOuterGeo = trackGeo(new THREE.CapsuleGeometry(0.068, 0.38, 12, 20));
-  const earInnerGeo = trackGeo(new THREE.CapsuleGeometry(0.039, 0.28, 10, 16));
+  const earOuterGeo = trackGeo(createTeardropEarGeometry(1.0, 1.0));
+  const earInnerGeo = trackGeo(createTeardropEarGeometry(0.58, 0.7));
 
   const earL = new THREE.Group();
-  earL.position.set(0.165, 0.25, -0.02);
+  earL.position.set(0.162, 0.245, -0.02);
+
+  // 內層旋轉樞紐疊加 -0.07 rad，搭配 player.ts 基礎 -0.14 rad 共約 12 度外張角
+  const earLShape = new THREE.Group();
+  earLShape.rotation.z = -0.07;
+  earL.add(earLShape);
 
   const earLOuter = new THREE.Mesh(earOuterGeo, furMat);
-  earLOuter.position.y = 0.25;
-  earLOuter.scale.set(1.0, 1.0, 0.62);
+  earLOuter.scale.set(1.0, 1.0, 0.56);
   earLOuter.castShadow = true;
-  earL.add(earLOuter);
+  earLShape.add(earLOuter);
 
   const earLInner = new THREE.Mesh(earInnerGeo, innerEarMat);
-  earLInner.position.set(0, 0.245, 0.025);
-  earLInner.scale.set(1.0, 1.0, 0.42);
-  earL.add(earLInner);
+  earLInner.position.set(0, 0.085, 0.023);
+  earLInner.scale.set(1.0, 1.0, 0.34);
+  earLShape.add(earLInner);
 
   earL.rotation.z = -0.14;
   earL.rotation.x = -0.08;
   headPivot.add(earL);
 
   const earR = new THREE.Group();
-  earR.position.set(-0.165, 0.25, -0.02);
+  earR.position.set(-0.162, 0.245, -0.02);
+
+  const earRShape = new THREE.Group();
+  earRShape.rotation.z = 0.07;
+  earR.add(earRShape);
 
   const earROuter = new THREE.Mesh(earOuterGeo, furMat);
-  earROuter.position.y = 0.25;
-  earROuter.scale.set(1.0, 1.0, 0.62);
+  earROuter.scale.set(1.0, 1.0, 0.56);
   earROuter.castShadow = true;
-  earR.add(earROuter);
+  earRShape.add(earROuter);
 
   const earRInner = new THREE.Mesh(earInnerGeo, innerEarMat);
-  earRInner.position.set(0, 0.245, 0.025);
-  earRInner.scale.set(1.0, 1.0, 0.42);
-  earR.add(earRInner);
+  earRInner.position.set(0, 0.085, 0.023);
+  earRInner.scale.set(1.0, 1.0, 0.34);
+  earRShape.add(earRInner);
 
   const earCuffRing = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(0.07, 0.009, 8, 22)),
+    trackGeo(new THREE.TorusGeometry(0.082, 0.009, 8, 22)),
     darkGoldMat
   );
-  earCuffRing.position.set(0, 0.34, 0);
+  earCuffRing.position.set(0, 0.31, 0);
   earCuffRing.rotation.x = Math.PI * 0.5;
-  earCuffRing.scale.set(1.04, 0.68, 1);
-  earR.add(earCuffRing);
+  earCuffRing.scale.set(1.03, 0.6, 1);
+  earRShape.add(earCuffRing);
 
   earR.rotation.z = 0.14;
   earR.rotation.x = -0.08;
