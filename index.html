@@ -381,6 +381,31 @@
         color: #cbd5e1;
       }
 
+      #btn-switch-weapon {
+        right: 110px;
+        bottom: 88px;
+        width: 54px;
+        height: 54px;
+        border-color: rgba(148, 163, 184, 0.42);
+        background: rgba(15, 23, 42, 0.66);
+      }
+
+      #btn-switch-weapon.twin-mode {
+        border-color: rgba(56, 189, 248, 0.78);
+        background: rgba(8, 47, 73, 0.72);
+        box-shadow: 0 0 14px rgba(56, 189, 248, 0.28);
+      }
+
+      #btn-switch-weapon .switch-icon {
+        font-size: 14px;
+        line-height: 1;
+        pointer-events: none;
+      }
+
+      #btn-switch-weapon span {
+        font-size: 10px;
+      }
+
       .cooldown-mask {
         position: absolute;
         inset: 0;
@@ -732,6 +757,11 @@
         <span>閃避</span>
       </button>
 
+      <button type="button" class="action-btn" id="btn-switch-weapon" aria-label="切換武器">
+        <span class="switch-icon" aria-hidden="true">⚔️</span>
+        <span id="switch-weapon-label">大劍</span>
+      </button>
+
       <button type="button" class="action-btn" id="btn-attack" aria-label="揮劍攻擊">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
           <path
@@ -752,7 +782,8 @@
         <ul>
           <li><strong>左下角虛擬搖桿</strong>：控制白兔沿著攝影機視角方向移動（電腦支援 WASD / 方向鍵）。</li>
           <li><strong>右半邊螢幕滑動</strong>：旋轉第三人稱跟隨攝影機視角（電腦支援滑鼠拖曳）。</li>
-          <li><strong>攻擊</strong>：連續點擊可施展三段連擊（橫掃 → 反手斜撩 → 跳躍重劈），命中時附帶頓幀與擊退（電腦：J）。</li>
+          <li><strong>攻擊</strong>：大劍三段重劈／雙刀四段極速連斬，命中時附帶頓幀與擊退（電腦：J）。</li>
+          <li><strong>切武</strong>：即時切換「黑暗符文大劍」與「月光雙刀」（電腦：Q / Tab）。</li>
           <li><strong>閃避</strong>：向前快速衝刺並附帶短暫無敵時間（電腦：Shift）。</li>
           <li><strong>跳躍</strong>：靈巧躍起閃避地面追擊（電腦：Space）。</li>
         </ul>

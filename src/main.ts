@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { createPlayer } from './game/player';
+import { createPlayer, type WeaponType } from './game/player';
 import { soundManager } from './game/sound';
 import { createWorld } from './game/world';
 import './pwa';
@@ -477,7 +477,26 @@ const endCamTouch = (e: PointerEvent) => {
 cameraOrbitZone.addEventListener('pointerup', endCamTouch);
 cameraOrbitZone.addEventListener('pointercancel', endCamTouch);
 
-// 右下角戰鬥按鈕：攻擊 / 閃避 / 跳躍
+// 右下角戰鬥按鈕：攻擊 / 閃避 / 跳躍 / 切換武器
+let weaponType: WeaponType = 'greatsword';
+const btnSwitchWeapon = document.getElementById('btn-switch-weapon') as HTMLElement;
+const switchWeaponLabel = document.getElementById('switch-weapon-label') as HTMLElement;
+
+function setWeaponType(next: WeaponType): void {
+  weaponType = next;
+  const isTwin = weaponType === 'twinblades';
+  switchWeaponLabel.textContent = isTwin ? '雙刀' : '大劍';
+  btnSwitchWeapon.classList.toggle('twin-mode', isTwin);
+}
+
+function handleSwitchWeapon(): void {
+  soundManager.unlock();
+  const next = player.switchWeapon();
+  setWeaponType(next);
+  const pos = player.mesh.position;
+  spawnBurst(pos.x, 0.8, pos.z, next === 'twinblades' ? 0x38bdf8 : 0x94a3b8, 8, 3.2, 0.28);
+}
+
 function handleAttack(): void {
   soundManager.unlock();
   player.triggerAttack();
@@ -519,6 +538,7 @@ function bindActionBtn(id: string, fn: () => void): void {
 bindActionBtn('btn-attack', handleAttack);
 bindActionBtn('btn-jump', handleJump);
 bindActionBtn('btn-dodge', handleDodge);
+bindActionBtn('btn-switch-weapon', handleSwitchWeapon);
 
 // 桌面鍵盤輔助操作
 const keys: Record<string, boolean> = {};
@@ -531,6 +551,9 @@ window.addEventListener('keydown', (e) => {
     handleDodge();
   } else if (e.code === 'KeyJ' || e.code === 'KeyK' || e.code === 'Enter') {
     handleAttack();
+  } else if (e.code === 'KeyQ' || e.code === 'Tab') {
+    e.preventDefault();
+    handleSwitchWeapon();
   }
 });
 window.addEventListener('keyup', (e) => {

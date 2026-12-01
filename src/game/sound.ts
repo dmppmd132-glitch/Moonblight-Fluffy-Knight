@@ -286,6 +286,84 @@ class SoundManager {
     osc.start(now);
     osc.stop(now + duration + 0.01);
   }
+
+  /**
+   * 月光雙刀揮砍音效：音調更高、極短促（約 0.08 秒），濾波器頻率從 2400Hz 快速滑落至 800Hz
+   */
+  public playTwinSlash(comboStep = 1): void {
+    const ready = this.getReadyNodes();
+    if (!ready || !this.noiseBuffer) return;
+
+    const { ctx, out, now } = ready;
+    const step = comboStep === 2 ? 2 : comboStep >= 3 ? 3 : 1;
+
+    const triggerBladeWhoosh = (offsetSec: number, startHz: number, endHz: number, peak: number) => {
+      const t0 = now + offsetSec;
+      const duration = 0.08;
+
+      const noiseSource = ctx.createBufferSource();
+      noiseSource.buffer = this.noiseBuffer;
+
+      const bandpass = ctx.createBiquadFilter();
+      bandpass.type = 'bandpass';
+      bandpass.Q.setValueAtTime(3.2, t0);
+      bandpass.frequency.setValueAtTime(startHz, t0);
+      bandpass.frequency.exponentialRampToValueAtTime(endHz, t0 + duration);
+
+      const noiseGain = ctx.createGain();
+      noiseGain.gain.setValueAtTime(0.001, t0);
+      noiseGain.gain.linearRampToValueAtTime(peak, t0 + 0.009);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, t0 + duration);
+
+      noiseSource.connect(bandpass).connect(noiseGain).connect(out);
+      noiseSource.start(t0);
+      noiseSource.stop(t0 + duration + 0.01);
+    };
+
+    if (step === 1) {
+      triggerBladeWhoosh(0, 2400, 800, 0.28);
+    } else if (step === 2) {
+      triggerBladeWhoosh(0, 2600, 860, 0.27);
+    } else {
+      // 第 3 擊雙刀交叉連斬：兩道緊密錯開的高頻短促破風
+      triggerBladeWhoosh(0, 2400, 800, 0.26);
+      triggerBladeWhoosh(0.032, 2800, 920, 0.26);
+    }
+  }
+
+  /**
+   * 切換武器音效：兩個快速上升的高頻三角波，呈現清脆金屬拔刀與符文共鳴感
+   */
+  public playSwitchWeapon(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+
+    const chimes: Array<{ delay: number; startHz: number; endHz: number; dur: number; vol: number }> = [
+      { delay: 0, startHz: 920, endHz: 1840, dur: 0.075, vol: 0.14 },
+      { delay: 0.03, startHz: 1380, endHz: 2760, dur: 0.11, vol: 0.12 },
+    ];
+
+    for (let i = 0; i < chimes.length; i++) {
+      const c = chimes[i];
+      const t0 = now + c.delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(c.startHz, t0);
+      osc.frequency.exponentialRampToValueAtTime(c.endHz, t0 + c.dur);
+
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(c.vol, t0 + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t0 + c.dur);
+
+      osc.connect(gain).connect(out);
+      osc.start(t0);
+      osc.stop(t0 + c.dur + 0.01);
+    }
+  }
 }
 
 export const soundManager = new SoundManager();
