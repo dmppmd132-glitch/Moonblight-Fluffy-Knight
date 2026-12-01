@@ -1,3 +1,4 @@
+import { MAP_CONFIGS, type MapId } from './maps';
 import { SKIN_CONFIGS, type SkinId } from './rabbitModel';
 
 export interface SaveData {
@@ -7,6 +8,8 @@ export interface SaveData {
   unlockedSkins: SkinId[];
   /** 目前穿戴造型 */
   equippedSkin: SkinId;
+  /** 已解鎖地圖列表 */
+  unlockedMaps: MapId[];
 }
 
 export const SKIN_PRICES: Record<SkinId, number> = {
@@ -20,10 +23,15 @@ const DEFAULT_SAVE_DATA: SaveData = {
   shards: 0,
   unlockedSkins: ['moonlight_knight'],
   equippedSkin: 'moonlight_knight',
+  unlockedMaps: ['moonlight_ruins'],
 };
 
 function isValidSkinId(value: unknown): value is SkinId {
   return typeof value === 'string' && value in SKIN_CONFIGS;
+}
+
+function isValidMapId(value: unknown): value is MapId {
+  return typeof value === 'string' && value in MAP_CONFIGS;
 }
 
 function cloneSaveData(data: SaveData): SaveData {
@@ -31,6 +39,7 @@ function cloneSaveData(data: SaveData): SaveData {
     shards: data.shards,
     unlockedSkins: [...data.unlockedSkins],
     equippedSkin: data.equippedSkin,
+    unlockedMaps: [...data.unlockedMaps],
   };
 }
 
@@ -61,10 +70,21 @@ function normalizeSaveData(raw: unknown): SaveData {
       ? record.equippedSkin
       : 'moonlight_knight';
 
+  const unlockedMapSet = new Set<MapId>(['moonlight_ruins']);
+  if (Array.isArray(record.unlockedMaps)) {
+    for (const item of record.unlockedMaps) {
+      if (isValidMapId(item)) {
+        unlockedMapSet.add(item);
+      }
+    }
+  }
+  const unlockedMaps = Array.from(unlockedMapSet);
+
   return {
     shards,
     unlockedSkins,
     equippedSkin,
+    unlockedMaps,
   };
 }
 
@@ -133,9 +153,34 @@ class SaveManager {
     }
 
     const updated: SaveData = {
+      ...current,
       shards: current.shards - price,
       unlockedSkins: [...current.unlockedSkins, skinId],
       equippedSkin: skinId,
+    };
+    this.persist(updated);
+    return { success: true, data: cloneSaveData(updated) };
+  }
+
+  public unlockMap(mapId: MapId): { success: boolean; data: SaveData } {
+    if (!isValidMapId(mapId)) {
+      return { success: false, data: this.load() };
+    }
+
+    const current = this.load();
+    if (current.unlockedMaps.includes(mapId)) {
+      return { success: true, data: cloneSaveData(current) };
+    }
+
+    const cost = MAP_CONFIGS[mapId].unlockCost;
+    if (current.shards < cost) {
+      return { success: false, data: cloneSaveData(current) };
+    }
+
+    const updated: SaveData = {
+      ...current,
+      shards: current.shards - cost,
+      unlockedMaps: [...current.unlockedMaps, mapId],
     };
     this.persist(updated);
     return { success: true, data: cloneSaveData(updated) };

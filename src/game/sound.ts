@@ -453,6 +453,108 @@ class SoundManager {
       shimmerOsc.stop(t0 + n.dur * 0.75);
     }
   }
+
+  /**
+   * 主角受傷音效：低沉鋸齒波從 180Hz 快速下墜至 55Hz，搭配短促白噪音衝擊
+   */
+  public playPlayerHurt(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+    const hurtDur = 0.24;
+
+    // 1. 低沉鋸齒波下墜警告感 (180Hz -> 55Hz)
+    const sawOsc = ctx.createOscillator();
+    const lowpass = ctx.createBiquadFilter();
+    const sawGain = ctx.createGain();
+
+    sawOsc.type = 'sawtooth';
+    sawOsc.frequency.setValueAtTime(180, now);
+    sawOsc.frequency.exponentialRampToValueAtTime(55, now + 0.21);
+
+    lowpass.type = 'lowpass';
+    lowpass.frequency.setValueAtTime(920, now);
+    lowpass.frequency.exponentialRampToValueAtTime(220, now + hurtDur);
+
+    sawGain.gain.setValueAtTime(0.001, now);
+    sawGain.gain.linearRampToValueAtTime(0.28, now + 0.008);
+    sawGain.gain.exponentialRampToValueAtTime(0.0008, now + hurtDur);
+
+    sawOsc.connect(lowpass).connect(sawGain).connect(out);
+    sawOsc.start(now);
+    sawOsc.stop(now + hurtDur + 0.01);
+
+    // 2. 短促白噪音衝擊感
+    if (this.noiseBuffer) {
+      const noiseDur = 0.09;
+      const noiseSource = ctx.createBufferSource();
+      noiseSource.buffer = this.noiseBuffer;
+
+      const bandpass = ctx.createBiquadFilter();
+      bandpass.type = 'bandpass';
+      bandpass.Q.setValueAtTime(1.2, now);
+      bandpass.frequency.setValueAtTime(1400, now);
+      bandpass.frequency.exponentialRampToValueAtTime(320, now + noiseDur);
+
+      const noiseGain = ctx.createGain();
+      noiseGain.gain.setValueAtTime(0.001, now);
+      noiseGain.gain.linearRampToValueAtTime(0.26, now + 0.005);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + noiseDur);
+
+      noiseSource.connect(bandpass).connect(noiseGain).connect(out);
+      noiseSource.start(now);
+      noiseSource.stop(now + noiseDur + 0.01);
+    }
+  }
+
+  /**
+   * 月光治療藥水音效：柔和帶有光澤的雙正弦波和弦（523Hz 與 784Hz）緩慢上升
+   */
+  public playHeal(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+    const duration = 0.62;
+    const baseFrequencies = [523, 784];
+
+    for (let i = 0; i < baseFrequencies.length; i++) {
+      const startFreq = baseFrequencies[i];
+      const endFreq = startFreq * 1.122; // 溫柔緩慢上揚一個全音，營造治癒升騰感
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(startFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, now + duration * 0.88);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(i === 0 ? 0.16 : 0.13, now + 0.09);
+      gain.gain.exponentialRampToValueAtTime(0.0006, now + duration);
+
+      osc.connect(gain).connect(out);
+      osc.start(now);
+      osc.stop(now + duration + 0.01);
+
+      // 輕微高八度光澤泛音，呈現月光藥水透亮質感
+      const shimmerStart = now + 0.06;
+      const shimmerDur = 0.52;
+      const shimmerOsc = ctx.createOscillator();
+      const shimmerGain = ctx.createGain();
+      shimmerOsc.type = 'sine';
+      shimmerOsc.frequency.setValueAtTime(startFreq * 2, shimmerStart);
+      shimmerOsc.frequency.exponentialRampToValueAtTime(endFreq * 2, shimmerStart + shimmerDur);
+
+      shimmerGain.gain.setValueAtTime(0.001, shimmerStart);
+      shimmerGain.gain.linearRampToValueAtTime(0.045, shimmerStart + 0.1);
+      shimmerGain.gain.exponentialRampToValueAtTime(0.0004, shimmerStart + shimmerDur);
+
+      shimmerOsc.connect(shimmerGain).connect(out);
+      shimmerOsc.start(shimmerStart);
+      shimmerOsc.stop(shimmerStart + shimmerDur + 0.01);
+    }
+  }
 }
 
 export const soundManager = new SoundManager();

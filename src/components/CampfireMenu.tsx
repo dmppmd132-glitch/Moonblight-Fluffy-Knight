@@ -1,38 +1,62 @@
 import React from 'react';
-import { ArrowLeft, Check, Lock, Sword, Swords, Volume2, VolumeX } from 'lucide-react';
+import {
+  ArrowLeft,
+  Check,
+  Compass,
+  Lock,
+  Skull,
+  Sparkles,
+  Sword,
+  Swords,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { MAP_LIST, type MapId } from '../game/maps';
 import { SKIN_PRICES, type SaveData } from '../game/saveData';
 import type { CampfireCameraMode } from '../game/campfireScene';
 import type { SkinId, WeaponType } from '../game/rabbitModel';
 
+export type CampfireMenuMode = CampfireCameraMode | 'map_select';
+
 export interface CampfireMenuProps {
-  /** 目前場景鏡頭與介面模式：主選單或衣櫃預覽 */
-  mode: CampfireCameraMode;
-  /** 本地存檔資料（碎片數、已解鎖造型、目前穿戴造型） */
+  /** 目前場景鏡頭與介面模式：主選單、衣櫃預覽或關卡選擇 */
+  mode: CampfireMenuMode;
+  /** 本地存檔資料（碎片數、已解鎖造型、目前穿戴造型、已解鎖地圖） */
   saveData: SaveData;
   /** 目前預覽的武器類型 */
   currentWeapon: WeaponType;
+  /** 目前選中的出征關卡 */
+  selectedMapId?: MapId;
   /** 音效是否靜音 */
   isMuted: boolean;
-  /** 點擊「踏入迷霧」進入戰鬥關卡 */
-  onStartGame: () => void;
-  /** 切換主選單 ('menu') 與衣櫃特寫 ('wardrobe') */
-  onChangeMode: (mode: CampfireCameraMode) => void;
+  /** 點擊「傳送出征」進入指定戰鬥關卡 */
+  onStartGame: (mapId?: MapId) => void;
+  /** 切換主選單 ('menu')、衣櫃特寫 ('wardrobe') 與地圖選擇 ('map_select') */
+  onChangeMode: (mode: CampfireMenuMode) => void;
   /** 點擊解鎖或穿戴指定造型 */
   onUnlockOrEquipSkin: (skinId: SkinId) => void;
+  /** 點擊解鎖指定關卡 */
+  onUnlockMap?: (mapId: MapId) => void;
   /** 切換預覽武器（大劍／雙刀） */
   onSelectWeapon: (weapon: WeaponType) => void;
   /** 切換音效靜音狀態 */
   onToggleMute: () => void;
 }
 
+function toHexColor(colorNum: number): string {
+  return `#${colorNum.toString(16).padStart(6, '0')}`;
+}
+
 export const CampfireMenu: React.FC<CampfireMenuProps> = ({
   mode,
   saveData,
   currentWeapon,
+  selectedMapId = 'moonlight_ruins',
   isMuted,
   onStartGame,
   onChangeMode,
   onUnlockOrEquipSkin,
+  onUnlockMap,
   onSelectWeapon,
   onToggleMute,
 }) => {
@@ -80,16 +104,16 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
         </div>
       </header>
 
-      {/* 主體互動區：主選單按鈕 / 右側滑出衣櫃面板 */}
+      {/* 主體互動區：主選單按鈕 / 右側滑出衣櫃面板 / 右側滑出關卡傳送面板 */}
       <main className="flex-1 flex items-center justify-end my-2 min-h-0">
-        {mode === 'menu' ? (
+        {mode === 'menu' && (
           <nav
             aria-label="篝火主選單"
             className="pointer-events-auto w-full max-w-[290px] sm:max-w-[330px] flex flex-col gap-3.5"
           >
             <button
               type="button"
-              onClick={onStartGame}
+              onClick={() => onChangeMode('map_select')}
               className="group w-full min-h-[54px] px-5 py-3.5 rounded-xl border border-[#cfa95a]/45 bg-slate-950/65 backdrop-blur-md text-left hover:border-[#e7c87d]/85 hover:bg-slate-900/80 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.55)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
             >
               <div className="flex items-center justify-between gap-3">
@@ -123,7 +147,9 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
               </div>
             </button>
           </nav>
-        ) : (
+        )}
+
+        {mode === 'wardrobe' && (
           <aside
             aria-label="騎士衣櫃面板"
             className="pointer-events-auto w-full max-w-[330px] sm:max-w-[376px] max-h-[calc(100dvh-7.5rem)] overflow-y-auto rounded-2xl border border-slate-400/25 bg-slate-950/72 backdrop-blur-xl p-4 sm:p-5 shadow-[0_20px_50px_rgba(0,0,0,0.7)] flex flex-col gap-4 transition-all duration-300"
@@ -154,7 +180,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                       月光騎士（Moonlight Knight）
                     </div>
                     <div className="mt-1 text-xs text-slate-400">
-                      象牙白絨毛 · 鍛鐵半盔 · 深紫短披風
+                      象牙白絨毛 · 女武神銀翼冠 · 深紫短披風
                     </div>
                   </div>
                   <span
@@ -187,7 +213,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                       暗影黑兔（Shadow Assassin）
                     </div>
                     <div className="mt-1 text-xs text-slate-400">
-                      深炭黑絨毛 · 緋紅雙瞳 · 金邊暗影兜帽
+                      深炭黑絨毛 · 緋紅雙瞳 · 暗金十字半盔
                     </div>
                   </div>
                   {isShadowUnlocked ? (
@@ -254,6 +280,130 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
 
             {/* 底部返回篝火按鈕 */}
             <div className="pt-3 border-t border-slate-400/15">
+              <button
+                type="button"
+                onClick={() => onChangeMode('menu')}
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-400/25 bg-slate-900/70 text-slate-200 hover:border-slate-300/50 hover:bg-slate-800/80 active:scale-[0.98] transition-all duration-150 text-xs sm:text-sm font-medium flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+              >
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                <span>返回篝火</span>
+              </button>
+            </div>
+          </aside>
+        )}
+
+        {mode === 'map_select' && (
+          <aside
+            aria-label="出征傳送地圖選擇"
+            className="pointer-events-auto w-full max-w-[348px] sm:max-w-[404px] max-h-[calc(100dvh-7.5rem)] overflow-y-auto rounded-2xl border border-slate-400/25 bg-slate-950/76 backdrop-blur-xl p-4 sm:p-5 shadow-[0_20px_50px_rgba(0,0,0,0.75)] flex flex-col gap-3.5 transition-all duration-300"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Compass className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
+                <h2 className="text-sm sm:text-base font-semibold tracking-wider text-slate-100">
+                  選擇出征迷霧領域
+                </h2>
+              </div>
+              <span className="text-xs text-slate-400 tabular-nums">
+                已開啟 {saveData.unlockedMaps.length} / {MAP_LIST.length}
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-3">
+              {MAP_LIST.map((map) => {
+                const isUnlocked = saveData.unlockedMaps.includes(map.id);
+                const canAfford = saveData.shards >= map.unlockCost;
+                const isLastSelected = selectedMapId === map.id;
+                const accentHex = toHexColor(map.crystalColor);
+
+                return (
+                  <article
+                    key={map.id}
+                    className={`rounded-xl border p-3.5 transition-all duration-150 ${
+                      isUnlocked
+                        ? isLastSelected
+                          ? 'border-amber-300/65 bg-slate-900/75 shadow-[0_0_22px_rgba(251,191,36,0.12)]'
+                          : 'border-slate-500/30 bg-slate-900/60 hover:border-slate-400/50'
+                        : 'border-slate-700/60 bg-slate-900/45'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="inline-block w-2.5 h-2.5 rounded-sm shrink-0"
+                            style={{
+                              backgroundColor: accentHex,
+                              boxShadow: `0 0 10px ${accentHex}`,
+                            }}
+                            aria-hidden="true"
+                          />
+                          <h3 className="text-sm font-semibold text-slate-100 truncate">
+                            {map.name}
+                          </h3>
+                        </div>
+                        <p className="mt-0.5 text-[11px] tracking-[0.16em] uppercase text-slate-400">
+                          {map.subtitle}
+                        </p>
+                      </div>
+
+                      {isUnlocked ? (
+                        <button
+                          type="button"
+                          onClick={() => onStartGame(map.id)}
+                          className="shrink-0 min-h-[36px] px-3.5 py-1.5 rounded-lg border border-amber-300/60 bg-amber-500/20 text-amber-100 hover:bg-amber-500/35 hover:border-amber-200 active:scale-95 transition-all duration-150 text-xs font-semibold whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                        >
+                          傳送出征
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!canAfford}
+                          onClick={() => {
+                            if (canAfford) {
+                              onUnlockMap?.(map.id);
+                            }
+                          }}
+                          className={`shrink-0 min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-semibold tabular-nums whitespace-nowrap flex items-center gap-1.5 transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                            canAfford
+                              ? 'border-sky-400/70 bg-sky-500/20 text-sky-100 hover:bg-sky-500/35 hover:border-sky-300 active:scale-95 cursor-pointer'
+                              : 'border-slate-700 bg-slate-900/70 text-slate-500 cursor-not-allowed'
+                          }`}
+                        >
+                          <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>💎 {map.unlockCost} 解鎖</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <p className="mt-2 text-xs leading-relaxed text-slate-300/85">
+                      {map.description}
+                    </p>
+
+                    <div className="mt-2.5 pt-2 border-t border-slate-400/15 flex items-center justify-between gap-2 text-[11px] font-medium tabular-nums">
+                      <span className="flex items-center gap-1 text-rose-300/90">
+                        <Skull className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {map.enemyCount} 隻黑蝕怪 · 血量 {map.enemyHpMultiplier}x
+                        </span>
+                      </span>
+                      <span className="flex items-center gap-1 text-sky-300">
+                        <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>碎片掉落 {map.shardDropMultiplier}x</span>
+                      </span>
+                    </div>
+
+                    {!isUnlocked && !canAfford && (
+                      <p className="mt-1.5 text-[11px] text-rose-300/80 tabular-nums">
+                        尚缺 {map.unlockCost - saveData.shards} 顆微光碎片
+                      </p>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+
+            <div className="pt-2 border-t border-slate-400/15">
               <button
                 type="button"
                 onClick={() => onChangeMode('menu')}

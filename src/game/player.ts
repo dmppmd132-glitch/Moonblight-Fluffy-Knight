@@ -39,6 +39,13 @@ export interface SwordHitbox {
   radius: number;
 }
 
+export interface PlayerHealthState {
+  hp: number;
+  maxHp: number;
+  potions: number;
+  isDead: boolean;
+}
+
 export interface PlayerController {
   /** 主角根節點 THREE.Group（已自動加入 scene） */
   readonly mesh: THREE.Group;
@@ -54,11 +61,17 @@ export interface PlayerController {
   getCurrentWeapon: () => WeaponType;
   /** 即時切換角色外觀造型（月光騎士／暗影黑兔） */
   setSkin: (skinId: SkinId) => void;
+  /** 受到傷害並觸發無敵保護與擊退 */
+  takeDamage: (amount: number, attackerPos?: THREE.Vector3) => boolean;
+  /** 使用月光治療藥水恢復生命值 */
+  usePotion: () => boolean;
+  /** 取得當前生命值、藥水數量與死亡狀態 */
+  getHealthState: () => PlayerHealthState;
   /** 每幀更新移動、物理、雙手共握／雙刀姿態與連擊動畫 */
   update: (delta: number, moveInput: MoveInput, cameraYaw: number) => void;
   /** 取得當前揮劍的判定範圍與劍刃世界座標 */
   getSwordHitbox: () => SwordHitbox;
-  /** 目前是否處於閃避無敵時間 */
+  /** 目前是否處於閃避或受傷後無敵時間 */
   isInvulnerable: () => boolean;
   /** 取得閃避冷卻進度 (0 = 就緒, 1 = 剛進入冷卻) */
   getDodgeCooldownRatio: () => number;
@@ -217,6 +230,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     dodgeDirZ: -1,
     invulnTimer: 0,
 
+    // 生命值、受傷無敵與治療藥水狀態
+    maxHp: 100,
+    hp: 100,
+    hurtInvulnTimer: 0,
+    potions: 3,
+
     // 最新輸入方向（供連擊微調與閃避使用）
     lastInputX: 0,
     lastInputZ: 0,
@@ -350,7 +369,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
   function triggerAttack(): boolean {
     soundManager.unlock();
-    if (state.dodging) return false;
+    if (state.dodging || state.hp <= 0) return false;
 
     const maxSteps = currentWeapon === 'twinblades' ? 4 : 3;
 
@@ -372,7 +391,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
   function triggerJump(): boolean {
     soundManager.unlock();
-    if (!state.grounded) return false;
+    if (!state.grounded || state.hp <= 0) return false;
     state.grounded = false;
     state.vy = 7.4;
     state.squash = 1.24;
@@ -383,7 +402,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
   function triggerDodge(): boolean {
     soundManager.unlock();
-    if (state.dodging || state.dodgeCooldown > 0) return false;
+    if (state.dodging || state.dodgeCooldown > 0 || state.hp <= 0) return false;
 
     state.dodging = true;
     state.dodgeTimer = 0;
@@ -438,6 +457,53 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     return currentWeapon;
   }
 
+  function takeDamage(amount: number, attackerPos?: THREE.Vector3): boolean {
+    if (state.invulnTimer > 0 || state.hurtInvulnTimer > 0 || state.hp <= 0) {
+      return false;
+    }
+
+    const dmg = Math.max(0, amount);
+    if (dmg <= 0) return false;
+
+    state.hp = Math.max(0, state.hp - dmg);
+    state.hurtInvulnTimer = 1.1;
+    soundManager.playPlayerHurt();
+
+    if (attackerPos) {
+      const dx = state.x - attackerPos.x;
+      const dz = state.z - attackerPos.z;
+      const dist = Math.hypot(dx, dz);
+      const nx = dist > 0.001 ? dx / dist : -Math.sin(state.facingYaw);
+      const nz = dist > 0.001 ? dz / dist : -Math.cos(state.facingYaw);
+      state.lungeVx = nx * 9.5;
+      state.lungeVz = nz * 9.5;
+      state.earPitchVel -= 14.0;
+      state.earRollVel += 8.0;
+    }
+
+    return true;
+  }
+
+  function usePotion(): boolean {
+    soundManager.unlock();
+    if (state.potions <= 0 || state.hp <= 0 || state.hp >= state.maxHp) {
+      return false;
+    }
+    state.potions -= 1;
+    state.hp = Math.min(state.maxHp, state.hp + 45);
+    soundManager.playHeal();
+    return true;
+  }
+
+  function getHealthState(): PlayerHealthState {
+    return {
+      hp: state.hp,
+      maxHp: state.maxHp,
+      potions: state.potions,
+      isDead: state.hp <= 0,
+    };
+  }
+
   function update(delta: number, moveInput: MoveInput, cameraYaw: number): void {
     const dt = Math.min(Math.max(delta, 0), 0.05);
     if (dt <= 0) return;
@@ -453,6 +519,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
     if (state.invulnTimer > 0) {
       state.invulnTimer = Math.max(0, state.invulnTimer - dt);
+    }
+    if (state.hurtInvulnTimer > 0) {
+      state.hurtInvulnTimer = Math.max(0, state.hurtInvulnTimer - dt);
+      bodyPivot.visible = Math.sin(elapsed * 38) > 0;
+    } else if (!bodyPivot.visible) {
+      bodyPivot.visible = true;
     }
     if (!state.attacking && state.comboResetTimer > 0) {
       state.comboResetTimer = Math.max(0, state.comboResetTimer - dt);
@@ -1225,9 +1297,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     switchWeapon,
     getCurrentWeapon,
     setSkin: (skinId: SkinId) => applySkin(skinId),
+    takeDamage,
+    usePotion,
+    getHealthState,
     update,
     getSwordHitbox,
-    isInvulnerable: () => state.invulnTimer > 0,
+    isInvulnerable: () => state.invulnTimer > 0 || state.hurtInvulnTimer > 0,
     getDodgeCooldownRatio: () => state.dodgeCooldown / state.dodgeMaxCooldown,
     dispose,
   };

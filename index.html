@@ -131,7 +131,7 @@
         transition: width 0.14s ease-out;
       }
 
-      /* Minimal Top HUD */
+      /* Minimal Top-Left Souls-Like Status HUD */
       .hud-top-left {
         position: fixed;
         top: max(14px, var(--safe-top));
@@ -141,13 +141,20 @@
         display: flex;
         flex-direction: column;
         gap: 6px;
+        padding: 8px 12px;
+        border-radius: 10px;
+        background: rgba(9, 13, 23, 0.58);
+        border: 1px solid rgba(148, 163, 184, 0.22);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
       }
 
       .hud-title-row {
         display: flex;
-        align-items: baseline;
-        gap: 10px;
-        font-size: 13px;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        font-size: 12px;
         letter-spacing: 0.04em;
         color: var(--text-primary);
         text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
@@ -155,8 +162,8 @@
 
       .hud-game-name {
         font-weight: 700;
-        font-size: 14px;
-        color: #e2e8f0;
+        font-size: 13px;
+        color: #f3e8c8;
       }
 
       .hud-meta-sep {
@@ -166,8 +173,15 @@
       .hud-kill-count {
         font-variant-numeric: tabular-nums;
         font-size: 12px;
-        color: #7dd3fc;
+        color: #cbd5e1;
         font-weight: 600;
+      }
+
+      .hud-session-shards {
+        font-variant-numeric: tabular-nums;
+        font-size: 12px;
+        color: #7dd3fc;
+        font-weight: 700;
       }
 
       .player-hp-row {
@@ -177,26 +191,28 @@
       }
 
       .player-hp-track {
-        width: 148px;
-        height: 8px;
-        background: rgba(10, 14, 24, 0.78);
-        border: 1px solid rgba(148, 163, 184, 0.35);
-        border-radius: 4px;
+        width: 172px;
+        height: 10px;
+        background: rgba(15, 10, 14, 0.88);
+        border: 1px solid rgba(248, 113, 113, 0.35);
+        border-radius: 5px;
         overflow: hidden;
+        box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.75);
       }
 
       .player-hp-fill {
         height: 100%;
         width: 100%;
-        background: linear-gradient(90deg, #0284c7, #38bdf8);
+        background: linear-gradient(90deg, #7f1d1d, #dc2626, #ef4444);
+        box-shadow: 0 0 10px rgba(239, 68, 68, 0.45);
         transition: width 0.15s ease-out;
       }
 
       .player-hp-text {
         font-variant-numeric: tabular-nums;
         font-size: 12px;
-        font-weight: 600;
-        color: #cbd5e1;
+        font-weight: 700;
+        color: #fecaca;
         text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
       }
 
@@ -335,8 +351,8 @@
         position: fixed;
         right: max(22px, var(--safe-right));
         bottom: max(22px, var(--safe-bottom));
-        width: 196px;
-        height: 168px;
+        width: 248px;
+        height: 184px;
         z-index: 22;
         pointer-events: none;
       }
@@ -397,8 +413,8 @@
       #btn-dodge {
         right: 102px;
         bottom: 10px;
-        width: 64px;
-        height: 64px;
+        width: 62px;
+        height: 62px;
       }
 
       #btn-dodge svg {
@@ -408,10 +424,10 @@
       }
 
       #btn-jump {
-        right: 26px;
-        bottom: 102px;
-        width: 64px;
-        height: 64px;
+        right: 18px;
+        bottom: 104px;
+        width: 62px;
+        height: 62px;
       }
 
       #btn-jump svg {
@@ -420,9 +436,36 @@
         color: #cbd5e1;
       }
 
+      #btn-potion {
+        right: 98px;
+        bottom: 86px;
+        width: 62px;
+        height: 62px;
+        border-color: rgba(52, 211, 153, 0.72);
+        background: rgba(6, 78, 59, 0.72);
+        color: #d1fae5;
+        box-shadow: 0 0 14px rgba(16, 185, 129, 0.25);
+      }
+
+      #btn-potion.empty {
+        opacity: 0.45;
+        filter: grayscale(0.7);
+      }
+
+      #btn-potion .potion-icon {
+        font-size: 16px;
+        line-height: 1;
+        pointer-events: none;
+      }
+
+      #btn-potion span {
+        font-size: 10px;
+        font-variant-numeric: tabular-nums;
+      }
+
       #btn-switch-weapon {
-        right: 110px;
-        bottom: 88px;
+        right: 176px;
+        bottom: 32px;
         width: 54px;
         height: 54px;
         border-color: rgba(148, 163, 184, 0.42);
@@ -702,12 +745,14 @@
     <div id="enemy-hud-layer"></div>
     <div id="damage-vignette"></div>
 
-    <!-- Top-Left Minimal Status HUD -->
+    <!-- Top-Left Souls-Like Status HUD -->
     <div class="hud-top-left">
       <div class="hud-title-row">
-        <span class="hud-game-name">月蝕之刃：絨毛騎士</span>
+        <span class="hud-game-name" id="combat-map-name">迷霧月光遺跡</span>
         <span class="hud-meta-sep">·</span>
         <span class="hud-kill-count" id="kill-counter">討伐 0</span>
+        <span class="hud-meta-sep">·</span>
+        <span class="hud-session-shards">本趟獲得 💎 <span id="session-shard-count">0</span></span>
       </div>
       <div class="player-hp-row">
         <div class="player-hp-track">
@@ -808,6 +853,11 @@
           <path d="M4 12h13m0 0l-4-4m4 4l-4 4M20 6v12" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
         <span>閃避</span>
+      </button>
+
+      <button type="button" class="action-btn" id="btn-potion" aria-label="使用月光治療藥水">
+        <span class="potion-icon" aria-hidden="true">🧪</span>
+        <span id="potion-label">藥水 (3)</span>
       </button>
 
       <button type="button" class="action-btn" id="btn-switch-weapon" aria-label="切換武器">

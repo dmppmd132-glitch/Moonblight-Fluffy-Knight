@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { MAP_CONFIGS, type MapConfig } from './maps';
 import { soundManager } from './sound';
 import type { SwordHitbox } from './player';
 
@@ -15,6 +16,8 @@ export interface EnemyUpdateResult {
   killedCount: number;
   /** 本幀怪物攻擊對玩家造成的總傷害 */
   playerDamaged: number;
+  /** 本幀命中玩家的怪物世界座標（無命中時為 null） */
+  attackerPos: THREE.Vector3 | null;
   /** 本幀磁吸拾取到的微光碎片數量 */
   collectedShards: number;
 }
@@ -57,6 +60,8 @@ export interface EnemyManagerOptions {
   obstacles?: readonly EnemyObstacle[];
   /** 可選的自訂生成座標清單 */
   spawnPoints?: ReadonlyArray<[number, number]>;
+  /** 可選的地圖配置（若未以第二參數傳入 MapConfig 時使用） */
+  mapConfig?: MapConfig;
 }
 
 export interface EnemyManager {
@@ -149,18 +154,54 @@ function drawWorldHpBar(
   }
 }
 
+function isMapConfig(value: unknown): value is MapConfig {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'enemyCount' in value &&
+    'enemyHpMultiplier' in value &&
+    'shardDropMultiplier' in value
+  );
+}
+
 /**
  * 建立《月蝕之刃：絨毛騎士》黑蝕暗影怪管理器：
- * - 複合式黑蝕怪物 3D 模型（核心、銳刺、旋轉殘片披風、血紅雙眼與地面光環）
- * - 巡邏 + 主動追擊 + 紅眼蓄力攻擊預警 AI
+ * - 複合式黑蝕怪物 3D 模型（核心、銳刺、旋轉殘片披風、發光雙眼與地面光環）
+ * - 依關卡 MapConfig 調整怪物數量、最大血量倍率、微光碎片掉落倍率與核心/眼瞳發光色
+ * - 巡邏 + 主動追擊 + 蓄力攻擊預警 AI
  * - 劍刃精準判定（單次揮砍防重複扣血）、受擊閃白、擊退與音效回饋
  * - 支援 #enemy-hud-layer 螢幕血條投影與 3D 頭頂血條雙模式
- * - 死亡縮放消散粒子特效與自動重生
+ * - 死亡縮放消散粒子特效、微光碎片掉落磁吸拾取與自動重生
  */
 export function createEnemyManager(
   scene: THREE.Scene,
-  options: EnemyManagerOptions = {}
+  mapConfig?: MapConfig,
+  options?: EnemyManagerOptions
+): EnemyManager;
+export function createEnemyManager(
+  scene: THREE.Scene,
+  options?: EnemyManagerOptions
+): EnemyManager;
+export function createEnemyManager(
+  scene: THREE.Scene,
+  mapConfigOrOptions: MapConfig | EnemyManagerOptions = MAP_CONFIGS.moonlight_ruins,
+  maybeOptions: EnemyManagerOptions = {}
 ): EnemyManager {
+  const options: EnemyManagerOptions = isMapConfig(mapConfigOrOptions)
+    ? maybeOptions
+    : mapConfigOrOptions;
+  const activeMapConfig: MapConfig = isMapConfig(mapConfigOrOptions)
+    ? mapConfigOrOptions
+    : options.mapConfig ?? MAP_CONFIGS.moonlight_ruins;
+
+  const crystalThemeColor = new THREE.Color(activeMapConfig.crystalColor);
+  const eyeBrightColor = crystalThemeColor.clone().lerp(new THREE.Color(0xffffff), 0.25);
+  const coreBaseColor = new THREE.Color(0x11121a).lerp(crystalThemeColor, 0.2);
+  const coreBaseEmissive = crystalThemeColor.clone().multiplyScalar(0.42);
+  const coreBaseEmissiveIntensity = 1.15;
+  const scaledMaxHp = Math.max(1, Math.round(100 * activeMapConfig.enemyHpMultiplier));
+  const enemyAttackDamage = Math.round(18 * Math.sqrt(activeMapConfig.enemyHpMultiplier));
+
   let activeCamera: THREE.Camera | null = options.camera ?? null;
   let worldObstacles: readonly EnemyObstacle[] = options.obstacles ?? [];
   let elapsed = 0;
@@ -261,7 +302,8 @@ export function createEnemyManager(
   }
 
   function spawnDroppedShards(x: number, z: number): void {
-    const count = 3 + Math.floor(Math.random() * 3); // 3~5 顆微光碎片
+    const baseCount = 3 + Math.floor(Math.random() * 3); // 基礎 3~5 顆微光碎片
+    const count = Math.max(1, Math.ceil(baseCount * activeMapConfig.shardDropMultiplier));
     for (let i = 0; i < count; i++) {
       const mesh = new THREE.Mesh(sharedGeos.lootShard, lootShardMat);
       mesh.position.set(x, 0.95, z);
@@ -441,7 +483,9 @@ export function createEnemyManager(
     root.add(bodyPivot);
 
     const armorMat = new THREE.MeshStandardMaterial({
-      color: 0x11121a,
+      color: coreBaseColor,
+      emissive: coreBaseEmissive,
+      emissiveIntensity: coreBaseEmissiveIntensity,
       roughness: 0.35,
       metalness: 0.75,
     });
@@ -451,8 +495,8 @@ export function createEnemyManager(
       metalness: 0.88,
     });
     const eyeMat = new THREE.MeshStandardMaterial({
-      color: 0xff3b5c,
-      emissive: 0xff1133,
+      color: eyeBrightColor,
+      emissive: activeMapConfig.crystalColor,
       emissiveIntensity: 3.1,
       roughness: 0.15,
     });
@@ -482,7 +526,7 @@ export function createEnemyManager(
     bodyPivot.add(mantlePivot);
     for (let i = 0; i < 4; i++) {
       const ang = (i / 4) * Math.PI * 2;
-      const shard = new THREE.Mesh(sharedGeos.shard, armorMat);
+      const shard = new THREE.Mesh(sharedGeos.shard, spikeMat);
       shard.position.set(Math.cos(ang) * 0.52, -0.42, Math.sin(ang) * 0.52);
       shard.rotation.x = Math.PI;
       mantlePivot.add(shard);
@@ -504,7 +548,7 @@ export function createEnemyManager(
     const auraRing = new THREE.Mesh(
       sharedGeos.aura,
       new THREE.MeshBasicMaterial({
-        color: 0xdc2626,
+        color: activeMapConfig.crystalColor,
         transparent: true,
         opacity: 0.32,
         side: THREE.DoubleSide,
@@ -559,8 +603,8 @@ export function createEnemyManager(
       hpWrap,
       hpFill,
       hpBarSprite,
-      hp: 100,
-      maxHp: 100,
+      hp: scaledMaxHp,
+      maxHp: scaledMaxHp,
       alive: true,
       dying: false,
       deathTimer: 0,
@@ -569,7 +613,7 @@ export function createEnemyManager(
       vx: 0,
       vz: 0,
       phase: Math.random() * Math.PI * 2,
-      attackCooldown: 1.2 + Math.random() * 0.8,
+      attackCooldown: 0.4 + Math.random() * 0.4,
       telegraphTimer: 0,
       patrolAnchorX: spawnX,
       patrolAnchorZ: spawnZ,
@@ -583,14 +627,29 @@ export function createEnemyManager(
     return entity;
   }
 
-  const defaultSpawns: ReadonlyArray<[number, number]> = options.spawnPoints ?? [
+  const spawnPool: ReadonlyArray<[number, number]> = options.spawnPoints ?? [
     [-6.2, -6.5],
     [7.2, -5.8],
     [0.4, -10.5],
+    [-10.5, -1.2],
+    [10.5, -1.2],
+    [-4.8, -15.5],
+    [5.8, -14.2],
+    [0.0, -16.5],
   ];
-  defaultSpawns.forEach(([sx, sz], index) => {
-    enemies.push(createShadowFiend(index + 1, sx, sz));
-  });
+  const targetEnemyCount = Math.max(1, Math.floor(activeMapConfig.enemyCount));
+  for (let i = 0; i < targetEnemyCount; i++) {
+    let sx: number;
+    let sz: number;
+    if (i < spawnPool.length) {
+      [sx, sz] = spawnPool[i];
+    } else {
+      const ang = (i / targetEnemyCount) * Math.PI * 2;
+      sx = Math.cos(ang) * 13.5;
+      sz = Math.sin(ang) * 13.5;
+    }
+    enemies.push(createShadowFiend(i + 1, sx, sz));
+  }
 
   function applyDamageToEnemy(
     en: EnemyEntity,
@@ -608,7 +667,9 @@ export function createEnemyManager(
     en.vx = nx * knockPower;
     en.vz = nz * knockPower;
     en.telegraphTimer = 0;
+    en.eyeMat.emissive.setHex(activeMapConfig.crystalColor);
     en.eyeMat.emissiveIntensity = 3.1;
+    en.auraRing.material.color.setHex(activeMapConfig.crystalColor);
     en.auraRing.material.opacity = 0.32;
 
     // 受擊閃白回饋
@@ -639,7 +700,15 @@ export function createEnemyManager(
       }
       en.hpBarSprite.visible = false;
 
-      spawnBurst(en.root.position.x, 1.05, en.root.position.z, 0xef4444, 18, 7.2, 0.55);
+      spawnBurst(
+        en.root.position.x,
+        1.05,
+        en.root.position.z,
+        activeMapConfig.crystalColor,
+        18,
+        7.2,
+        0.55
+      );
       spawnBurst(en.root.position.x, 1.05, en.root.position.z, 0x1e1b4b, 12, 5.0, 0.5);
       spawnDroppedShards(en.root.position.x, en.root.position.z);
       return true;
@@ -710,13 +779,14 @@ export function createEnemyManager(
     }
 
     if (dt <= 0) {
-      return { didHit: false, killedCount: 0, playerDamaged: 0, collectedShards: 0 };
+      return { didHit: false, killedCount: 0, playerDamaged: 0, attackerPos: null, collectedShards: 0 };
     }
     elapsed += dt;
 
     // 1. 劍刃揮砍命中檢測
     const hitRes = checkSwordHits(swordHitbox);
     let playerDamaged = 0;
+    let attackerPos: THREE.Vector3 | null = null;
 
     const screenW = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const screenH = typeof window !== 'undefined' ? window.innerHeight : 720;
@@ -748,10 +818,14 @@ export function createEnemyManager(
           en.root.visible = false;
           en.respawnTimer = 3.5;
           en.bodyPivot.scale.setScalar(1);
-          en.armorMat.emissive.setHex(0x000000);
-          en.armorMat.emissiveIntensity = 0;
+          en.armorMat.emissive.copy(coreBaseEmissive);
+          en.armorMat.emissiveIntensity = coreBaseEmissiveIntensity;
           en.spikeMat.emissive.setHex(0x000000);
           en.spikeMat.emissiveIntensity = 0;
+          en.eyeMat.emissive.setHex(activeMapConfig.crystalColor);
+          en.eyeMat.emissiveIntensity = 3.1;
+          en.auraRing.material.color.setHex(activeMapConfig.crystalColor);
+          en.auraRing.material.opacity = 0.32;
         }
         continue;
       }
@@ -775,25 +849,31 @@ export function createEnemyManager(
           en.vz = 0;
           en.flashTimer = 0;
           en.telegraphTimer = 0;
-          en.attackCooldown = 1.0;
+          en.attackCooldown = 0.6;
+          en.eyeMat.emissive.setHex(activeMapConfig.crystalColor);
           en.eyeMat.emissiveIntensity = 3.1;
+          en.auraRing.material.color.setHex(activeMapConfig.crystalColor);
           en.auraRing.material.opacity = 0.32;
           en.bodyPivot.scale.setScalar(1);
           en.alive = true;
           en.root.visible = true;
-          spawnBurst(sx, 0.9, sz, 0xdc2626, 12, 4.5, 0.45);
+          spawnBurst(sx, 0.9, sz, activeMapConfig.crystalColor, 12, 4.5, 0.45);
         }
         continue;
       }
 
-      // 閃白計時歸位
+      // 閃光計時歸位（涵蓋受擊閃白與攻擊紅光閃爍）
       if (en.flashTimer > 0) {
         en.flashTimer -= dt;
         if (en.flashTimer <= 0) {
-          en.armorMat.emissive.setHex(0x000000);
-          en.armorMat.emissiveIntensity = 0;
+          en.armorMat.emissive.copy(coreBaseEmissive);
+          en.armorMat.emissiveIntensity = coreBaseEmissiveIntensity;
           en.spikeMat.emissive.setHex(0x000000);
           en.spikeMat.emissiveIntensity = 0;
+          en.eyeMat.emissive.setHex(activeMapConfig.crystalColor);
+          en.eyeMat.emissiveIntensity = 3.1;
+          en.auraRing.material.color.setHex(activeMapConfig.crystalColor);
+          en.auraRing.material.opacity = 0.32;
         }
       }
 
@@ -805,42 +885,78 @@ export function createEnemyManager(
       const dz = playerPos.z - en.root.position.z;
       const dist = Math.hypot(dx, dz);
 
-      if (dist < 16 && dist > 0.05) {
+      if (dist < 16) {
         // 主動追擊模式
-        const targetYaw = Math.atan2(dx, dz);
-        en.root.rotation.y = lerpAngle(en.root.rotation.y, targetYaw, 1 - Math.exp(-6 * dt));
+        const dirX = dist > 0.05 ? dx / dist : Math.sin(en.root.rotation.y);
+        const dirZ = dist > 0.05 ? dz / dist : Math.cos(en.root.rotation.y);
+        if (dist > 0.05) {
+          const targetYaw = Math.atan2(dx, dz);
+          en.root.rotation.y = lerpAngle(en.root.rotation.y, targetYaw, 1 - Math.exp(-6 * dt));
+        }
 
-        if (dist > 1.35) {
+        if (dist > 1.15) {
           const chaseSpeed = 2.35;
-          en.root.position.x += (dx / dist) * chaseSpeed * dt;
-          en.root.position.z += (dz / dist) * chaseSpeed * dt;
+          en.root.position.x += dirX * chaseSpeed * dt;
+          en.root.position.z += dirZ * chaseSpeed * dt;
         }
 
-        en.attackCooldown -= dt;
-        if (dist < 1.95 && en.attackCooldown <= 0 && en.telegraphTimer <= 0) {
-          en.telegraphTimer = 0.42;
+        if (en.attackCooldown > 0) {
+          en.attackCooldown = Math.max(0, en.attackCooldown - dt);
         }
 
-        if (en.telegraphTimer > 0) {
-          en.telegraphTimer -= dt;
-          en.eyeMat.emissiveIntensity = 5.5;
-          en.auraRing.material.opacity = 0.72;
-          if (en.telegraphTimer <= 0) {
-            en.eyeMat.emissiveIntensity = 3.1;
-            en.auraRing.material.opacity = 0.32;
-            en.attackCooldown = 1.85;
+        if (dist < 1.35) {
+          if (en.attackCooldown > 0 && en.attackCooldown <= 0.25 && en.flashTimer <= 0) {
+            en.eyeMat.emissiveIntensity = 5.2;
+            en.auraRing.material.opacity = 0.62;
+          }
 
-            if (dist < 2.05 && !playerInvulnerable && playerPos.y < 0.75) {
-              playerDamaged += 12;
+          if (en.attackCooldown <= 0) {
+            en.attackCooldown = 1.4;
+            en.telegraphTimer = 0;
+
+            // 攻擊瞬間向前微幅突刺並發出紅光閃爍
+            en.vx = dirX * 5.6;
+            en.vz = dirZ * 5.6;
+            en.flashTimer = 0.22;
+            en.armorMat.emissive.setHex(0xef4444);
+            en.armorMat.emissiveIntensity = 3.2;
+            en.spikeMat.emissive.setHex(0xef4444);
+            en.spikeMat.emissiveIntensity = 2.6;
+            en.eyeMat.emissive.setHex(0xff1e42);
+            en.eyeMat.emissiveIntensity = 6.2;
+            en.auraRing.material.color.setHex(0xef4444);
+            en.auraRing.material.opacity = 0.85;
+            spawnBurst(
+              en.root.position.x + dirX * 0.35,
+              1.0,
+              en.root.position.z + dirZ * 0.35,
+              0xef4444,
+              8,
+              4.2,
+              0.28
+            );
+
+            if (!playerInvulnerable && playerPos.y < 0.85) {
+              playerDamaged += enemyAttackDamage;
+              if (!attackerPos) {
+                attackerPos = en.root.position.clone();
+              }
             }
           }
+        } else if (en.flashTimer <= 0) {
+          en.eyeMat.emissiveIntensity = 3.1;
+          en.auraRing.material.opacity = 0.32;
         }
       } else {
         // 巡邏模式：在重生區域附近緩慢巡邏遊走
         if (en.telegraphTimer > 0) {
           en.telegraphTimer = 0;
-          en.eyeMat.emissiveIntensity = 3.1;
-          en.auraRing.material.opacity = 0.32;
+          if (en.flashTimer <= 0) {
+            en.eyeMat.emissive.setHex(activeMapConfig.crystalColor);
+            en.eyeMat.emissiveIntensity = 3.1;
+            en.auraRing.material.color.setHex(activeMapConfig.crystalColor);
+            en.auraRing.material.opacity = 0.32;
+          }
         }
 
         if (en.patrolWaitTimer > 0) {
@@ -904,6 +1020,7 @@ export function createEnemyManager(
       didHit: hitRes.didHit,
       killedCount: hitRes.killedCount,
       playerDamaged,
+      attackerPos,
       collectedShards,
     };
   }

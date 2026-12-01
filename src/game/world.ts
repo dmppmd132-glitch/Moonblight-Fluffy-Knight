@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { MAP_CONFIGS, type MapConfig } from './maps';
 
 export interface WorldObstacle {
   x: number;
@@ -35,6 +36,7 @@ export interface WorldController {
  */
 export function createWorld(
   scene: THREE.Scene,
+  mapConfig: MapConfig = MAP_CONFIGS.moonlight_ruins,
   options: WorldOptions = {}
 ): WorldController {
   const enableShadows = options.enableShadows ?? true;
@@ -64,13 +66,12 @@ export function createWorld(
   };
 
   // =========================================================================
-  // 1. 背景色、指數霧與三點式冷冽月光照明
+  // 1. 背景色、指數霧與三點式主題照明（依 mapConfig 動態切換）
   // =========================================================================
-  const FOG_COLOR = 0x090d17;
-  scene.background = new THREE.Color(FOG_COLOR);
-  scene.fog = new THREE.FogExp2(FOG_COLOR, 0.031);
+  scene.background = new THREE.Color(mapConfig.fogColor);
+  scene.fog = new THREE.FogExp2(mapConfig.fogColor, mapConfig.fogDensity);
 
-  const moonLight = new THREE.DirectionalLight(0xaec8ff, 2.25);
+  const moonLight = new THREE.DirectionalLight(mapConfig.moonlightColor, 2.25);
   moonLight.position.set(-16, 26, -14);
   moonLight.castShadow = enableShadows;
   moonLight.shadow.mapSize.set(1024, 1024);
@@ -86,8 +87,14 @@ export function createWorld(
   addToScene(moonLight);
   addToScene(moonLight.target);
 
-  const hemiLight = addToScene(new THREE.HemisphereLight(0x3b4d78, 0x10131c, 0.72));
-  const ambientLight = addToScene(new THREE.AmbientLight(0x192033, 0.35));
+  const hemiSkyColor = new THREE.Color(mapConfig.moonlightColor).lerp(
+    new THREE.Color(mapConfig.ambientColor),
+    0.45
+  );
+  const hemiLight = addToScene(
+    new THREE.HemisphereLight(hemiSkyColor, mapConfig.fogColor, 0.78)
+  );
+  const ambientLight = addToScene(new THREE.AmbientLight(mapConfig.ambientColor, 0.48));
 
   // =========================================================================
   // 2. 程序化石板紋理（Albedo + BumpMap）
@@ -104,7 +111,7 @@ export function createWorld(
     bumpCanvas.height = size;
     const bCtx = bumpCanvas.getContext('2d')!;
 
-    aCtx.fillStyle = '#1d222c';
+    aCtx.fillStyle = '#26282d';
     aCtx.fillRect(0, 0, size, size);
     bCtx.fillStyle = '#909090';
     bCtx.fillRect(0, 0, size, size);
@@ -119,8 +126,8 @@ export function createWorld(
       for (let c = -1; c <= cols; c++) {
         const x = c * cellW + offset;
         const y = r * cellH;
-        const shade = 26 + ((r * 7 + c * 13) & 15);
-        aCtx.fillStyle = `rgb(${shade}, ${shade + 4}, ${shade + 12})`;
+        const shade = 38 + ((r * 7 + c * 13) & 15);
+        aCtx.fillStyle = `rgb(${shade}, ${shade + 1}, ${shade + 3})`;
         aCtx.fillRect(x + 3, y + 3, cellW - 6, cellH - 6);
 
         const bVal = 135 + ((r * 11 + c * 5) % 45);
@@ -174,8 +181,14 @@ export function createWorld(
   // =========================================================================
   // 3. 粗糙石板地面、祭壇石環與符文光圈
   // =========================================================================
+  const floorTintColor = new THREE.Color(mapConfig.floorColor);
+  const ambientTintColor = new THREE.Color(mapConfig.ambientColor);
+  const fogTintColor = new THREE.Color(mapConfig.fogColor);
+  const crystalBaseColor = new THREE.Color(mapConfig.crystalColor);
+
   const groundMat = trackMat(
     new THREE.MeshStandardMaterial({
+      color: floorTintColor,
       map: stoneTextures.map,
       bumpMap: stoneTextures.bumpMap,
       bumpScale: 0.08,
@@ -188,9 +201,13 @@ export function createWorld(
   ground.receiveShadow = true;
   addToScene(ground);
 
+  const altarOuterColor = floorTintColor
+    .clone()
+    .multiplyScalar(0.24)
+    .lerp(ambientTintColor, 0.3);
   const altarOuterMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x222938,
+      color: altarOuterColor,
       roughness: 0.72,
       metalness: 0.22,
       polygonOffset: true,
@@ -206,8 +223,8 @@ export function createWorld(
 
   const runeRingMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x164e63,
-      emissive: 0x22d3ee,
+      color: crystalBaseColor.clone().multiplyScalar(0.42),
+      emissive: mapConfig.crystalColor,
       emissiveIntensity: 0.9,
       roughness: 0.4,
       metalness: 0.2,
@@ -222,14 +239,23 @@ export function createWorld(
   addToScene(runeRing);
 
   // =========================================================================
-  // 4. 古老遺跡石柱、發光月光水晶簇與碰撞資料
+  // 4. 古老遺跡石柱、發光主題水晶簇與碰撞資料
   // =========================================================================
   const obstacles: WorldObstacle[] = [];
   const crystalLights: THREE.PointLight[] = [];
 
+  const pillarStoneColor = floorTintColor
+    .clone()
+    .multiplyScalar(0.28)
+    .lerp(ambientTintColor, 0.25);
+  const pillarTrimColor = floorTintColor
+    .clone()
+    .multiplyScalar(0.18)
+    .lerp(fogTintColor, 0.35);
+
   const pillarStoneMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x2a3140,
+      color: pillarStoneColor,
       bumpMap: stoneTextures.bumpMap,
       bumpScale: 0.05,
       roughness: 0.86,
@@ -238,15 +264,15 @@ export function createWorld(
   );
   const pillarTrimMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1c222e,
+      color: pillarTrimColor,
       roughness: 0.55,
       metalness: 0.38,
     })
   );
   const crystalMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x7dd3fc,
-      emissive: 0x0ea5e9,
+      color: crystalBaseColor.clone().lerp(new THREE.Color(0xffffff), 0.35),
+      emissive: mapConfig.crystalColor,
       emissiveIntensity: 1.85,
       roughness: 0.18,
       metalness: 0.25,
@@ -366,7 +392,7 @@ export function createWorld(
     }
 
     if (addLight) {
-      const pLight = new THREE.PointLight(0x38bdf8, 1.8, 11, 2);
+      const pLight = new THREE.PointLight(mapConfig.crystalColor, 1.8, 11, 2);
       pLight.position.set(0, 1.4 * scale, 0);
       grp.add(pLight);
       crystalLights.push(pLight);
@@ -414,7 +440,7 @@ export function createWorld(
   moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
   const moteMat = trackMat(
     new THREE.PointsMaterial({
-      color: 0x93c5fd,
+      color: crystalBaseColor.clone().lerp(new THREE.Color(mapConfig.moonlightColor), 0.45),
       size: 0.09,
       transparent: true,
       opacity: 0.65,
