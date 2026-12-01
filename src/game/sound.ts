@@ -555,6 +555,151 @@ class SoundManager {
       shimmerOsc.stop(shimmerStart + shimmerDur + 0.01);
     }
   }
+
+  /**
+   * 營地彩蛋：摸兔子的軟萌叫聲（正弦波從 620Hz 滑升至 980Hz 再微降，約 0.12 秒）
+   */
+  public playRabbitSqueak(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+    const duration = 0.12;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(620, now);
+    osc.frequency.exponentialRampToValueAtTime(980, now + 0.065);
+    osc.frequency.exponentialRampToValueAtTime(830, now + duration);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.2, now + 0.014);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + duration + 0.008);
+
+    osc.connect(gain).connect(out);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+
+  /**
+   * 營地彩蛋：金屬提燈晃動聲（高頻三角波 1480Hz 與 1960Hz 交疊的清脆金屬風鈴聲）
+   */
+  public playLanternChime(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+    const chimes: Array<{ delay: number; freq: number; dur: number; peak: number }> = [
+      { delay: 0, freq: 1480, dur: 0.42, peak: 0.13 },
+      { delay: 0.032, freq: 1960, dur: 0.48, peak: 0.11 },
+      { delay: 0.11, freq: 1480, dur: 0.34, peak: 0.055 },
+    ];
+
+    for (let i = 0; i < chimes.length; i++) {
+      const c = chimes[i];
+      const t0 = now + c.delay;
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(c.freq, t0);
+      osc.frequency.exponentialRampToValueAtTime(c.freq * 0.985, t0 + c.dur);
+
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(c.peak, t0 + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.0006, t0 + c.dur);
+
+      osc.connect(gain).connect(out);
+      osc.start(t0);
+      osc.stop(t0 + c.dur + 0.01);
+    }
+  }
+
+  /**
+   * 營地彩蛋：撥旺營火聲（短促的低通白噪音爆裂聲 ＋ 低頻溫暖轟鳴）
+   */
+  public playFireCrack(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+
+    // 1. 低頻溫暖火焰轟鳴 (118Hz -> 48Hz)
+    const rumbleDur = 0.28;
+    const rumbleOsc = ctx.createOscillator();
+    const rumbleFilter = ctx.createBiquadFilter();
+    const rumbleGain = ctx.createGain();
+
+    rumbleOsc.type = 'triangle';
+    rumbleOsc.frequency.setValueAtTime(118, now);
+    rumbleOsc.frequency.exponentialRampToValueAtTime(48, now + rumbleDur);
+
+    rumbleFilter.type = 'lowpass';
+    rumbleFilter.frequency.setValueAtTime(220, now);
+
+    rumbleGain.gain.setValueAtTime(0.001, now);
+    rumbleGain.gain.linearRampToValueAtTime(0.24, now + 0.025);
+    rumbleGain.gain.exponentialRampToValueAtTime(0.0008, now + rumbleDur);
+
+    rumbleOsc.connect(rumbleFilter).connect(rumbleGain).connect(out);
+    rumbleOsc.start(now);
+    rumbleOsc.stop(now + rumbleDur + 0.01);
+
+    // 2. 短促低通白噪音火花爆裂聲
+    if (this.noiseBuffer) {
+      const crackOffsets = [0, 0.055];
+      for (let i = 0; i < crackOffsets.length; i++) {
+        const t0 = now + crackOffsets[i];
+        const dur = i === 0 ? 0.14 : 0.09;
+
+        const noiseSrc = ctx.createBufferSource();
+        noiseSrc.buffer = this.noiseBuffer;
+
+        const lowpass = ctx.createBiquadFilter();
+        lowpass.type = 'lowpass';
+        lowpass.frequency.setValueAtTime(i === 0 ? 1050 : 1450, t0);
+        lowpass.frequency.exponentialRampToValueAtTime(340, t0 + dur);
+
+        const noiseGain = ctx.createGain();
+        noiseGain.gain.setValueAtTime(0.001, t0);
+        noiseGain.gain.linearRampToValueAtTime(i === 0 ? 0.28 : 0.18, t0 + 0.006);
+        noiseGain.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
+
+        noiseSrc.connect(lowpass).connect(noiseGain).connect(out);
+        noiseSrc.start(t0);
+        noiseSrc.stop(t0 + dur + 0.01);
+      }
+    }
+  }
+
+  /**
+   * 營地彩蛋：觸碰蘑菇的 Q 彈音效（正弦波快速上下顫音 400Hz -> 750Hz -> 500Hz）
+   */
+  public playMushroomBoing(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+    const duration = 0.24;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(400, now);
+    osc.frequency.exponentialRampToValueAtTime(750, now + 0.055);
+    osc.frequency.exponentialRampToValueAtTime(500, now + 0.12);
+    osc.frequency.exponentialRampToValueAtTime(635, now + 0.175);
+    osc.frequency.exponentialRampToValueAtTime(505, now + duration);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.22, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
+
+    osc.connect(gain).connect(out);
+    osc.start(now);
+    osc.stop(now + duration + 0.01);
+  }
 }
 
 export const soundManager = new SoundManager();

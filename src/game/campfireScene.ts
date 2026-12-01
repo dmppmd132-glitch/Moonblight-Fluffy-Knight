@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { alignLimbCylinder, buildRabbitModel, type SkinId, type WeaponType } from './rabbitModel';
+import { soundManager } from './sound';
 
 export type CampfireCameraMode = 'menu' | 'wardrobe';
+export type CampfireInteractType = 'rabbit' | 'lantern' | 'fire' | 'mushroom';
 
 export interface CampfireSceneOptions {
   /** 初始套用的角色造型（預設 'moonlight_knight'） */
@@ -17,13 +19,19 @@ export interface CampfireSceneOptions {
 export interface CampfireSceneController {
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
-  /** 切換雙模式鏡頭：'menu'（主選單中遠景）或 'wardrobe'（衣櫃正面特寫） */
+  /** 切換雙模式鏡頭：'menu'（主選單庇護所全景）或 'wardrobe'（衣櫃正面特寫） */
   setCameraMode: (mode: CampfireCameraMode) => void;
   /** 即時切換兔子造型 */
   setSkin: (skinId: SkinId) => void;
-  /** 即時切換展示武器並同步調整坐姿手部握持 */
+  /** 即時切換展示武器（動態切換圓木旁斜插的發光武器） */
   setWeapon: (weapon: WeaponType) => void;
-  /** 每幀更新火焰閃爍、火星飄升、兔子休息呼吸與平滑鏡頭插值 */
+  /** iPhone 15 觸控互動彩蛋：Raycaster 偵測點擊兔子、提燈、篝火或發光蘑菇 */
+  handleTap: (
+    clientX: number,
+    clientY: number,
+    domElement: HTMLElement
+  ) => CampfireInteractType | null;
+  /** 每幀更新火焰閃爍、提燈輕晃、火星飄升、兔子打瞌睡呼吸、互動物理與平滑鏡頭插值 */
   update: (delta: number) => void;
   /** 視窗尺寸變更時同步更新攝影機長寬比 */
   resize: (aspect: number) => void;
@@ -56,120 +64,239 @@ interface FlameTongue {
 
 const _vecA = new THREE.Vector3();
 const _vecB = new THREE.Vector3();
+const _raycaster = new THREE.Raycaster();
+const _pointerNdc = new THREE.Vector2();
 
 /**
- * 動態生成「長滿青苔的古老石砌營地」紋理（Albedo + BumpMap）
+ * 動態生成「森林青苔泥土地」紋理（Albedo + BumpMap）
  */
-function createMossyStoneTextures(): {
+function createForestGroundTextures(): {
   map: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
 } {
   const size = 512;
-  const albedoCanvas = document.createElement('canvas');
-  albedoCanvas.width = size;
-  albedoCanvas.height = size;
-  const aCtx = albedoCanvas.getContext('2d')!;
+  const albedo = document.createElement('canvas');
+  albedo.width = size;
+  albedo.height = size;
+  const aCtx = albedo.getContext('2d')!;
 
-  const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = size;
-  bumpCanvas.height = size;
-  const bCtx = bumpCanvas.getContext('2d')!;
+  const bump = document.createElement('canvas');
+  bump.width = size;
+  bump.height = size;
+  const bCtx = bump.getContext('2d')!;
 
-  aCtx.fillStyle = '#141a22';
+  // 外圍暗夜森藍苔地底色
+  aCtx.fillStyle = '#111b1e';
   aCtx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#7c7c7c';
+  bCtx.fillStyle = '#7e7e7e';
   bCtx.fillRect(0, 0, size, size);
 
-  // 同心環形古老石板拼接
   const cx = size * 0.5;
-  const cy = size * 0.5;
-  const rings = 7;
-  for (let r = rings; r >= 1; r--) {
-    const outerR = (r / rings) * (size * 0.48);
-    const innerR = ((r - 1) / rings) * (size * 0.48);
-    const slices = Math.max(6, r * 5);
+  const cy = size * 0.52;
 
-    for (let s = 0; s < slices; s++) {
-      const a0 = (s / slices) * Math.PI * 2 + (r % 2) * 0.14;
-      const a1 = ((s + 1) / slices) * Math.PI * 2 + (r % 2) * 0.14;
+  // 中央營火周圍的暖褐色夯實泥土圈
+  const dirtGrad = aCtx.createRadialGradient(cx, cy, size * 0.04, cx, cy, size * 0.28);
+  dirtGrad.addColorStop(0.0, 'rgba(68, 46, 30, 0.92)');
+  dirtGrad.addColorStop(0.55, 'rgba(48, 36, 26, 0.72)');
+  dirtGrad.addColorStop(1.0, 'rgba(20, 30, 26, 0)');
+  aCtx.fillStyle = dirtGrad;
+  aCtx.beginPath();
+  aCtx.arc(cx, cy, size * 0.28, 0, Math.PI * 2);
+  aCtx.fill();
 
-      const shade = 24 + ((r * 13 + s * 7) % 16);
-      aCtx.beginPath();
-      aCtx.arc(cx, cy, outerR - 2, a0, a1);
-      aCtx.arc(cx, cy, Math.max(2, innerR + 2), a1, a0, true);
-      aCtx.closePath();
-      aCtx.fillStyle = `rgb(${shade}, ${shade + 5}, ${shade + 12})`;
-      aCtx.fill();
-      aCtx.strokeStyle = '#0a0f14';
-      aCtx.lineWidth = 3;
-      aCtx.stroke();
+  // 散落於營地與樹根旁的翠綠／深綠青苔斑塊
+  for (let i = 0; i < 210; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const dist = (0.14 + Math.pow(Math.random(), 0.72) * 0.36) * size;
+    const mx = cx + Math.cos(ang) * dist;
+    const my = cy + Math.sin(ang) * dist;
+    const mr = 8 + Math.random() * 26;
 
-      const bVal = 128 + ((r * 17 + s * 11) % 52);
-      bCtx.beginPath();
-      bCtx.arc(cx, cy, outerR - 2, a0, a1);
-      bCtx.arc(cx, cy, Math.max(2, innerR + 2), a1, a0, true);
-      bCtx.closePath();
-      bCtx.fillStyle = `rgb(${bVal}, ${bVal}, ${bVal})`;
-      bCtx.fill();
-      bCtx.strokeStyle = '#1e1e1e';
-      bCtx.lineWidth = 4;
-      bCtx.stroke();
-    }
-  }
-
-  // 在石縫與營地外圍疊加暗夜青苔斑塊
-  for (let i = 0; i < 180; i++) {
-    const angle = Math.random() * Math.PI * 2;
-    const radiusBias = Math.pow(Math.random(), 0.65);
-    const dist = (0.18 + radiusBias * 0.78) * (size * 0.46);
-    const mx = cx + Math.cos(angle) * dist;
-    const my = cy + Math.sin(angle) * dist;
-    const mr = 8 + Math.random() * 24;
-
-    const grad = aCtx.createRadialGradient(mx, my, 1, mx, my, mr);
-    grad.addColorStop(0, 'rgba(34, 68, 44, 0.76)');
-    grad.addColorStop(0.55, 'rgba(24, 52, 36, 0.42)');
-    grad.addColorStop(1, 'rgba(20, 40, 30, 0)');
-    aCtx.fillStyle = grad;
+    const mossGrad = aCtx.createRadialGradient(mx, my, 1, mx, my, mr);
+    mossGrad.addColorStop(0, i % 3 === 0 ? 'rgba(46, 88, 48, 0.75)' : 'rgba(28, 58, 42, 0.68)');
+    mossGrad.addColorStop(0.6, 'rgba(22, 44, 34, 0.36)');
+    mossGrad.addColorStop(1, 'rgba(18, 30, 28, 0)');
+    aCtx.fillStyle = mossGrad;
     aCtx.beginPath();
     aCtx.arc(mx, my, mr, 0, Math.PI * 2);
     aCtx.fill();
 
     const bGrad = bCtx.createRadialGradient(mx, my, 1, mx, my, mr);
-    bGrad.addColorStop(0, 'rgba(200, 200, 200, 0.28)');
-    bGrad.addColorStop(1, 'rgba(200, 200, 200, 0)');
+    bGrad.addColorStop(0, 'rgba(210, 210, 210, 0.26)');
+    bGrad.addColorStop(1, 'rgba(210, 210, 210, 0)');
     bCtx.fillStyle = bGrad;
     bCtx.beginPath();
     bCtx.arc(mx, my, mr, 0, Math.PI * 2);
     bCtx.fill();
   }
 
-  // 細微石材顆粒噪點
   const aImg = aCtx.getImageData(0, 0, size, size);
   const bImg = bCtx.getImageData(0, 0, size, size);
   for (let i = 0; i < aImg.data.length; i += 4) {
-    const n = (Math.random() - 0.5) * 16;
+    const n = (Math.random() - 0.5) * 18;
     aImg.data[i] = Math.max(0, Math.min(255, aImg.data[i] + n));
     aImg.data[i + 1] = Math.max(0, Math.min(255, aImg.data[i + 1] + n));
-    aImg.data[i + 2] = Math.max(0, Math.min(255, aImg.data[i + 2] + n + 2));
+    aImg.data[i + 2] = Math.max(0, Math.min(255, aImg.data[i + 2] + n));
 
-    const bn = (Math.random() - 0.5) * 30;
-    bImg.data[i] = Math.max(0, Math.min(255, bImg.data[i] + bn));
-    bImg.data[i + 1] = bImg.data[i];
-    bImg.data[i + 2] = bImg.data[i];
+    const bn = (Math.random() - 0.5) * 32;
+    const bv = Math.max(0, Math.min(255, bImg.data[i] + bn));
+    bImg.data[i] = bv;
+    bImg.data[i + 1] = bv;
+    bImg.data[i + 2] = bv;
   }
   aCtx.putImageData(aImg, 0, 0);
   bCtx.putImageData(bImg, 0, 0);
 
-  const map = new THREE.CanvasTexture(albedoCanvas);
+  const map = new THREE.CanvasTexture(albedo);
   map.colorSpace = THREE.SRGBColorSpace;
-
-  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  const bumpMap = new THREE.CanvasTexture(bump);
   return { map, bumpMap };
 }
 
 /**
- * 生成圓形發光粒子紋理（供火星與月光微塵使用）
+ * 動態生成「古樹深棕樹皮」紋理（Albedo + BumpMap）
+ */
+function createBarkTextures(): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const w = 256;
+  const h = 512;
+  const albedo = document.createElement('canvas');
+  albedo.width = w;
+  albedo.height = h;
+  const aCtx = albedo.getContext('2d')!;
+
+  const bump = document.createElement('canvas');
+  bump.width = w;
+  bump.height = h;
+  const bCtx = bump.getContext('2d')!;
+
+  aCtx.fillStyle = '#2b1e17';
+  aCtx.fillRect(0, 0, w, h);
+  bCtx.fillStyle = '#7a7a7a';
+  bCtx.fillRect(0, 0, w, h);
+
+  // 縱向樹皮深溝與斑駁脊線
+  for (let i = 0; i < 160; i++) {
+    const x = Math.random() * w;
+    const y = Math.random() * h;
+    const segH = 30 + Math.random() * 110;
+    const lineW = 1.5 + Math.random() * 4.5;
+    const dark = i % 2 === 0;
+
+    aCtx.strokeStyle = dark ? 'rgba(20, 13, 10, 0.72)' : 'rgba(68, 48, 36, 0.55)';
+    aCtx.lineWidth = lineW;
+    aCtx.beginPath();
+    aCtx.moveTo(x, y);
+    aCtx.bezierCurveTo(
+      x + (Math.random() - 0.5) * 14,
+      y + segH * 0.35,
+      x + (Math.random() - 0.5) * 14,
+      y + segH * 0.7,
+      x + (Math.random() - 0.5) * 8,
+      y + segH
+    );
+    aCtx.stroke();
+
+    bCtx.strokeStyle = dark ? 'rgba(30, 30, 30, 0.78)' : 'rgba(220, 220, 220, 0.62)';
+    bCtx.lineWidth = lineW;
+    bCtx.beginPath();
+    bCtx.moveTo(x, y);
+    bCtx.lineTo(x + (Math.random() - 0.5) * 8, y + segH);
+    bCtx.stroke();
+  }
+
+  const map = new THREE.CanvasTexture(albedo);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(2, 2);
+
+  const bumpMap = new THREE.CanvasTexture(bump);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(2, 2);
+
+  return { map, bumpMap };
+}
+
+/**
+ * 動態生成「木箱木板紋理」與「帳篷帆布紋理」
+ */
+function createWoodPlankTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#4e3524';
+  ctx.fillRect(0, 0, size, size);
+
+  const planks = 4;
+  const step = size / planks;
+  for (let i = 0; i < planks; i++) {
+    const shade = (i % 2 === 0 ? 6 : -6) + (Math.random() - 0.5) * 8;
+    ctx.fillStyle = `rgb(${78 + shade}, ${53 + shade}, ${36 + shade})`;
+    ctx.fillRect(0, i * step + 2, size, step - 4);
+    ctx.fillStyle = '#24170f';
+    ctx.fillRect(0, (i + 1) * step - 2, size, 3);
+  }
+
+  for (let i = 0; i < 90; i++) {
+    ctx.strokeStyle = i % 2 === 0 ? 'rgba(32, 18, 10, 0.28)' : 'rgba(116, 82, 56, 0.22)';
+    ctx.lineWidth = 1 + Math.random() * 1.5;
+    const y = Math.random() * size;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(size, y + (Math.random() - 0.5) * 6);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createTentCanvasTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#313d2c';
+  ctx.fillRect(0, 0, size, size);
+
+  // 帆布編織微粒
+  for (let i = 0; i < 240; i++) {
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(18, 24, 16, 0.22)' : 'rgba(84, 98, 72, 0.16)';
+    ctx.fillRect(Math.random() * size, Math.random() * size, 3 + Math.random() * 8, 2);
+  }
+
+  // 右側縫補布塊細節
+  ctx.fillStyle = '#3b4734';
+  ctx.fillRect(142, 118, 56, 48);
+  ctx.strokeStyle = '#1b2218';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(142, 118, 56, 48);
+  for (let s = 0; s < 5; s++) {
+    ctx.beginPath();
+    ctx.moveTo(148 + s * 11, 114);
+    ctx.lineTo(148 + s * 11, 122);
+    ctx.moveTo(148 + s * 11, 162);
+    ctx.lineTo(148 + s * 11, 170);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * 生成圓形發光粒子紋理（火星與月光微塵）
  */
 function createGlowParticleTexture(innerCss: string, midCss: string): THREE.CanvasTexture {
   const size = 64;
@@ -178,7 +305,14 @@ function createGlowParticleTexture(innerCss: string, midCss: string): THREE.Canv
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  const grad = ctx.createRadialGradient(size * 0.5, size * 0.5, 0, size * 0.5, size * 0.5, size * 0.5);
+  const grad = ctx.createRadialGradient(
+    size * 0.5,
+    size * 0.5,
+    0,
+    size * 0.5,
+    size * 0.5,
+    size * 0.5
+  );
   grad.addColorStop(0.0, innerCss);
   grad.addColorStop(0.35, midCss);
   grad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
@@ -191,7 +325,7 @@ function createGlowParticleTexture(innerCss: string, midCss: string): THREE.Canv
 }
 
 /**
- * 建立《月蝕之刃：絨毛騎士》3D 月光篝火主選單與衣櫃預覽獨立場景
+ * 建立「森林古樹樹洞庇護所」3D 月光篝火主選單與衣櫃預覽獨立場景
  */
 export function createCampfireScene(
   options: CampfireSceneOptions = {}
@@ -207,11 +341,11 @@ export function createCampfireScene(
       : 16 / 9);
 
   const scene = new THREE.Scene();
-  const FOG_COLOR = 0x060a15;
+  const FOG_COLOR = 0x091326;
   scene.background = new THREE.Color(FOG_COLOR);
-  scene.fog = new THREE.FogExp2(FOG_COLOR, 0.048);
+  scene.fog = new THREE.FogExp2(FOG_COLOR, 0.052);
 
-  const camera = new THREE.PerspectiveCamera(44, aspect, 0.1, 100);
+  const camera = new THREE.PerspectiveCamera(44, aspect, 0.1, 110);
 
   const disposableGeometries: THREE.BufferGeometry[] = [];
   const disposableMaterials: THREE.Material[] = [];
@@ -237,171 +371,519 @@ export function createCampfireScene(
   };
 
   // =========================================================================
-  // 1. 月夜冷光與營地篝火暖光源
+  // 1. 深藍月夜冷光、朦朧滿月背景與多層暖冷光源
   // =========================================================================
-  const moonLight = addObj(new THREE.DirectionalLight(0x9bbcff, 1.85));
-  moonLight.position.set(-10, 16, -9);
+  const moonLight = addObj(new THREE.DirectionalLight(0x88b4ff, 1.95));
+  moonLight.position.set(-9, 15, -8);
   moonLight.castShadow = true;
   moonLight.shadow.mapSize.set(1024, 1024);
   moonLight.shadow.camera.near = 1;
-  moonLight.shadow.camera.far = 45;
-  const shadowSpan = 10;
+  moonLight.shadow.camera.far = 42;
+  const shadowSpan = 9.5;
   moonLight.shadow.camera.left = -shadowSpan;
   moonLight.shadow.camera.right = shadowSpan;
   moonLight.shadow.camera.top = shadowSpan;
   moonLight.shadow.camera.bottom = -shadowSpan;
-  moonLight.shadow.bias = -0.0006;
+  moonLight.shadow.bias = -0.0005;
   moonLight.shadow.normalBias = 0.02;
 
-  const hemiLight = addObj(new THREE.HemisphereLight(0x2f4370, 0x090e16, 0.62));
-  const ambientLight = addObj(new THREE.AmbientLight(0x131b2e, 0.32));
+  const hemiLight = addObj(new THREE.HemisphereLight(0x304e82, 0x0c1512, 0.72));
+  const ambientLight = addObj(new THREE.AmbientLight(0x162238, 0.34));
 
-  const BONFIRE_POS = new THREE.Vector3(-0.65, 0, -0.15);
-  const fireLight = addObj(new THREE.PointLight(0xff7722, 4.4, 13.5, 1.55));
-  fireLight.position.set(BONFIRE_POS.x, 0.68, BONFIRE_POS.z);
+  const BONFIRE_POS = new THREE.Vector3(-0.22, 0, 0.42);
+  const fireLight = addObj(new THREE.PointLight(0xff741c, 4.8, 12.5, 1.55));
+  fireLight.position.set(BONFIRE_POS.x, 0.65, BONFIRE_POS.z);
   fireLight.castShadow = true;
   fireLight.shadow.mapSize.set(512, 512);
   fireLight.shadow.bias = -0.0012;
 
-  // =========================================================================
-  // 2. 長滿青苔的圓形古老石砌營地地面 & 外圍草地石柱
-  // =========================================================================
-  const campTextures = createMossyStoneTextures();
-  trackTex(campTextures.map);
-  trackTex(campTextures.bumpMap);
+  // 遠方林間朦朧滿月剪影（位於巨樹左後方霧氣中）
+  const moonGlowTex = trackTex(
+    createGlowParticleTexture('rgba(226, 240, 255, 0.92)', 'rgba(120, 170, 245, 0.25)')
+  );
+  const moonBackdrop = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(7.2, 7.2)),
+    trackMat(
+      new THREE.MeshBasicMaterial({
+        map: moonGlowTex,
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+        fog: false,
+      })
+    )
+  );
+  moonBackdrop.position.set(-2.55, 3.25, -13.5);
+  addObj(moonBackdrop);
 
-  const outerGroundMat = trackMat(
+  // 遠景森林樹幹剪影（隱沒在深藍濃霧中）
+  const silhouetteTreeMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x0d1418,
+      color: 0x0b1526,
       roughness: 0.95,
+      metalness: 0.02,
+    })
+  );
+  const silhouetteTrunkGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.38, 11.5, 8));
+  const forestSilhouettes: Array<[number, number, number]> = [
+    [-7.6, -6.5, 1.15],
+    [-5.8, -9.2, 0.95],
+    [-4.1, -11.8, 1.25],
+    [-1.4, -12.6, 0.85],
+    [1.6, -11.4, 1.05],
+    [4.4, -9.6, 1.2],
+    [6.6, -7.8, 0.9],
+    [8.2, -5.5, 1.12],
+    [-9.2, -2.5, 1.0],
+    [8.8, -1.8, 0.96],
+  ];
+  for (let i = 0; i < forestSilhouettes.length; i++) {
+    const [sx, sz, sScale] = forestSilhouettes[i];
+    const trunk = new THREE.Mesh(silhouetteTrunkGeo, silhouetteTreeMat);
+    trunk.position.set(sx, 5.4, sz);
+    trunk.scale.set(sScale, 1.0 + (i % 3) * 0.14, sScale);
+    trunk.rotation.z = ((i % 2 === 0 ? 1 : -1) * 0.03);
+    addObj(trunk);
+  }
+
+  // =========================================================================
+  // 2. 青苔森林地面與左前方扁平青苔踏腳石
+  // =========================================================================
+  const groundTextures = createForestGroundTextures();
+  trackTex(groundTextures.map);
+  trackTex(groundTextures.bumpMap);
+
+  const groundMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: groundTextures.map,
+      bumpMap: groundTextures.bumpMap,
+      bumpScale: 0.07,
+      roughness: 0.94,
       metalness: 0.04,
     })
   );
-  const outerGround = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(36, 48)), outerGroundMat);
-  outerGround.rotation.x = -Math.PI / 2;
-  outerGround.position.y = -0.02;
-  outerGround.receiveShadow = true;
-  addObj(outerGround);
+  const groundMesh = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(32, 64)), groundMat);
+  groundMesh.rotation.x = -Math.PI / 2;
+  groundMesh.position.y = 0;
+  groundMesh.receiveShadow = true;
+  addObj(groundMesh);
 
-  const campStoneMat = trackMat(
+  const mossMat = trackMat(
     new THREE.MeshStandardMaterial({
-      map: campTextures.map,
-      bumpMap: campTextures.bumpMap,
-      bumpScale: 0.06,
+      color: 0x2c5c32,
+      roughness: 0.93,
+      metalness: 0.02,
+    })
+  );
+  const brightMossMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b783c,
+      roughness: 0.9,
+      metalness: 0.02,
+    })
+  );
+  const steppingStoneMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x38424d,
       roughness: 0.88,
       metalness: 0.08,
     })
   );
-  const campPlatform = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(5.6, 5.9, 0.14, 48)),
-    campStoneMat
-  );
-  campPlatform.position.y = -0.07;
-  campPlatform.receiveShadow = true;
-  addObj(campPlatform);
 
-  // 營地外緣青苔土坡與點綴草叢小石
-  const mossMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x1d3826,
-      roughness: 0.94,
-      metalness: 0.02,
-    })
-  );
-  const pillarStoneMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x242b38,
-      roughness: 0.86,
-      metalness: 0.1,
-    })
-  );
-
-  const mossTuftGeo = trackGeo(new THREE.SphereGeometry(0.28, 10, 8));
-  for (let i = 0; i < 18; i++) {
-    const ang = (i / 18) * Math.PI * 2 + (i % 3) * 0.15;
-    const rad = 2.6 + (i % 5) * 0.72;
-    // 避開兔子正坐的位置附近過高遮擋
-    const tx = Math.cos(ang) * rad;
-    const tz = Math.sin(ang) * rad;
-    if (Math.hypot(tx - 1.15, tz - 0.85) < 0.75) continue;
-
-    const tuft = new THREE.Mesh(mossTuftGeo, mossMat);
-    tuft.position.set(tx, 0.02, tz);
-    tuft.scale.set(1.2 + (i % 3) * 0.35, 0.22 + (i % 2) * 0.08, 1.0 + (i % 4) * 0.25);
-    tuft.receiveShadow = true;
-    addObj(tuft);
-  }
-
-  // 遠處迷霧古老遺跡石柱群
-  const ruinPlinthGeo = trackGeo(new THREE.BoxGeometry(1.5, 0.45, 1.5));
-  const ruinShaftGeo = trackGeo(new THREE.CylinderGeometry(0.46, 0.54, 4.4, 8));
-  const ruinCapGeo = trackGeo(new THREE.ConeGeometry(0.48, 0.95, 6));
-
-  const ruinPlacements: Array<{ x: number; z: number; scaleY: number; broken: boolean }> = [
-    { x: -5.4, z: -5.8, scaleY: 1.15, broken: false },
-    { x: -1.8, z: -7.8, scaleY: 0.88, broken: true },
-    { x: 2.8, z: -8.6, scaleY: 1.25, broken: false },
-    { x: 6.4, z: -6.2, scaleY: 0.92, broken: true },
-    { x: -8.5, z: -1.6, scaleY: 1.05, broken: true },
-    { x: -6.8, z: 3.4, scaleY: 0.82, broken: false },
-    { x: 7.8, z: 1.6, scaleY: 1.1, broken: true },
+  // 左前方幾塊扁平的青苔踏腳石
+  const stepStoneGeo = trackGeo(new THREE.CylinderGeometry(0.36, 0.42, 0.11, 9));
+  const stepMossPatchGeo = trackGeo(new THREE.SphereGeometry(0.18, 10, 8));
+  const steppingStoneCoords: Array<[number, number, number, number]> = [
+    [-2.85, 2.32, 1.15, 0.4],
+    [-2.18, 2.02, 1.0, 1.2],
+    [-1.48, 2.48, 0.95, 2.1],
+    [-1.62, 1.72, 0.84, 0.8],
+    [-0.98, 2.15, 0.78, 1.6],
   ];
+  for (let i = 0; i < steppingStoneCoords.length; i++) {
+    const [sx, sz, scale, rot] = steppingStoneCoords[i];
+    const stoneGrp = new THREE.Group();
+    stoneGrp.position.set(sx, 0, sz);
+    stoneGrp.rotation.y = rot;
 
-  for (let i = 0; i < ruinPlacements.length; i++) {
-    const p = ruinPlacements[i];
-    const grp = new THREE.Group();
-    grp.position.set(p.x, 0, p.z);
-    grp.rotation.y = i * 0.85;
+    const stone = new THREE.Mesh(stepStoneGeo, steppingStoneMat);
+    stone.position.y = 0.04;
+    stone.scale.set(scale * 1.18, 0.9, scale * 0.88);
+    stone.castShadow = true;
+    stone.receiveShadow = true;
+    stoneGrp.add(stone);
 
-    const plinth = new THREE.Mesh(ruinPlinthGeo, pillarStoneMat);
-    plinth.position.y = 0.225;
-    plinth.castShadow = true;
-    plinth.receiveShadow = true;
-    grp.add(plinth);
+    const mossCap = new THREE.Mesh(stepMossPatchGeo, mossMat);
+    mossCap.position.set(0.08 * scale, 0.082, -0.04 * scale);
+    mossCap.scale.set(1.15 * scale, 0.18, 0.85 * scale);
+    mossCap.receiveShadow = true;
+    stoneGrp.add(mossCap);
 
-    const shaft = new THREE.Mesh(ruinShaftGeo, pillarStoneMat);
-    shaft.scale.y = p.scaleY;
-    shaft.position.y = 0.45 + 2.2 * p.scaleY;
-    if (p.broken) shaft.rotation.z = 0.05;
-    shaft.castShadow = true;
-    shaft.receiveShadow = true;
-    grp.add(shaft);
-
-    if (p.broken) {
-      const tip = new THREE.Mesh(ruinCapGeo, pillarStoneMat);
-      tip.position.set(-0.08, 0.45 + 4.4 * p.scaleY + 0.35, 0);
-      tip.rotation.z = 0.22;
-      tip.castShadow = true;
-      grp.add(tip);
-    }
-
-    addObj(grp);
+    addObj(stoneGrp);
   }
 
   // =========================================================================
-  // 3. 魂系篝火：焦黑石環、餘燼炭堆、斜插殘破古劍、動態火焰與火星粒子
+  // 3. 背景巨型古樹幹、盤根錯節樹根、三角形黑暗樹洞與向右垂掛發光鐵藝提燈
+  // =========================================================================
+  const barkTextures = createBarkTextures();
+  trackTex(barkTextures.map);
+  trackTex(barkTextures.bumpMap);
+
+  const barkMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: barkTextures.map,
+      bumpMap: barkTextures.bumpMap,
+      bumpScale: 0.09,
+      color: 0x6e5648,
+      roughness: 0.94,
+      metalness: 0.04,
+    })
+  );
+  const darkHollowMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x03050a,
+      roughness: 1.0,
+      metalness: 0.0,
+    })
+  );
+
+  const ancientTreeGroup = addObj(new THREE.Group());
+  const TREE_POS = new THREE.Vector3(-0.92, 0, -2.05);
+  ancientTreeGroup.position.copy(TREE_POS);
+
+  // 古樹主幹上段（CylinderGeometry 帶有機起伏擠壓，底部騰出三角形樹洞）
+  const upperTrunkGeo = trackGeo(new THREE.CylinderGeometry(1.12, 1.48, 5.2, 20, 8));
+  const trunkPosAttr = upperTrunkGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < trunkPosAttr.count; i++) {
+    const vx = trunkPosAttr.getX(i);
+    const vy = trunkPosAttr.getY(i);
+    const vz = trunkPosAttr.getZ(i);
+    const ang = Math.atan2(vz, vx);
+    const ridge = Math.sin(ang * 7 + vy * 0.8) * 0.08 + Math.cos(ang * 4 - vy * 0.5) * 0.06;
+    const radialScale = 1 + ridge;
+    trunkPosAttr.setX(i, vx * radialScale);
+    trunkPosAttr.setZ(i, vz * radialScale);
+  }
+  trunkPosAttr.needsUpdate = true;
+  upperTrunkGeo.computeVertexNormals();
+
+  const upperTrunk = new THREE.Mesh(upperTrunkGeo, barkMat);
+  upperTrunk.position.set(0, 4.25, -0.15);
+  upperTrunk.castShadow = true;
+  upperTrunk.receiveShadow = true;
+  ancientTreeGroup.add(upperTrunk);
+
+  // 樹洞左右兩側支撐樹幹柱（形成明顯的三角形黑暗樹洞拱門）
+  function addBarkTube(
+    points: THREE.Vector3[],
+    radiusStart: number,
+    radiusEnd: number,
+    tubularSegs = 18
+  ): THREE.Mesh {
+    const curve = new THREE.CatmullRomCurve3(points);
+    const geo = trackGeo(new THREE.TubeGeometry(curve, tubularSegs, radiusStart, 10, false));
+    // 沿曲線漸變縮放管徑（從樹身向根尖/枝末收窄）
+    const pAttr = geo.attributes.position as THREE.BufferAttribute;
+    const radialSegs = 10;
+    const ringCount = tubularSegs + 1;
+    const centerPt = new THREE.Vector3();
+    for (let tIdx = 0; tIdx < ringCount; tIdx++) {
+      const u = tIdx / tubularSegs;
+      curve.getPointAt(u, centerPt);
+      const ratio = THREE.MathUtils.lerp(1.0, radiusEnd / radiusStart, u);
+      for (let rIdx = 0; rIdx <= radialSegs; rIdx++) {
+        const vIdx = tIdx * (radialSegs + 1) + rIdx;
+        if (vIdx >= pAttr.count) continue;
+        const px = pAttr.getX(vIdx) - centerPt.x;
+        const py = pAttr.getY(vIdx) - centerPt.y;
+        const pz = pAttr.getZ(vIdx) - centerPt.z;
+        pAttr.setXYZ(
+          vIdx,
+          centerPt.x + px * ratio,
+          centerPt.y + py * ratio,
+          centerPt.z + pz * ratio
+        );
+      }
+    }
+    pAttr.needsUpdate = true;
+    geo.computeVertexNormals();
+
+    const mesh = new THREE.Mesh(geo, barkMat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    ancientTreeGroup.add(mesh);
+    return mesh;
+  }
+
+  // 左側樹洞邊柱（自左上斜向下延展形成三角形左邊）
+  addBarkTube(
+    [
+      new THREE.Vector3(-0.22, 2.55, -0.15),
+      new THREE.Vector3(-0.62, 1.55, 0.04),
+      new THREE.Vector3(-0.98, 0.55, 0.16),
+      new THREE.Vector3(-1.35, -0.08, 0.34),
+    ],
+    0.72,
+    0.42
+  );
+
+  // 右側樹洞邊柱（自右上斜向下延展形成三角形右邊）
+  addBarkTube(
+    [
+      new THREE.Vector3(0.28, 2.55, -0.15),
+      new THREE.Vector3(0.68, 1.5, 0.08),
+      new THREE.Vector3(1.02, 0.52, 0.24),
+      new THREE.Vector3(1.38, -0.06, 0.42),
+    ],
+    0.68,
+    0.4
+  );
+
+  // 樹洞後方實心樹壁與深邃三角形黑暗入口
+  const backTreeWall = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(1.18, 1.48, 2.8, 14, 1, false, Math.PI * 0.65, Math.PI * 0.7)),
+    barkMat
+  );
+  backTreeWall.position.set(0, 1.35, -0.25);
+  backTreeWall.castShadow = true;
+  backTreeWall.receiveShadow = true;
+  ancientTreeGroup.add(backTreeWall);
+
+  const hollowShape = new THREE.Shape();
+  hollowShape.moveTo(-0.88, 0);
+  hollowShape.lineTo(0.88, 0);
+  hollowShape.lineTo(0.06, 1.72);
+  hollowShape.closePath();
+  const hollowMesh = new THREE.Mesh(
+    trackGeo(new THREE.ShapeGeometry(hollowShape)),
+    darkHollowMat
+  );
+  hollowMesh.position.set(0.02, 0.0, -0.18);
+  ancientTreeGroup.add(hollowMesh);
+
+  // 盤根錯節的粗大樹根向四周延伸至地面
+  addBarkTube(
+    [
+      new THREE.Vector3(-0.88, 1.35, -0.05),
+      new THREE.Vector3(-1.65, 0.65, 0.28),
+      new THREE.Vector3(-2.55, 0.18, 0.42),
+      new THREE.Vector3(-3.35, -0.06, 0.58),
+    ],
+    0.44,
+    0.16
+  );
+  addBarkTube(
+    [
+      new THREE.Vector3(-1.05, 1.55, -0.35),
+      new THREE.Vector3(-2.15, 0.75, -0.28),
+      new THREE.Vector3(-3.2, 0.22, -0.08),
+      new THREE.Vector3(-4.05, -0.06, 0.12),
+    ],
+    0.42,
+    0.14
+  );
+  addBarkTube(
+    [
+      new THREE.Vector3(-0.72, 0.88, 0.15),
+      new THREE.Vector3(-1.15, 0.34, 0.72),
+      new THREE.Vector3(-1.55, 0.04, 1.28),
+      new THREE.Vector3(-1.82, -0.05, 1.65),
+    ],
+    0.26,
+    0.09
+  );
+  addBarkTube(
+    [
+      new THREE.Vector3(0.75, 1.28, 0.05),
+      new THREE.Vector3(1.55, 0.62, 0.25),
+      new THREE.Vector3(2.38, 0.16, 0.42),
+      new THREE.Vector3(2.95, -0.06, 0.65),
+    ],
+    0.38,
+    0.13
+  );
+  addBarkTube(
+    [
+      new THREE.Vector3(0.92, 1.48, -0.45),
+      new THREE.Vector3(1.95, 0.78, -0.58),
+      new THREE.Vector3(2.85, 0.18, -0.52),
+    ],
+    0.34,
+    0.12
+  );
+
+  // 覆蓋於樹根肩部的綠意青苔塊
+  const rootMossGeo = trackGeo(new THREE.SphereGeometry(0.32, 10, 8));
+  const rootMossPositions: Array<[number, number, number, number, number]> = [
+    [-1.42, 0.68, 0.22, 1.2, 0.42],
+    [-2.35, 0.24, 0.36, 1.1, 0.36],
+    [-1.88, 0.8, -0.22, 1.15, 0.38],
+    [1.38, 0.64, 0.22, 1.1, 0.38],
+    [2.12, 0.22, 0.36, 1.0, 0.34],
+  ];
+  for (let i = 0; i < rootMossPositions.length; i++) {
+    const [mx, my, mz, sx, sy] = rootMossPositions[i];
+    const m = new THREE.Mesh(rootMossGeo, brightMossMat);
+    m.position.set(mx, my, mz);
+    m.scale.set(sx, sy, sx * 0.82);
+    m.receiveShadow = true;
+    ancientTreeGroup.add(m);
+  }
+
+  // 向右上方伸出的粗樹枝（末端垂掛發光提燈）
+  addBarkTube(
+    [
+      new THREE.Vector3(0.65, 2.75, -0.1),
+      new THREE.Vector3(1.18, 2.72, 0.28),
+      new THREE.Vector3(1.62, 2.66, 0.68),
+      new THREE.Vector3(1.98, 2.62, 0.96),
+    ],
+    0.26,
+    0.11
+  );
+  // 枝幹小分叉
+  addBarkTube(
+    [
+      new THREE.Vector3(1.42, 2.68, 0.48),
+      new THREE.Vector3(1.75, 2.95, 0.56),
+      new THREE.Vector3(2.05, 3.18, 0.62),
+    ],
+    0.09,
+    0.04,
+    10
+  );
+
+  // 懸掛於枝幹末端的「暖黃發光六角鐵藝提燈（Lantern）」
+  const ironMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1d222b,
+      roughness: 0.48,
+      metalness: 0.82,
+    })
+  );
+  const lanternRopeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x5c432d,
+      roughness: 0.92,
+      metalness: 0.05,
+    })
+  );
+  const lanternGlowMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffe49c,
+      emissive: 0xffa826,
+      emissiveIntensity: 3.4,
+      roughness: 0.18,
+      metalness: 0.05,
+    })
+  );
+
+  const lanternAnchor = new THREE.Group();
+  lanternAnchor.position.set(1.78, 2.62, 0.82);
+  ancientTreeGroup.add(lanternAnchor);
+
+  // 纏繞樹枝的掛繩圈
+  const branchWrap = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.145, 0.022, 8, 18)),
+    lanternRopeMat
+  );
+  branchWrap.rotation.y = Math.PI * 0.35;
+  lanternAnchor.add(branchWrap);
+
+  const lanternPivot = new THREE.Group();
+  lanternPivot.position.set(0, -0.14, 0);
+  lanternPivot.userData.interactType = 'lantern' satisfies CampfireInteractType;
+  lanternAnchor.add(lanternPivot);
+
+  const hitProxyMat = trackMat(new THREE.MeshBasicMaterial({ visible: false }));
+  const lanternHitProxy = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.42, 8, 8)),
+    hitProxyMat
+  );
+  lanternHitProxy.position.y = -0.48;
+  lanternPivot.add(lanternHitProxy);
+
+  const ropeHang = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.015, 0.015, 0.24, 8)),
+    lanternRopeMat
+  );
+  ropeHang.position.y = -0.12;
+  lanternPivot.add(ropeHang);
+
+  const ironRing = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.042, 0.011, 8, 16)),
+    ironMat
+  );
+  ironRing.position.y = -0.26;
+  lanternPivot.add(ironRing);
+
+  const lanternRoof = new THREE.Mesh(
+    trackGeo(new THREE.ConeGeometry(0.19, 0.14, 6)),
+    ironMat
+  );
+  lanternRoof.position.y = -0.36;
+  lanternRoof.castShadow = true;
+  lanternPivot.add(lanternRoof);
+
+  const lanternGlass = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.11, 0.092, 0.24, 6)),
+    lanternGlowMat
+  );
+  lanternGlass.position.y = -0.53;
+  lanternPivot.add(lanternGlass);
+
+  const lanternStrutGeo = trackGeo(new THREE.BoxGeometry(0.016, 0.25, 0.016));
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const strut = new THREE.Mesh(lanternStrutGeo, ironMat);
+    strut.position.set(Math.cos(a) * 0.115, -0.53, Math.sin(a) * 0.115);
+    lanternPivot.add(strut);
+  }
+
+  const lanternBase = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.145, 0.11, 0.045, 6)),
+    ironMat
+  );
+  lanternBase.position.y = -0.66;
+  lanternBase.castShadow = true;
+  lanternPivot.add(lanternBase);
+
+  const lanternLight = new THREE.PointLight(0xffba49, 2.9, 9.0, 1.65);
+  lanternLight.position.set(0, -0.53, 0);
+  lanternPivot.add(lanternLight);
+
+  // =========================================================================
+  // 4. 中央魂系篝火：深灰圓石圈、殘破古劍、跳動火焰與飄散火星粒子
   // =========================================================================
   const bonfireGroup = addObj(new THREE.Group());
   bonfireGroup.position.copy(BONFIRE_POS);
+  bonfireGroup.userData.interactType = 'fire' satisfies CampfireInteractType;
 
-  const charredStoneMat = trackMat(
+  const fireHitProxy = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.45, 0.68, 1.15, 10)),
+    hitProxyMat
+  );
+  fireHitProxy.position.y = 0.56;
+  bonfireGroup.add(fireHitProxy);
+
+  const stoneMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1b1e26,
-      roughness: 0.92,
-      metalness: 0.08,
+      color: 0x262b34,
+      roughness: 0.9,
+      metalness: 0.1,
     })
   );
   const charcoalMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x16100e,
-      emissive: 0x9a2406,
+      color: 0x1a120f,
+      emissive: 0x992606,
       emissiveIntensity: 0.85,
-      roughness: 0.85,
+      roughness: 0.84,
     })
   );
   const emberBedMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xff5a1f,
+      color: 0xff621f,
       emissive: 0xff3b00,
       emissiveIntensity: 2.6,
       roughness: 0.45,
@@ -409,18 +891,17 @@ export function createCampfireScene(
   );
   const boneSteelMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x4b5362,
+      color: 0x5a6374,
       metalness: 0.88,
-      roughness: 0.36,
+      roughness: 0.34,
     })
   );
 
-  // 外圍一圈焦黑石塊
-  const ringStoneGeo = trackGeo(new THREE.DodecahedronGeometry(0.16, 0));
-  for (let i = 0; i < 10; i++) {
-    const ang = (i / 10) * Math.PI * 2;
-    const rad = 0.56 + (i % 2) * 0.05;
-    const stone = new THREE.Mesh(ringStoneGeo, charredStoneMat);
+  const ringStoneGeo = trackGeo(new THREE.DodecahedronGeometry(0.155, 0));
+  for (let i = 0; i < 11; i++) {
+    const ang = (i / 11) * Math.PI * 2;
+    const rad = 0.54 + (i % 2) * 0.045;
+    const stone = new THREE.Mesh(ringStoneGeo, stoneMat);
     stone.position.set(Math.cos(ang) * rad, 0.08, Math.sin(ang) * rad);
     stone.rotation.set(i * 0.7, ang, i * 0.4);
     stone.scale.set(1.15, 0.72 + (i % 3) * 0.14, 0.95);
@@ -429,107 +910,95 @@ export function createCampfireScene(
     bonfireGroup.add(stone);
   }
 
-  // 中央餘燼炭床與交叉焦黑木炭
   const emberBed = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.38, 0.48, 0.09, 14)),
+    trackGeo(new THREE.CylinderGeometry(0.36, 0.46, 0.09, 14)),
     emberBedMat
   );
   emberBed.position.y = 0.045;
   bonfireGroup.add(emberBed);
 
-  const coalGeo = trackGeo(new THREE.DodecahedronGeometry(0.085, 0));
-  for (let i = 0; i < 9; i++) {
-    const ang = (i / 9) * Math.PI * 2 + 0.3;
-    const r = 0.12 + (i % 3) * 0.1;
-    const coal = new THREE.Mesh(coalGeo, charcoalMat);
-    coal.position.set(Math.cos(ang) * r, 0.1, Math.sin(ang) * r);
-    coal.scale.set(1.2, 0.65, 0.9);
-    coal.rotation.set(i, ang, 0.3);
-    bonfireGroup.add(coal);
-  }
-
-  const logGeo = trackGeo(new THREE.CylinderGeometry(0.052, 0.065, 0.72, 8));
+  const logGeo = trackGeo(new THREE.CylinderGeometry(0.052, 0.065, 0.7, 8));
   for (let i = 0; i < 4; i++) {
     const ang = (i / 4) * Math.PI + 0.25;
     const log = new THREE.Mesh(logGeo, charcoalMat);
-    log.position.set(Math.cos(ang) * 0.14, 0.14, Math.sin(ang) * 0.14);
+    log.position.set(Math.cos(ang) * 0.14, 0.13, Math.sin(ang) * 0.14);
     log.rotation.set(Math.PI * 0.38, ang, (i % 2 === 0 ? 1 : -1) * 0.22);
     log.castShadow = true;
     bonfireGroup.add(log);
   }
 
-  // 斜插在火堆中央的殘破古劍（Bonfire Coiled Sword）
+  // 火堆中央斜插殘破古劍
   const bonfireSword = new THREE.Group();
   bonfireSword.position.set(0.02, 0.06, -0.02);
-  bonfireSword.rotation.set(0.14, 0.42, -0.18);
+  bonfireSword.rotation.set(0.12, 0.45, -0.18);
   bonfireGroup.add(bonfireSword);
 
   const brokenBladeShape = new THREE.Shape();
-  brokenBladeShape.moveTo(-0.048, 0);
-  brokenBladeShape.lineTo(0.048, 0);
-  brokenBladeShape.lineTo(0.042, 0.45);
-  brokenBladeShape.lineTo(0.024, 0.56); // 戰損缺口
+  brokenBladeShape.moveTo(-0.046, 0);
+  brokenBladeShape.lineTo(0.046, 0);
+  brokenBladeShape.lineTo(0.04, 0.44);
+  brokenBladeShape.lineTo(0.024, 0.56);
   brokenBladeShape.lineTo(0.036, 0.68);
-  brokenBladeShape.lineTo(0.032, 0.82);
-  brokenBladeShape.lineTo(-0.032, 0.82);
-  brokenBladeShape.lineTo(-0.038, 0.52);
+  brokenBladeShape.lineTo(0.032, 0.8);
+  brokenBladeShape.lineTo(-0.032, 0.8);
+  brokenBladeShape.lineTo(-0.036, 0.52);
   brokenBladeShape.lineTo(-0.022, 0.38);
-  brokenBladeShape.lineTo(-0.042, 0.28);
+  brokenBladeShape.lineTo(-0.04, 0.28);
   brokenBladeShape.closePath();
 
   const brokenBladeGeo = trackGeo(
     new THREE.ExtrudeGeometry(brokenBladeShape, {
-      depth: 0.022,
+      depth: 0.02,
       bevelEnabled: true,
-      bevelThickness: 0.006,
+      bevelThickness: 0.005,
       bevelSize: 0.005,
       bevelSegments: 2,
     })
   );
-  brokenBladeGeo.translate(0, 0, -0.011);
+  brokenBladeGeo.translate(0, 0, -0.01);
 
-  const swordBlade = new THREE.Mesh(brokenBladeGeo, boneSteelMat);
-  swordBlade.castShadow = true;
-  bonfireSword.add(swordBlade);
+  const coiledBlade = new THREE.Mesh(brokenBladeGeo, boneSteelMat);
+  coiledBlade.castShadow = true;
+  bonfireSword.add(coiledBlade);
 
-  const swordGuard = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.28, 0.038, 0.056)),
+  const coiledGuard = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.28, 0.038, 0.054)),
     boneSteelMat
   );
-  swordGuard.position.y = 0.83;
-  swordGuard.rotation.z = 0.06;
-  swordGuard.castShadow = true;
-  bonfireSword.add(swordGuard);
+  coiledGuard.position.y = 0.81;
+  coiledGuard.rotation.z = 0.06;
+  coiledGuard.castShadow = true;
+  bonfireSword.add(coiledGuard);
 
-  const swordHilt = new THREE.Mesh(
+  const coiledHilt = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.024, 0.028, 0.22, 8)),
-    charredStoneMat
+    stoneMat
   );
-  swordHilt.position.y = 0.95;
-  bonfireSword.add(swordHilt);
+  coiledHilt.position.y = 0.93;
+  bonfireSword.add(coiledHilt);
 
-  const swordPommel = new THREE.Mesh(
+  const coiledPommel = new THREE.Mesh(
     trackGeo(new THREE.OctahedronGeometry(0.038, 0)),
     boneSteelMat
   );
-  swordPommel.position.y = 1.08;
-  bonfireSword.add(swordPommel);
+  coiledPommel.position.y = 1.06;
+  bonfireSword.add(coiledPommel);
 
-  // 動態火焰幾何體（內外層發光橘紅錐體群）
+  // 動態火焰幾何體
   const flameOuterMat = trackMat(
     new THREE.MeshBasicMaterial({
       color: 0xff5a1f,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.74,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
   );
   const flameInnerMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: 0xffcc4d,
+      color: 0xffd052,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.9,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
@@ -561,15 +1030,17 @@ export function createCampfireScene(
     };
   });
 
-  // 向上飄升的篝火火星粒子（Points）
-  const sparkTex = trackTex(createGlowParticleTexture('rgba(255, 244, 214, 1)', 'rgba(255, 115, 29, 0.85)'));
-  const sparkCount = 46;
+  // 火星粒子（Points）
+  const sparkTex = trackTex(
+    createGlowParticleTexture('rgba(255, 244, 214, 1)', 'rgba(255, 115, 29, 0.85)')
+  );
+  const sparkCount = 48;
   const sparkPositions = new Float32Array(sparkCount * 3);
   const sparks: EmberSpark[] = [];
 
   function resetSpark(s: EmberSpark, randomStartHeight = false): void {
     const ang = Math.random() * Math.PI * 2;
-    const rad = Math.random() * 0.28;
+    const rad = Math.random() * 0.26;
     s.x = Math.cos(ang) * rad;
     s.y = randomStartHeight ? 0.15 + Math.random() * 2.1 : 0.12 + Math.random() * 0.14;
     s.z = Math.sin(ang) * rad;
@@ -607,7 +1078,7 @@ export function createCampfireScene(
     new THREE.PointsMaterial({
       color: 0xffaa44,
       map: sparkTex,
-      size: 0.12,
+      size: 0.115,
       sizeAttenuation: true,
       transparent: true,
       opacity: 0.92,
@@ -617,16 +1088,19 @@ export function createCampfireScene(
   );
   const sparkPoints = new THREE.Points(sparkGeo, sparkMat);
   sparkPoints.frustumCulled = false;
+  sparkPoints.raycast = () => {};
   bonfireGroup.add(sparkPoints);
 
   // 飄浮月光微塵
-  const moonMoteTex = trackTex(createGlowParticleTexture('rgba(224, 242, 254, 1)', 'rgba(56, 189, 248, 0.55)'));
+  const moonMoteTex = trackTex(
+    createGlowParticleTexture('rgba(224, 242, 254, 1)', 'rgba(56, 189, 248, 0.55)')
+  );
   const moonMoteCount = 90;
   const moonMotePos = new Float32Array(moonMoteCount * 3);
   for (let i = 0; i < moonMoteCount; i++) {
-    moonMotePos[i * 3] = (Math.random() - 0.5) * 18;
-    moonMotePos[i * 3 + 1] = 0.35 + Math.random() * 4.8;
-    moonMotePos[i * 3 + 2] = (Math.random() - 0.5) * 18;
+    moonMotePos[i * 3] = (Math.random() - 0.5) * 16;
+    moonMotePos[i * 3 + 1] = 0.35 + Math.random() * 4.5;
+    moonMotePos[i * 3 + 2] = (Math.random() - 0.5) * 14;
   }
   const moonMoteGeo = trackGeo(new THREE.BufferGeometry());
   moonMoteGeo.setAttribute('position', new THREE.BufferAttribute(moonMotePos, 3));
@@ -634,9 +1108,9 @@ export function createCampfireScene(
     new THREE.PointsMaterial({
       color: 0xbae6fd,
       map: moonMoteTex,
-      size: 0.08,
+      size: 0.075,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.52,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
@@ -645,74 +1119,565 @@ export function createCampfireScene(
   addObj(moonMotes);
 
   // =========================================================================
-  // 4. 複用主角兔子模型並擺出「坐在草地上休息」的可愛姿態
+  // 5. 冒險者營地道具：青苔圓木長椅、對角木條補給箱、三角帆布小帳篷
   // =========================================================================
-  const rabbit = buildRabbitModel(scene, initialSkin);
+  const woodPlankTex = trackTex(createWoodPlankTexture());
+  const cratePlankMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: woodPlankTex,
+      roughness: 0.86,
+      metalness: 0.05,
+    })
+  );
+  const crateFrameMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b2618,
+      roughness: 0.88,
+      metalness: 0.06,
+    })
+  );
+  const logEndMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x6b4b34,
+      roughness: 0.88,
+      metalness: 0.02,
+    })
+  );
 
-  // 將兔子擺在篝火右側（面對火堆與鏡頭方向約 45 度角）
-  const RABBIT_POS = new THREE.Vector3(1.18, 0, 0.88);
-  rabbit.root.position.copy(RABBIT_POS);
-  rabbit.root.rotation.y = -1.08;
+  // 5a. 青苔圓木長椅（營火右側）
+  const logBenchGroup = addObj(new THREE.Group());
+  const LOG_POS = new THREE.Vector3(1.48, 0, 0.54);
+  logBenchGroup.position.copy(LOG_POS);
+  logBenchGroup.rotation.y = -0.52;
 
-  const REST_BODY_Y = -0.115;
-  rabbit.bodyPivot.position.y = REST_BODY_Y;
-  rabbit.bodyPivot.rotation.x = -0.05;
-  rabbit.contactShadow.scale.setScalar(1.12);
+  const benchRadius = 0.285;
+  const benchLen = 1.92;
+  const benchCylinder = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(benchRadius, benchRadius * 1.08, benchLen, 16)),
+    barkMat
+  );
+  benchCylinder.rotation.z = Math.PI / 2;
+  benchCylinder.position.y = 0.255;
+  benchCylinder.castShadow = true;
+  benchCylinder.receiveShadow = true;
+  logBenchGroup.add(benchCylinder);
 
-  // 雙腳向前伸展呈現坐姿
-  rabbit.footL.position.set(0.18, 0.175, 0.24);
-  rabbit.footL.rotation.set(-0.34, 0.26, 0.06);
-  rabbit.footR.position.set(-0.18, 0.175, 0.24);
-  rabbit.footR.rotation.set(-0.34, -0.26, -0.06);
+  // 圓木兩側木紋切面
+  const endCapGeo = trackGeo(new THREE.CircleGeometry(benchRadius * 0.96, 16));
+  const capL = new THREE.Mesh(endCapGeo, logEndMat);
+  capL.rotation.y = -Math.PI / 2;
+  capL.position.set(-benchLen * 0.5 - 0.004, 0.255, 0);
+  logBenchGroup.add(capL);
 
-  function applyRestingPoseForWeapon(weapon: WeaponType): void {
-    currentWeapon = weapon;
-    rabbit.setWeaponVisual(weapon);
+  const capR = new THREE.Mesh(endCapGeo, logEndMat);
+  capR.rotation.y = Math.PI / 2;
+  capR.position.set(benchLen * 0.5 + 0.004, 0.255, 0);
+  logBenchGroup.add(capR);
 
-    if (weapon === 'twinblades') {
-      rabbit.weaponPivot.position.set(-0.31, 0.49, 0.31);
-      rabbit.weaponPivot.rotation.set(0.42, -0.18, 0.34);
-
-      rabbit.leftHand.position.set(0.31, 0.49, 0.31);
-      rabbit.leftHand.rotation.set(0.42, 0.18, -0.34);
-
-      alignLimbCylinder(rabbit.rightArmMesh, rabbit.rightShoulderLocal, rabbit.weaponPivot.position);
-      _vecB
-        .copy(rabbit.leftShoulderLocal)
-        .lerp(rabbit.leftHand.position, 0.45)
-        .lerp(rabbit.leftElbowHint, 0.65);
-      alignLimbCylinder(rabbit.leftUpperArm, rabbit.leftShoulderLocal, _vecB);
-      alignLimbCylinder(rabbit.leftForearm, _vecB, rabbit.leftHand.position);
-    } else {
-      rabbit.weaponPivot.position.set(-0.32, 0.59, 0.33);
-      rabbit.weaponPivot.rotation.set(0.32, -0.24, 0.44);
-      rabbit.leftHand.rotation.set(0, 0, 0);
-
-      alignLimbCylinder(rabbit.rightArmMesh, rabbit.rightShoulderLocal, rabbit.weaponPivot.position);
-      rabbit.root.updateMatrixWorld(true);
-      rabbit.lowerGripAnchor.getWorldPosition(_vecA);
-      rabbit.bodyPivot.worldToLocal(_vecA);
-      rabbit.leftHand.position.copy(_vecA);
-
-      _vecB
-        .copy(rabbit.leftShoulderLocal)
-        .lerp(rabbit.leftHand.position, 0.45)
-        .lerp(rabbit.leftElbowHint, 0.72);
-      alignLimbCylinder(rabbit.leftUpperArm, rabbit.leftShoulderLocal, _vecB);
-      alignLimbCylinder(rabbit.leftForearm, _vecB, rabbit.leftHand.position);
-    }
+  // 長滿圓木頂部與側邊的翠綠色青苔層
+  const logMossGeo = trackGeo(new THREE.SphereGeometry(0.24, 12, 10));
+  const logMossSpots: Array<[number, number, number, number, number, number]> = [
+    [-0.64, 0.49, 0.04, 1.35, 0.28, 0.85],
+    [-0.36, 0.5, -0.05, 1.1, 0.24, 0.78],
+    [0.42, 0.48, 0.05, 1.25, 0.26, 0.82],
+    [0.72, 0.44, 0.02, 0.95, 0.24, 0.75],
+    [-0.18, 0.28, 0.23, 0.95, 0.42, 0.36],
+    [0.54, 0.26, 0.22, 0.85, 0.38, 0.34],
+  ];
+  for (let i = 0; i < logMossSpots.length; i++) {
+    const [mx, my, mz, sx, sy, sz] = logMossSpots[i];
+    const moss = new THREE.Mesh(logMossGeo, brightMossMat);
+    moss.position.set(mx, my, mz);
+    moss.scale.set(sx, sy, sz);
+    moss.castShadow = true;
+    moss.receiveShadow = true;
+    logBenchGroup.add(moss);
   }
 
-  applyRestingPoseForWeapon(currentWeapon);
+  // 5b. 冒險補給木箱（含外框條與對角斜撐木條）
+  const crateBoxGeo = trackGeo(new THREE.BoxGeometry(0.64, 0.64, 0.64));
+  const crateHBarGeo = trackGeo(new THREE.BoxGeometry(0.68, 0.075, 0.075));
+  const crateVBarGeo = trackGeo(new THREE.BoxGeometry(0.075, 0.66, 0.075));
+  const crateDiagGeo = trackGeo(new THREE.BoxGeometry(0.76, 0.065, 0.04));
+
+  function buildSupplyCrate(x: number, z: number, rotY: number, scale = 1): THREE.Group {
+    const grp = addObj(new THREE.Group());
+    grp.position.set(x, 0, z);
+    grp.rotation.y = rotY;
+    grp.scale.setScalar(scale);
+
+    const core = new THREE.Mesh(crateBoxGeo, cratePlankMat);
+    core.position.y = 0.32;
+    core.castShadow = true;
+    core.receiveShadow = true;
+    grp.add(core);
+
+    // 4 根立柱框條
+    const corners: Array<[number, number]> = [
+      [-0.31, -0.31],
+      [0.31, -0.31],
+      [-0.31, 0.31],
+      [0.31, 0.31],
+    ];
+    for (let i = 0; i < corners.length; i++) {
+      const [cx, cz] = corners[i];
+      const vBar = new THREE.Mesh(crateVBarGeo, crateFrameMat);
+      vBar.position.set(cx, 0.32, cz);
+      vBar.castShadow = true;
+      grp.add(vBar);
+    }
+
+    // 上下橫框與四面對角斜木條
+    for (let s = 0; s < 4; s++) {
+      const face = new THREE.Group();
+      face.rotation.y = (s * Math.PI) / 2;
+      face.position.y = 0.32;
+
+      const topBar = new THREE.Mesh(crateHBarGeo, crateFrameMat);
+      topBar.position.set(0, 0.295, 0.31);
+      face.add(topBar);
+
+      const botBar = new THREE.Mesh(crateHBarGeo, crateFrameMat);
+      botBar.position.set(0, -0.295, 0.31);
+      face.add(botBar);
+
+      const diag = new THREE.Mesh(crateDiagGeo, crateFrameMat);
+      diag.position.set(0, 0, 0.322);
+      diag.rotation.z = s % 2 === 0 ? Math.PI * 0.25 : -Math.PI * 0.25;
+      face.add(diag);
+
+      grp.add(face);
+    }
+
+    return grp;
+  }
+
+  buildSupplyCrate(-2.12, -0.18, 0.35, 1.0);
+  buildSupplyCrate(0.68, -0.82, -0.28, 0.88);
+  buildSupplyCrate(2.96, 0.14, 0.52, 0.92);
+
+  // 5c. 深軍綠色三角帆布小帳篷（兔子後方右側）
+  const tentTex = trackTex(createTentCanvasTexture());
+  const tentCanvasMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: tentTex,
+      roughness: 0.9,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    })
+  );
+  const tentDarkMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x070a0d,
+      roughness: 0.98,
+    })
+  );
+
+  const tentGroup = addObj(new THREE.Group());
+  tentGroup.position.set(2.42, 0, -0.95);
+  tentGroup.rotation.y = -0.68;
+
+  const tentW = 1.62;
+  const tentH = 1.32;
+  const tentL = 1.85;
+  const slopeLen = Math.hypot(tentW * 0.5, tentH);
+  const slopeAngle = Math.atan2(tentW * 0.5, tentH);
+
+  // 使用局部樞紐放置兩側斜頂帆布
+  const slopeHolderL = new THREE.Group();
+  slopeHolderL.position.set(0, tentH, 0);
+  slopeHolderL.rotation.z = slopeAngle;
+  const slopeMeshL = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.03, slopeLen, tentL)),
+    tentCanvasMat
+  );
+  slopeMeshL.position.set(0, -slopeLen * 0.5, 0);
+  slopeMeshL.castShadow = true;
+  slopeMeshL.receiveShadow = true;
+  slopeHolderL.add(slopeMeshL);
+  tentGroup.add(slopeHolderL);
+
+  const slopeHolderR = new THREE.Group();
+  slopeHolderR.position.set(0, tentH, 0);
+  slopeHolderR.rotation.z = -slopeAngle;
+  const slopeMeshR = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.03, slopeLen, tentL)),
+    tentCanvasMat
+  );
+  slopeMeshR.position.set(0, -slopeLen * 0.5, 0);
+  slopeMeshR.castShadow = true;
+  slopeMeshR.receiveShadow = true;
+  slopeHolderR.add(slopeMeshR);
+  tentGroup.add(slopeHolderR);
+
+  // 帳篷內部深暗陰影與後封布
+  const tentTriShape = new THREE.Shape();
+  tentTriShape.moveTo(-tentW * 0.48, 0);
+  tentTriShape.lineTo(tentW * 0.48, 0);
+  tentTriShape.lineTo(0, tentH - 0.03);
+  tentTriShape.closePath();
+  const tentInnerGeo = trackGeo(new THREE.ShapeGeometry(tentTriShape));
+
+  const tentBack = new THREE.Mesh(tentInnerGeo, tentCanvasMat);
+  tentBack.position.set(0, 0, -tentL * 0.48);
+  tentGroup.add(tentBack);
+
+  const tentInnerDark = new THREE.Mesh(tentInnerGeo, tentDarkMat);
+  tentInnerDark.position.set(0, 0, -tentL * 0.15);
+  tentInnerDark.scale.set(0.88, 0.88, 1);
+  tentGroup.add(tentInnerDark);
+
+  // 帳篷頂部橫樑與前後交叉木樁
+  const ridgePole = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.032, 0.032, tentL + 0.28, 8)),
+    crateFrameMat
+  );
+  ridgePole.rotation.x = Math.PI / 2;
+  ridgePole.position.set(0, tentH + 0.01, 0);
+  ridgePole.castShadow = true;
+  tentGroup.add(ridgePole);
+
+  const stakeGeo = trackGeo(new THREE.CylinderGeometry(0.025, 0.03, 1.62, 8));
+  const stakeEnds = [tentL * 0.49, -tentL * 0.49];
+  for (let i = 0; i < stakeEnds.length; i++) {
+    const zPos = stakeEnds[i];
+    const sL = new THREE.Mesh(stakeGeo, crateFrameMat);
+    sL.position.set(-0.34, 0.72, zPos);
+    sL.rotation.z = -0.52;
+    sL.castShadow = true;
+    tentGroup.add(sL);
+
+    const sR = new THREE.Mesh(stakeGeo, crateFrameMat);
+    sR.position.set(0.34, 0.72, zPos);
+    sR.rotation.z = 0.52;
+    sR.castShadow = true;
+    tentGroup.add(sR);
+  }
 
   // =========================================================================
-  // 5. 雙模式平滑鏡頭運鏡（主選單中遠景 vs 衣櫃正面特寫）
+  // 6. 發光青藍／青綠小蘑菇叢（左側木箱旁 + 右下角前景冷暖對比）
   // =========================================================================
-  const MENU_CAM_POS = new THREE.Vector3(2.45, 1.82, 4.15);
-  const MENU_LOOK_AT = new THREE.Vector3(1.38, 0.76, -0.28);
+  const mushroomCapMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x67e8f9,
+      emissive: 0x14b8a6,
+      emissiveIntensity: 2.35,
+      roughness: 0.25,
+      metalness: 0.05,
+    })
+  );
+  const mushroomStemMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xa5f3fc,
+      emissive: 0x0d9488,
+      emissiveIntensity: 1.15,
+      roughness: 0.45,
+      metalness: 0.02,
+    })
+  );
 
-  const WARDROBE_CAM_POS = new THREE.Vector3(-0.78, 0.96, 2.15);
-  const WARDROBE_LOOK_AT = new THREE.Vector3(1.16, 0.62, 0.86);
+  const mushroomCapProfile = [
+    new THREE.Vector2(0.0, 0.14),
+    new THREE.Vector2(0.08, 0.13),
+    new THREE.Vector2(0.18, 0.085),
+    new THREE.Vector2(0.24, 0.02),
+    new THREE.Vector2(0.22, -0.01),
+    new THREE.Vector2(0.04, 0.01),
+    new THREE.Vector2(0.0, 0.01),
+  ];
+  const mushroomCapGeo = trackGeo(new THREE.LatheGeometry(mushroomCapProfile, 16));
+  const mushroomStemGeo = trackGeo(new THREE.CylinderGeometry(0.032, 0.046, 0.24, 10));
+
+  interface MushroomClusterState {
+    group: THREE.Group;
+    baseScale: number;
+    jellyTimer: number;
+    light: THREE.PointLight | null;
+  }
+
+  const extraLights: THREE.PointLight[] = [];
+  const mushroomClusters: MushroomClusterState[] = [];
+  const mushroomHitGeo = trackGeo(new THREE.SphereGeometry(0.42, 8, 8));
+
+  function buildMushroomCluster(
+    x: number,
+    z: number,
+    scale = 1,
+    withLight = true
+  ): THREE.Group {
+    const grp = addObj(new THREE.Group());
+    grp.position.set(x, 0, z);
+    grp.scale.setScalar(scale);
+    grp.userData.interactType = 'mushroom' satisfies CampfireInteractType;
+
+    const hitProxy = new THREE.Mesh(mushroomHitGeo, hitProxyMat);
+    hitProxy.position.y = 0.22;
+    grp.add(hitProxy);
+
+    const specs: Array<{ dx: number; dz: number; h: number; capScale: number; tiltZ: number }> = [
+      { dx: 0, dz: 0, h: 1.18, capScale: 1.15, tiltZ: 0.05 },
+      { dx: -0.19, dz: 0.11, h: 0.76, capScale: 0.72, tiltZ: 0.16 },
+      { dx: 0.18, dz: 0.09, h: 0.68, capScale: 0.64, tiltZ: -0.14 },
+      { dx: 0.06, dz: -0.16, h: 0.54, capScale: 0.52, tiltZ: -0.08 },
+    ];
+
+    for (let i = 0; i < specs.length; i++) {
+      const m = specs[i];
+      const one = new THREE.Group();
+      one.position.set(m.dx, 0, m.dz);
+      one.rotation.z = m.tiltZ;
+
+      const stem = new THREE.Mesh(mushroomStemGeo, mushroomStemMat);
+      stem.scale.y = m.h;
+      stem.position.y = 0.12 * m.h;
+      one.add(stem);
+
+      const cap = new THREE.Mesh(mushroomCapGeo, mushroomCapMat);
+      cap.position.y = 0.22 * m.h;
+      cap.scale.setScalar(m.capScale);
+      one.add(cap);
+
+      grp.add(one);
+    }
+
+    let glow: THREE.PointLight | null = null;
+    if (withLight) {
+      glow = new THREE.PointLight(0x2dd4bf, 1.35, 3.6, 1.8);
+      glow.position.set(0, 0.36, 0);
+      grp.add(glow);
+      extraLights.push(glow);
+    }
+
+    mushroomClusters.push({
+      group: grp,
+      baseScale: scale,
+      jellyTimer: 0,
+      light: glow,
+    });
+
+    return grp;
+  }
+
+  buildMushroomCluster(-2.36, 0.96, 1.08, true);
+  buildMushroomCluster(2.44, 2.28, 1.16, true);
+  buildMushroomCluster(-3.45, -0.58, 0.72, false);
+
+  // =========================================================================
+  // 7. 坐在青苔圓木上的兔子主角 + 靠在圓木右側的發光武器（隨 setWeapon 切換）
+  // =========================================================================
+  const rabbit = buildRabbitModel(scene, initialSkin);
+  rabbit.root.userData.interactType = 'rabbit' satisfies CampfireInteractType;
+
+  const rabbitHitProxy = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.56, 8, 8)),
+    hitProxyMat
+  );
+  rabbitHitProxy.position.set(0, 0.52, 0.04);
+  rabbit.root.add(rabbitHitProxy);
+
+  // 兔子安靜地坐在圓木上休息，面向火堆與鏡頭左前方
+  const RABBIT_LOG_POS = new THREE.Vector3(1.38, 0.52, 0.59);
+  rabbit.root.position.copy(RABBIT_LOG_POS);
+  rabbit.root.rotation.y = -0.56;
+
+  // 讓身體貼合圓木頂端，雙腳微垂於圓木前緣
+  const REST_BODY_Y = -0.04;
+  rabbit.bodyPivot.position.y = REST_BODY_Y;
+  rabbit.bodyPivot.rotation.x = -0.03;
+  rabbit.contactShadow.visible = false;
+
+  rabbit.footL.position.set(0.16, 0.08, 0.25);
+  rabbit.footL.rotation.set(0.32, 0.18, 0.04);
+  rabbit.footR.position.set(-0.16, 0.08, 0.25);
+  rabbit.footR.rotation.set(0.32, -0.18, -0.04);
+
+  // 雙手自然放在膝前休息（隱藏手持武器，改以圓木旁的靠放武器展示）
+  rabbit.swordGroup.visible = false;
+  rabbit.twinBladeR.visible = false;
+  rabbit.twinBladeL.visible = false;
+
+  rabbit.weaponPivot.position.set(-0.24, 0.45, 0.26);
+  rabbit.weaponPivot.rotation.set(0.18, -0.12, 0.14);
+  alignLimbCylinder(rabbit.rightArmMesh, rabbit.rightShoulderLocal, rabbit.weaponPivot.position);
+
+  rabbit.leftHand.position.set(0.24, 0.45, 0.26);
+  rabbit.leftHand.rotation.set(0.18, 0.12, -0.14);
+  _vecB
+    .copy(rabbit.leftShoulderLocal)
+    .lerp(rabbit.leftHand.position, 0.45)
+    .lerp(rabbit.leftElbowHint, 0.65);
+  alignLimbCylinder(rabbit.leftUpperArm, rabbit.leftShoulderLocal, _vecB);
+  alignLimbCylinder(rabbit.leftForearm, _vecB, rabbit.leftHand.position);
+
+  // 圓木右側斜靠並插入泥土的發光武器展示組（大劍 / 雙刀）
+  const leaningWeaponRoot = addObj(new THREE.Group());
+  leaningWeaponRoot.position.set(2.06, 0, 0.88);
+  leaningWeaponRoot.rotation.set(0.15, -0.42, -0.32);
+
+  const darkWeaponMetalMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1e2532,
+      metalness: 0.9,
+      roughness: 0.25,
+    })
+  );
+  const weaponBladeSteelMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x2f3b4e,
+      metalness: 0.92,
+      roughness: 0.2,
+      emissive: 0x083344,
+      emissiveIntensity: 0.55,
+    })
+  );
+  const weaponRuneCyanMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x7dd3fc,
+      emissive: 0x06b6d4,
+      emissiveIntensity: 2.7,
+      roughness: 0.16,
+      metalness: 0.12,
+    })
+  );
+
+  // 大劍靠放模型（劍尖朝下插入土中，劍柄朝上）
+  const leaningGreatsword = new THREE.Group();
+  leaningWeaponRoot.add(leaningGreatsword);
+
+  const gsBladeShape = new THREE.Shape();
+  gsBladeShape.moveTo(0, 0);
+  gsBladeShape.lineTo(0.068, 0.24);
+  gsBladeShape.lineTo(0.095, 1.15);
+  gsBladeShape.lineTo(-0.095, 1.15);
+  gsBladeShape.lineTo(-0.068, 0.24);
+  gsBladeShape.closePath();
+
+  const gsBladeGeo = trackGeo(
+    new THREE.ExtrudeGeometry(gsBladeShape, {
+      depth: 0.024,
+      bevelEnabled: true,
+      bevelThickness: 0.01,
+      bevelSize: 0.01,
+      bevelSegments: 2,
+    })
+  );
+  gsBladeGeo.translate(0, 0, -0.012);
+
+  const gsBlade = new THREE.Mesh(gsBladeGeo, weaponBladeSteelMat);
+  gsBlade.position.y = -0.04;
+  gsBlade.castShadow = true;
+  leaningGreatsword.add(gsBlade);
+
+  const gsRuneStrip = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.028, 0.84, 0.048)),
+    weaponRuneCyanMat
+  );
+  gsRuneStrip.position.set(0, 0.62, 0);
+  leaningGreatsword.add(gsRuneStrip);
+
+  const gsGuard = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.44, 0.064, 0.092)),
+    darkWeaponMetalMat
+  );
+  gsGuard.position.y = 1.14;
+  gsGuard.castShadow = true;
+  leaningGreatsword.add(gsGuard);
+
+  const gsHilt = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.032, 0.035, 0.3, 10)),
+    crateFrameMat
+  );
+  gsHilt.position.y = 1.32;
+  leaningGreatsword.add(gsHilt);
+
+  const gsPommel = new THREE.Mesh(
+    trackGeo(new THREE.OctahedronGeometry(0.048, 0)),
+    darkWeaponMetalMat
+  );
+  gsPommel.position.y = 1.5;
+  leaningGreatsword.add(gsPommel);
+
+  // 月光雙刀靠放模型（雙刀微張交錯插於土中）
+  const leaningTwinblades = new THREE.Group();
+  leaningWeaponRoot.add(leaningTwinblades);
+
+  const twinLeanShape = new THREE.Shape();
+  twinLeanShape.moveTo(0, 0);
+  twinLeanShape.lineTo(0.055, 0.2);
+  twinLeanShape.quadraticCurveTo(0.085, 0.48, 0.046, 0.74);
+  twinLeanShape.lineTo(-0.036, 0.74);
+  twinLeanShape.quadraticCurveTo(-0.052, 0.42, 0, 0);
+  twinLeanShape.closePath();
+
+  const twinLeanGeo = trackGeo(
+    new THREE.ExtrudeGeometry(twinLeanShape, {
+      depth: 0.014,
+      bevelEnabled: true,
+      bevelThickness: 0.005,
+      bevelSize: 0.005,
+      bevelSegments: 2,
+    })
+  );
+  twinLeanGeo.translate(0, 0, -0.007);
+
+  for (let side = -1; side <= 1; side += 2) {
+    const dagger = new THREE.Group();
+    dagger.position.set(side * 0.11, -0.02, side * 0.04);
+    dagger.rotation.z = side * 0.18;
+    dagger.rotation.y = side * 0.22;
+
+    const dBlade = new THREE.Mesh(twinLeanGeo, weaponBladeSteelMat);
+    dBlade.castShadow = true;
+    dagger.add(dBlade);
+
+    const dEdge = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.02, 0.56, 0.03)),
+      weaponRuneCyanMat
+    );
+    dEdge.position.set(side * 0.026, 0.42, 0);
+    dagger.add(dEdge);
+
+    const dGuard = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.24, 0.042, 0.06)),
+      darkWeaponMetalMat
+    );
+    dGuard.position.y = 0.75;
+    dagger.add(dGuard);
+
+    const dHilt = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.022, 0.024, 0.2, 8)),
+      crateFrameMat
+    );
+    dHilt.position.y = 0.87;
+    dagger.add(dHilt);
+
+    leaningTwinblades.add(dagger);
+  }
+
+  // 武器旁微弱青藍符文光點與柔和點光
+  const weaponGlowLight = new THREE.PointLight(0x22d3ee, 1.35, 3.2, 1.8);
+  weaponGlowLight.position.set(0, 0.55, 0.15);
+  leaningWeaponRoot.add(weaponGlowLight);
+
+  function syncLeaningWeapon(weapon: WeaponType): void {
+    currentWeapon = weapon;
+    leaningGreatsword.visible = weapon === 'greatsword';
+    leaningTwinblades.visible = weapon === 'twinblades';
+    rabbit.swordGroup.visible = false;
+    rabbit.twinBladeR.visible = false;
+    rabbit.twinBladeL.visible = false;
+  }
+
+  syncLeaningWeapon(currentWeapon);
+
+  // =========================================================================
+  // 8. 雙模式平滑鏡頭運鏡（主選單庇護所全景 vs 衣櫃正面特寫）
+  // =========================================================================
+  const MENU_CAM_POS = new THREE.Vector3(0.42, 1.56, 5.15);
+  const MENU_LOOK_AT = new THREE.Vector3(0.55, 1.12, -0.45);
+
+  const WARDROBE_CAM_POS = new THREE.Vector3(0.18, 1.08, 2.38);
+  const WARDROBE_LOOK_AT = new THREE.Vector3(1.88, 0.82, 0.78);
 
   const currentCamPos = new THREE.Vector3().copy(
     cameraMode === 'wardrobe' ? WARDROBE_CAM_POS : MENU_CAM_POS
@@ -723,7 +1688,108 @@ export function createCampfireScene(
   camera.position.copy(currentCamPos);
   camera.lookAt(currentLookAt);
 
+  const interactTargets: THREE.Object3D[] = [
+    rabbit.root,
+    lanternPivot,
+    bonfireGroup,
+    ...mushroomClusters.map((c) => c.group),
+  ];
+
+  // 四大營地彩蛋物理動畫狀態
+  const RABBIT_HOP_DURATION = 0.64;
+  const MUSHROOM_JELLY_DURATION = 0.65;
+
   let elapsed = 0;
+  let rabbitHopTimer = 0;
+  let lanternAngleZ = 0;
+  let lanternVelZ = 0;
+  let lanternAngleX = 0;
+  let lanternVelX = 0;
+  let lanternChimeGlow = 0;
+  let fireBurstTimer = 0;
+  let fireBoostBlend = 0;
+  let mushroomGlowBoost = 0;
+
+  function resolveInteractHit(obj: THREE.Object3D | null): {
+    type: CampfireInteractType;
+    group: THREE.Object3D;
+  } | null {
+    let cur: THREE.Object3D | null = obj;
+    while (cur) {
+      const tag = cur.userData?.interactType as CampfireInteractType | undefined;
+      if (tag === 'rabbit' || tag === 'lantern' || tag === 'fire' || tag === 'mushroom') {
+        return { type: tag, group: cur };
+      }
+      cur = cur.parent;
+    }
+    return null;
+  }
+
+  function handleTap(
+    clientX: number,
+    clientY: number,
+    domElement: HTMLElement
+  ): CampfireInteractType | null {
+    const rect = domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+
+    _pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    _pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+    camera.updateMatrixWorld();
+    _raycaster.setFromCamera(_pointerNdc, camera);
+
+    const hits = _raycaster.intersectObjects(interactTargets, true);
+    if (hits.length === 0) return null;
+
+    let resolved: { type: CampfireInteractType; group: THREE.Object3D } | null = null;
+    for (let i = 0; i < hits.length; i++) {
+      const hitObj = hits[i].object;
+      if (!hitObj.visible) continue;
+      const candidate = resolveInteractHit(hitObj);
+      if (candidate) {
+        resolved = candidate;
+        break;
+      }
+    }
+
+    if (!resolved) return null;
+
+    soundManager.unlock();
+
+    switch (resolved.type) {
+      case 'rabbit': {
+        rabbitHopTimer = RABBIT_HOP_DURATION;
+        soundManager.playRabbitSqueak();
+        break;
+      }
+      case 'lantern': {
+        const dir = lanternAngleZ >= 0 ? -1 : 1;
+        lanternVelZ += dir * (3.4 + Math.random() * 0.7);
+        lanternVelX += (Math.random() - 0.5) * 2.2;
+        lanternChimeGlow = 1.0;
+        soundManager.playLanternChime();
+        break;
+      }
+      case 'fire': {
+        fireBurstTimer = 0.8;
+        soundManager.playFireCrack();
+        break;
+      }
+      case 'mushroom': {
+        mushroomGlowBoost = 1.0;
+        for (let i = 0; i < mushroomClusters.length; i++) {
+          if (mushroomClusters[i].group === resolved.group) {
+            mushroomClusters[i].jellyTimer = MUSHROOM_JELLY_DURATION;
+          }
+        }
+        soundManager.playMushroomBoing();
+        break;
+      }
+    }
+
+    return resolved.type;
+  }
 
   function setCameraMode(mode: CampfireCameraMode): void {
     cameraMode = mode;
@@ -734,7 +1800,7 @@ export function createCampfireScene(
   }
 
   function setWeapon(weapon: WeaponType): void {
-    applyRestingPoseForWeapon(weapon);
+    syncLeaningWeapon(weapon);
   }
 
   function resize(nextAspect: number): void {
@@ -748,68 +1814,174 @@ export function createCampfireScene(
     if (dt <= 0) return;
     elapsed += dt;
 
-    // 1. 篝火暖橘火光自然閃爍（正弦波疊加隨機噪點）
+    // 1. 篝火暖橘火光（含點擊瞬間爆發至 2.2 倍並於 0.8 秒後平滑回落）與提燈鐘擺阻尼物理
+    if (fireBurstTimer > 0) {
+      fireBurstTimer = Math.max(0, fireBurstTimer - dt);
+      fireBoostBlend = THREE.MathUtils.damp(fireBoostBlend, 1.0, 24, dt);
+    } else {
+      fireBoostBlend = THREE.MathUtils.damp(fireBoostBlend, 0.0, 4.4, dt);
+    }
+
+    const fireScaleBoost = 1 + fireBoostBlend * 1.2;
+    const fireLightBoost = 1 + fireBoostBlend * 1.2;
+
     const flickerWave =
       Math.sin(elapsed * 7.3) * 0.42 +
       Math.sin(elapsed * 16.9 + 1.1) * 0.22 +
       (Math.random() - 0.5) * 0.28;
-    fireLight.intensity = 4.3 + flickerWave;
+    fireLight.intensity = (4.6 + flickerWave) * fireLightBoost;
     fireLight.position.set(
       BONFIRE_POS.x + Math.sin(elapsed * 9.5) * 0.022,
-      0.68 + Math.sin(elapsed * 11.2) * 0.025,
+      0.65 + Math.sin(elapsed * 11.2) * 0.025 + fireBoostBlend * 0.18,
       BONFIRE_POS.z + Math.cos(elapsed * 8.4) * 0.022
     );
-    emberBedMat.emissiveIntensity = 2.4 + Math.sin(elapsed * 5.2) * 0.35;
+    emberBedMat.emissiveIntensity =
+      (2.4 + Math.sin(elapsed * 5.2) * 0.35) * (1 + fireBoostBlend * 0.9);
 
-    // 2. 動態火焰幾何體搖曳
+    // 懸掛提燈鐘擺阻尼物理
+    const pendulumStiffness = 22.0;
+    const pendulumDamping = 1.35;
+    const accelZ = -pendulumStiffness * lanternAngleZ - pendulumDamping * lanternVelZ;
+    const accelX = -pendulumStiffness * 0.85 * lanternAngleX - pendulumDamping * lanternVelX;
+    lanternVelZ += accelZ * dt;
+    lanternAngleZ = THREE.MathUtils.clamp(lanternAngleZ + lanternVelZ * dt, -0.68, 0.68);
+    lanternVelX += accelX * dt;
+    lanternAngleX = THREE.MathUtils.clamp(lanternAngleX + lanternVelX * dt, -0.48, 0.48);
+    lanternChimeGlow = THREE.MathUtils.damp(lanternChimeGlow, 0, 4.5, dt);
+
+    lanternPivot.rotation.z = Math.sin(elapsed * 1.45) * 0.055 + lanternAngleZ;
+    lanternPivot.rotation.x = Math.cos(elapsed * 1.1) * 0.035 + lanternAngleX;
+    lanternLight.intensity = 2.85 + Math.sin(elapsed * 4.6) * 0.24 + lanternChimeGlow * 1.4;
+    lanternGlowMat.emissiveIntensity = 3.25 + Math.sin(elapsed * 4.6) * 0.3 + lanternChimeGlow * 1.6;
+
+    // 青藍武器符文與蘑菇 Q 彈果凍震盪 + 瞬間閃亮衰減
+    const runePulse = Math.sin(elapsed * 2.4);
+    weaponRuneCyanMat.emissiveIntensity = 2.55 + runePulse * 0.45;
+    weaponGlowLight.intensity = 1.28 + runePulse * 0.22;
+
+    mushroomGlowBoost = THREE.MathUtils.damp(mushroomGlowBoost, 0, 5.0, dt);
+    mushroomCapMat.emissiveIntensity =
+      2.25 + Math.sin(elapsed * 1.8) * 0.25 + mushroomGlowBoost * 3.8;
+    mushroomStemMat.emissiveIntensity = 1.15 + mushroomGlowBoost * 2.1;
+
+    for (let i = 0; i < mushroomClusters.length; i++) {
+      const cluster = mushroomClusters[i];
+      if (cluster.jellyTimer > 0) {
+        cluster.jellyTimer = Math.max(0, cluster.jellyTimer - dt);
+        const p = 1 - cluster.jellyTimer / MUSHROOM_JELLY_DURATION;
+        const wobble = Math.sin(p * Math.PI * 5.0) * Math.pow(1 - p, 1.35) * 0.36;
+        const sy = cluster.baseScale * (1 + wobble);
+        const sxz = cluster.baseScale * (1 - wobble * 0.52);
+        cluster.group.scale.set(sxz, sy, sxz);
+      } else {
+        cluster.group.scale.setScalar(cluster.baseScale);
+      }
+      if (cluster.light) {
+        cluster.light.intensity = 1.35 + mushroomGlowBoost * 2.8;
+      }
+    }
+
+    // 2. 動態火焰幾何體搖曳與 2.2 倍縮放爆發
     for (let i = 0; i < flames.length; i++) {
       const f = flames[i];
       const pulse = Math.sin(elapsed * f.speed + f.phase);
       const sway = Math.cos(elapsed * (f.speed * 0.72) + f.phase);
       f.mesh.scale.set(
-        f.baseScaleX * (1 + sway * 0.09),
-        f.baseScaleY * (1 + pulse * 0.18),
-        f.baseScaleZ * (1 - sway * 0.09)
+        f.baseScaleX * (1 + sway * 0.09) * fireScaleBoost,
+        f.baseScaleY * (1 + pulse * 0.18) * fireScaleBoost,
+        f.baseScaleZ * (1 - sway * 0.09) * fireScaleBoost
       );
-      f.mesh.rotation.z = sway * 0.12;
-      f.mesh.rotation.x = pulse * 0.08;
+      f.mesh.rotation.z = sway * (0.12 + fireBoostBlend * 0.08);
+      f.mesh.rotation.x = pulse * (0.08 + fireBoostBlend * 0.06);
       f.mesh.position.x = f.baseX + sway * 0.015;
       f.mesh.position.z = f.baseZ + pulse * 0.015;
     }
 
-    // 3. 火星粒子上升漂移
+    // 3. 火星粒子上升漂移（撥旺篝火時加快上升速度）
+    const sparkSpeedBoost = 1 + fireBoostBlend * 2.2;
     for (let i = 0; i < sparkCount; i++) {
       const s = sparks[i];
-      s.life -= dt;
+      s.life -= dt * (1 + fireBoostBlend * 0.45);
       if (s.life <= 0) {
         resetSpark(s, false);
       } else {
-        const swirl = elapsed * 2.4 + s.swirlPhase;
-        s.x += (s.vx + Math.cos(swirl) * 0.22) * dt;
-        s.y += s.vy * dt;
-        s.z += (s.vz + Math.sin(swirl) * 0.22) * dt;
+        const swirl = elapsed * (2.4 + fireBoostBlend * 1.8) + s.swirlPhase;
+        s.x += (s.vx + Math.cos(swirl) * 0.22) * (1 + fireBoostBlend * 0.6) * dt;
+        s.y += s.vy * sparkSpeedBoost * dt;
+        s.z += (s.vz + Math.sin(swirl) * 0.22) * (1 + fireBoostBlend * 0.6) * dt;
       }
       sparkAttr.setXYZ(i, s.x, s.y, s.z);
     }
     sparkAttr.needsUpdate = true;
-    sparkMat.opacity = 0.82 + Math.sin(elapsed * 6.5) * 0.12;
+    sparkMat.size = 0.115 * (1 + fireBoostBlend * 0.35);
+    sparkMat.opacity = Math.min(1, 0.82 + Math.sin(elapsed * 6.5) * 0.12 + fireBoostBlend * 0.15);
 
     // 4. 月光微塵緩慢旋轉
-    moonMotes.rotation.y = elapsed * 0.03;
-    moonMotes.position.y = Math.sin(elapsed * 0.55) * 0.14;
+    moonMotes.rotation.y = elapsed * 0.025;
+    moonMotes.position.y = Math.sin(elapsed * 0.55) * 0.12;
 
-    // 5. 兔子坐姿呼吸、耳朵柔和微動與披風夜風擺動
-    rabbit.bodyPivot.position.y = REST_BODY_Y + Math.sin(elapsed * 1.75) * 0.012;
-    rabbit.headPivot.rotation.x = 0.05 + Math.sin(elapsed * 1.35) * 0.025;
-    rabbit.headPivot.rotation.y = Math.sin(elapsed * 0.68) * 0.055;
-    rabbit.earL.rotation.x = -0.08 + Math.sin(elapsed * 1.75 - 0.5) * 0.045;
-    rabbit.earR.rotation.x = -0.08 + Math.sin(elapsed * 1.75 - 0.85) * 0.045;
-    rabbit.earL.rotation.z = -0.14 + Math.cos(elapsed * 1.2) * 0.025;
-    rabbit.earR.rotation.z = 0.14 - Math.cos(elapsed * 1.2) * 0.025;
-    rabbit.cape.rotation.x = 0.34 + Math.sin(elapsed * 2.2) * 0.028;
+    // 5. 坐在圓木上的兔子：柔和呼吸起伏 + 點擊開心小跳躍（Squash 擠壓彈性 + 長耳擺動）
+    const breath = Math.sin(elapsed * 1.85);
+    const drowsyCycle = Math.pow(Math.max(0, Math.sin(elapsed * 0.62)), 3);
+    const nodSnap = Math.sin(elapsed * 2.8) * 0.018;
+
+    let hopY = 0;
+    let targetScaleY = 1;
+    let targetScaleXZ = 1;
+    let earFlopX = 0;
+    let earFlopZ = 0;
+    let happyHeadTilt = 0;
+
+    if (rabbitHopTimer > 0) {
+      rabbitHopTimer = Math.max(0, rabbitHopTimer - dt);
+      const p = 1 - rabbitHopTimer / RABBIT_HOP_DURATION;
+
+      if (p < 0.14) {
+        const t = p / 0.14;
+        const dip = Math.sin(t * Math.PI * 0.5);
+        hopY = -0.028 * dip;
+        targetScaleY = 1 - 0.16 * dip;
+        targetScaleXZ = 1 + 0.11 * dip;
+      } else if (p < 0.68) {
+        const t = (p - 0.14) / 0.54;
+        const arc = Math.sin(t * Math.PI);
+        hopY = arc * 0.34;
+        targetScaleY = 1 + 0.14 * arc;
+        targetScaleXZ = 1 - 0.08 * arc;
+      } else {
+        const t = (p - 0.68) / 0.32;
+        const landBounce = Math.sin(t * Math.PI * 2.2) * (1 - t);
+        hopY = Math.max(0, landBounce * 0.045);
+        targetScaleY = 1 - Math.sin(t * Math.PI) * (1 - t) * 0.22 + landBounce * 0.08;
+        targetScaleXZ = 1 + Math.sin(t * Math.PI) * (1 - t) * 0.15 - landBounce * 0.05;
+      }
+
+      const earOsc = Math.sin(p * Math.PI * 4.5) * (1 - p);
+      earFlopX = earOsc * 0.44;
+      earFlopZ = Math.cos(p * Math.PI * 3.5) * (1 - p) * 0.24;
+      happyHeadTilt = -0.18 * Math.sin(p * Math.PI);
+    }
+
+    const scaleBlend = 1 - Math.exp(-20 * dt);
+    rabbit.bodyPivot.scale.y = THREE.MathUtils.lerp(rabbit.bodyPivot.scale.y, targetScaleY, scaleBlend);
+    rabbit.bodyPivot.scale.x = THREE.MathUtils.lerp(rabbit.bodyPivot.scale.x, targetScaleXZ, scaleBlend);
+    rabbit.bodyPivot.scale.z = THREE.MathUtils.lerp(rabbit.bodyPivot.scale.z, targetScaleXZ, scaleBlend);
+
+    rabbit.bodyPivot.position.y = REST_BODY_Y + breath * 0.012 + hopY;
+    rabbit.headPivot.rotation.x = 0.04 + drowsyCycle * 0.14 + nodSnap + happyHeadTilt;
+    rabbit.headPivot.rotation.y = Math.sin(elapsed * 0.52) * 0.045;
+    rabbit.headPivot.rotation.z = Math.sin(elapsed * 0.62 + 0.8) * 0.035 + earFlopZ * 0.25;
+
+    rabbit.earL.rotation.x =
+      -0.08 + drowsyCycle * 0.09 + Math.sin(elapsed * 1.85 - 0.5) * 0.038 + earFlopX;
+    rabbit.earR.rotation.x =
+      -0.08 + drowsyCycle * 0.09 + Math.sin(elapsed * 1.85 - 0.85) * 0.038 - earFlopX * 0.65;
+    rabbit.earL.rotation.z = -0.14 + Math.cos(elapsed * 1.2) * 0.022 - Math.abs(earFlopZ);
+    rabbit.earR.rotation.z = 0.14 - Math.cos(elapsed * 1.2) * 0.022 + Math.abs(earFlopZ);
+    rabbit.cape.rotation.x = 0.28 + Math.sin(elapsed * 2.1) * 0.022 + hopY * 0.55;
     rabbit.updateVisuals(elapsed);
 
-    // 6. 雙模式鏡頭平滑插值（Lerp）
+    // 6. 雙模式鏡頭平滑插值
     const targetCamPos = cameraMode === 'wardrobe' ? WARDROBE_CAM_POS : MENU_CAM_POS;
     const targetLookAt = cameraMode === 'wardrobe' ? WARDROBE_LOOK_AT : MENU_LOOK_AT;
     const camBlend = 1 - Math.exp(-4.6 * dt);
@@ -848,6 +2020,12 @@ export function createCampfireScene(
     hemiLight.dispose();
     ambientLight.dispose();
     fireLight.dispose();
+    lanternLight.dispose();
+    weaponGlowLight.dispose();
+    for (let i = 0; i < extraLights.length; i++) {
+      extraLights[i].dispose();
+    }
+    extraLights.length = 0;
   }
 
   return {
@@ -856,6 +2034,7 @@ export function createCampfireScene(
     setCameraMode,
     setSkin,
     setWeapon,
+    handleTap,
     update,
     resize,
     dispose,
