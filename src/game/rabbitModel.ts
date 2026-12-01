@@ -376,10 +376,54 @@ interface OrbitingRuneConfig {
 
 export type WeaponType = 'greatsword' | 'twinblades';
 
+export type SkinId = 'moonlight_knight' | 'shadow_assassin';
+
+export interface SkinConfig {
+  id: SkinId;
+  name: string;
+  furColor: number;
+  innerEarColor: number;
+  eyeColor: number;
+  eyeEmissive: number;
+  cloakColor: number;
+  trimColor: number;
+  armorColor: number;
+  headgear: 'knight_helm' | 'shadow_hood';
+}
+
+export const SKIN_CONFIGS: Record<SkinId, SkinConfig> = {
+  moonlight_knight: {
+    id: 'moonlight_knight',
+    name: '月光騎士',
+    furColor: 0xe8eaf0,
+    innerEarColor: 0xf4aec2,
+    eyeColor: 0x090b10,
+    eyeEmissive: 0x000000,
+    cloakColor: 0x451238,
+    trimColor: 0xcf9e3e,
+    armorColor: 0x566070,
+    headgear: 'knight_helm',
+  },
+  shadow_assassin: {
+    id: 'shadow_assassin',
+    name: '暗影黑兔',
+    furColor: 0x1c1e26,
+    innerEarColor: 0x4c1d24,
+    eyeColor: 0xef4444,
+    eyeEmissive: 0xdc2626,
+    cloakColor: 0x0f1117,
+    trimColor: 0xfacc15,
+    armorColor: 0x262936,
+    headgear: 'shadow_hood',
+  },
+};
+
 export interface RabbitModelRefs {
   root: THREE.Group;
   bodyPivot: THREE.Group;
   headPivot: THREE.Group;
+  headSocket: THREE.Group;
+  backSocket: THREE.Group;
   earL: THREE.Group;
   earR: THREE.Group;
   footL: THREE.Mesh;
@@ -408,14 +452,19 @@ export interface RabbitModelRefs {
   slamRing: THREE.Mesh;
   slamRingMat: THREE.MeshBasicMaterial;
   setWeaponVisual: (weapon: WeaponType) => void;
+  applySkin: (skinId: SkinId) => void;
+  getCurrentSkin: () => SkinId;
   updateVisuals: (elapsed: number) => void;
   dispose: () => void;
 }
 
 /**
- * 純程式碼建構《月蝕之刃：絨毛騎士》黑暗奇幻 Q 版戰損騎士兔子角色、黑暗符文大劍與月光雙刀
+ * 純程式碼建構《月蝕之刃：絨毛騎士》黑暗奇幻 Q 版戰損騎士兔子角色、黑暗符文大劍、月光雙刀與可切換造型系統
  */
-export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
+export function buildRabbitModel(
+  scene: THREE.Scene,
+  initialSkin: SkinId = 'moonlight_knight'
+): RabbitModelRefs {
   const root = new THREE.Group();
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
@@ -446,6 +495,8 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
   const metalBumpTex = trackTex(createWeatheredMetalBumpTexture());
   const sparkleTex = trackTex(createRuneSparkleTexture());
 
+  const furRimColorUniform = { value: new THREE.Color(0.56, 0.86, 1.0) };
+
   const furMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: 0xe8eaf0,
@@ -459,18 +510,21 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
       sheenColor: new THREE.Color(0xcffafe),
     })
   );
-  furMat.customProgramCacheKey = () => 'rabbit_fur_moon_fresnel_v1';
+  furMat.customProgramCacheKey = () => 'rabbit_fur_moon_fresnel_v2';
   furMat.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <emissivemap_fragment>',
-      `
+    shader.uniforms.uFurRimColor = furRimColorUniform;
+    shader.fragmentShader =
+      'uniform vec3 uFurRimColor;\n' +
+      shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        `
       #include <emissivemap_fragment>
       vec3 furViewDir = normalize( vViewPosition );
       float furRimDot = 1.0 - clamp( dot( normal, furViewDir ), 0.0, 1.0 );
       float furRim = pow( furRimDot, 2.75 );
-      totalEmissiveRadiance += vec3( 0.56, 0.86, 1.0 ) * furRim * 0.44;
+      totalEmissiveRadiance += uFurRimColor * furRim * 0.44;
       `
-    );
+      );
   };
 
   const innerEarMat = trackMat(
@@ -787,7 +841,10 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
   makeHipTasset(1);
   makeHipTasset(-1);
 
-  // 短版騎士肩披風（Shoulder Cape：僅覆蓋上背並微向後飄起，下緣停在腰帶上方，完整露出圓尾巴）
+  // 預留上背部配件插槽（backSocket）：掛載短版騎士肩披風與肩部領帶
+  const backSocket = new THREE.Group();
+  bodyPivot.add(backSocket);
+
   const cloakShoulderWrap = new THREE.Mesh(
     trackGeo(new THREE.TorusGeometry(0.222, 0.024, 12, 28)),
     cloakVelvetMat
@@ -796,7 +853,7 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
   cloakShoulderWrap.position.set(0, 0.57, -0.015);
   cloakShoulderWrap.scale.set(1.02, 0.94, 0.8);
   cloakShoulderWrap.castShadow = true;
-  bodyPivot.add(cloakShoulderWrap);
+  backSocket.add(cloakShoulderWrap);
 
   const cape = new THREE.Mesh(
     trackGeo(createCurvedCapeGeometry(0.35, 0.52, 0.22)),
@@ -805,7 +862,7 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
   cape.position.set(0, 0.585, -0.205);
   cape.rotation.x = 0.32;
   cape.castShadow = true;
-  bodyPivot.add(cape);
+  backSocket.add(cape);
 
   const capeTrim = new THREE.Mesh(
     trackGeo(createCapeTrimGeometry(0.35, 0.52, 0.22)),
@@ -864,10 +921,17 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
   head.receiveShadow = true;
   headPivot.add(head);
 
-  // 戰損迷你騎士半盔（向後微傾覆蓋額頭以上與後腦勺，完整露出豆豆眼、腮紅與下半張臉）
+  // 預留頭頂配件插槽（headSocket）：掛載騎士半盔或暗影兜帽飾品
+  const headSocket = new THREE.Group();
+  headPivot.add(headSocket);
+
+  // [配件 A] 戰損迷你騎士半盔組（knight_helm）
+  const helmAssembly = new THREE.Group();
+  headSocket.add(helmAssembly);
+
   const helmetGroup = new THREE.Group();
   helmetGroup.rotation.x = -0.26;
-  headPivot.add(helmetGroup);
+  helmAssembly.add(helmetGroup);
 
   const helmetDome = new THREE.Mesh(
     trackGeo(createBattleWornHelmetGeometry(0.388)),
@@ -965,12 +1029,12 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
   const earSocketGeo = trackGeo(new THREE.TorusGeometry(0.06, 0.015, 10, 24));
   const earSocketRimGeo = trackGeo(new THREE.TorusGeometry(0.062, 0.008, 8, 24));
 
-  function makeEarSocket(side: number): void {
+  function makeEarSocket(side: number, parent: THREE.Group, ringMat: THREE.Material): void {
     const socket = new THREE.Group();
     socket.position.set(side * 0.175, 0.308, -0.015);
     socket.rotation.set(Math.PI * 0.48, side * 0.14, side * 0.21);
 
-    const ring = new THREE.Mesh(earSocketGeo, knightSilverMat);
+    const ring = new THREE.Mesh(earSocketGeo, ringMat);
     ring.scale.set(1.06, 0.72, 1.0);
     ring.castShadow = true;
     socket.add(ring);
@@ -980,11 +1044,71 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
     goldAccent.scale.set(1.08, 0.74, 1.0);
     socket.add(goldAccent);
 
-    headPivot.add(socket);
+    parent.add(socket);
   }
 
-  makeEarSocket(1);
-  makeEarSocket(-1);
+  makeEarSocket(1, helmAssembly, knightSilverMat);
+  makeEarSocket(-1, helmAssembly, knightSilverMat);
+
+  // [配件 B] 暗影兜帽飾品組（shadow_hood：覆蓋頭頂與後腦勺，保留豆豆眼與腮紅）
+  const shadowHoodGroup = new THREE.Group();
+  shadowHoodGroup.visible = false;
+  headSocket.add(shadowHoodGroup);
+
+  const hoodTilt = new THREE.Group();
+  hoodTilt.rotation.x = -0.24;
+  shadowHoodGroup.add(hoodTilt);
+
+  const hoodShell = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.396, 36, 22, 0, Math.PI * 2, 0, Math.PI * 0.58)),
+    cloakVelvetMat
+  );
+  hoodShell.scale.set(1.18, 0.94, 1.05);
+  hoodShell.castShadow = true;
+  hoodShell.receiveShadow = true;
+  hoodTilt.add(hoodShell);
+
+  const hoodGoldBrim = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.396, 0.013, 10, 42)),
+    darkGoldMat
+  );
+  hoodGoldBrim.rotation.x = Math.PI * 0.5;
+  hoodGoldBrim.position.y = -0.025;
+  hoodGoldBrim.scale.set(1.18, 1.05, 1);
+  hoodTilt.add(hoodGoldBrim);
+
+  // 兜帽前額尖角兜簷
+  const hoodBrowPeak = new THREE.Mesh(
+    trackGeo(new THREE.ConeGeometry(0.088, 0.16, 12)),
+    cloakVelvetMat
+  );
+  hoodBrowPeak.position.set(0, 0.055, 0.41);
+  hoodBrowPeak.rotation.x = Math.PI * 0.62;
+  hoodBrowPeak.scale.set(1.1, 1.0, 0.55);
+  hoodTilt.add(hoodBrowPeak);
+
+  // 兜帽後方尖尾垂墜
+  const hoodRearTail = new THREE.Mesh(
+    trackGeo(new THREE.ConeGeometry(0.22, 0.34, 16)),
+    cloakVelvetMat
+  );
+  hoodRearTail.position.set(0, 0.015, -0.39);
+  hoodRearTail.rotation.x = -Math.PI * 0.68;
+  hoodRearTail.scale.set(1.12, 1.0, 0.52);
+  hoodRearTail.castShadow = true;
+  hoodTilt.add(hoodRearTail);
+
+  // 兜帽前額暗金發光魔紋寶石
+  const hoodForeheadGem = new THREE.Mesh(
+    trackGeo(new THREE.OctahedronGeometry(0.032, 0)),
+    moonCoreGlowMat
+  );
+  hoodForeheadGem.position.set(0, 0.12, 0.39);
+  hoodForeheadGem.scale.set(0.8, 1.25, 0.5);
+  hoodTilt.add(hoodForeheadGem);
+
+  makeEarSocket(1, shadowHoodGroup, cloakVelvetMat);
+  makeEarSocket(-1, shadowHoodGroup, cloakVelvetMat);
 
   // 小巧粉嫩兔鼻（保留原本可愛表情）
   const nose = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.028, 14, 12)), noseMat);
@@ -1563,6 +1687,45 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
   alignLimbCylinder(leftUpperArm, leftShoulderLocal, _vec3B);
   alignLimbCylinder(leftForearm, _vec3B, leftHand.position);
 
+  let currentSkin: SkinId = initialSkin;
+
+  function applySkin(skinId: SkinId): void {
+    const cfg = SKIN_CONFIGS[skinId];
+    currentSkin = cfg.id;
+
+    furMat.color.setHex(cfg.furColor);
+    innerEarMat.color.setHex(cfg.innerEarColor);
+
+    beanEyeMat.color.setHex(cfg.eyeColor);
+    beanEyeMat.emissive.setHex(cfg.eyeEmissive);
+    beanEyeMat.emissiveIntensity = cfg.eyeEmissive === 0 ? 0.0 : 1.9;
+
+    cloakVelvetMat.color.setHex(cfg.cloakColor);
+    darkGoldMat.color.setHex(cfg.trimColor);
+    knightSilverMat.color.setHex(cfg.armorColor);
+    knightHelmMat.color.setHex(cfg.armorColor).multiplyScalar(0.72);
+
+    const isShadow = cfg.id === 'shadow_assassin';
+    furMat.sheenColor.setHex(isShadow ? 0x6b21a8 : 0xcffafe);
+    furRimColorUniform.value.setRGB(
+      isShadow ? 0.68 : 0.56,
+      isShadow ? 0.34 : 0.86,
+      isShadow ? 0.96 : 1.0
+    );
+    cloakVelvetMat.sheenColor.setHex(isShadow ? 0xfacc15 : 0xa855f7);
+    blushMat.color.setHex(isShadow ? 0x881337 : 0xf89fb7);
+    noseMat.color.setHex(isShadow ? 0xbe123c : 0xf472b6);
+    leatherBeltMat.color.setHex(isShadow ? 0x1c1715 : 0x472a1c);
+    moonCoreGlowMat.color.setHex(isShadow ? 0xfca5a5 : 0x7dd3fc);
+    moonCoreGlowMat.emissive.setHex(isShadow ? 0xef4444 : 0x0ea5e9);
+
+    const useHelm = cfg.headgear === 'knight_helm';
+    helmAssembly.visible = useHelm;
+    shadowHoodGroup.visible = !useHelm;
+  }
+
+  applySkin(initialSkin);
+
   function dispose(): void {
     scene.remove(root);
     scene.remove(slamRing);
@@ -1581,6 +1744,8 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
     root,
     bodyPivot,
     headPivot,
+    headSocket,
+    backSocket,
     earL,
     earR,
     footL,
@@ -1609,6 +1774,8 @@ export function buildRabbitModel(scene: THREE.Scene): RabbitModelRefs {
     slamRing,
     slamRingMat,
     setWeaponVisual,
+    applySkin,
+    getCurrentSkin: () => currentSkin,
     updateVisuals,
     dispose,
   };

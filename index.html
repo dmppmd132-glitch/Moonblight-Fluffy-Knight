@@ -226,6 +226,12 @@
         background: rgba(30, 41, 59, 0.85);
       }
 
+      .hud-icon-btn.shadow-mode {
+        border-color: rgba(250, 204, 21, 0.65);
+        background: rgba(15, 17, 23, 0.86);
+        color: #fde047;
+      }
+
       .hud-icon-btn svg {
         width: 15px;
         height: 15px;
@@ -696,6 +702,10 @@
           />
         </svg>
         <span id="audio-label">音效</span>
+      </button>
+      <button type="button" class="hud-icon-btn" id="btn-switch-skin" aria-label="切換造型">
+        <span aria-hidden="true">🎭</span>
+        <span id="skin-label">換裝</span>
       </button>
       <button type="button" class="hud-icon-btn" id="btn-pwa-install" style="display: none;">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

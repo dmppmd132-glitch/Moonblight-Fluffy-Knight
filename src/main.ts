@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { createPlayer, type WeaponType } from './game/player';
+import { createPlayer, type SkinId, type WeaponType } from './game/player';
 import { soundManager } from './game/sound';
 import { createWorld } from './game/world';
 import './pwa';
@@ -573,6 +573,25 @@ btnAudio.addEventListener('click', () => {
   audioLabel.textContent = nextMuted ? '靜音' : '音效';
   audioWave.style.opacity = nextMuted ? '0.18' : '1';
   audioMuteLine.style.display = nextMuted ? 'block' : 'none';
+});
+
+let skinId: SkinId = 'moonlight_knight';
+const btnSwitchSkin = document.getElementById('btn-switch-skin') as HTMLElement;
+const skinLabel = document.getElementById('skin-label') as HTMLElement;
+
+btnSwitchSkin.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  soundManager.unlock();
+  const nextSkin: SkinId =
+    skinId === 'moonlight_knight' ? 'shadow_assassin' : 'moonlight_knight';
+  skinId = nextSkin;
+  player.setSkin(nextSkin);
+  const isShadow = nextSkin === 'shadow_assassin';
+  btnSwitchSkin.classList.toggle('shadow-mode', isShadow);
+  skinLabel.textContent = isShadow ? '暗影黑兔' : '月光白兔';
+  const pos = player.mesh.position;
+  spawnBurst(pos.x, 0.9, pos.z, isShadow ? 0xfacc15 : 0x38bdf8, 10, 3.6, 0.32);
 });
 
 const helpModal = document.getElementById('help-modal') as HTMLElement;

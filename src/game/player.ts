@@ -1,8 +1,13 @@
 import * as THREE from 'three';
-import { alignLimbCylinder, buildRabbitModel, type WeaponType } from './rabbitModel';
+import {
+  alignLimbCylinder,
+  buildRabbitModel,
+  type SkinId,
+  type WeaponType,
+} from './rabbitModel';
 import { soundManager } from './sound';
 
-export type { WeaponType };
+export type { SkinId, WeaponType };
 
 export interface MoveInput {
   /** 水平輸入 (-1 = 左, +1 = 右) */
@@ -47,6 +52,8 @@ export interface PlayerController {
   switchWeapon: () => WeaponType;
   /** 取得目前裝備的武器類型 */
   getCurrentWeapon: () => WeaponType;
+  /** 即時切換角色外觀造型（月光騎士／暗影黑兔） */
+  setSkin: (skinId: SkinId) => void;
   /** 每幀更新移動、物理、雙手共握／雙刀姿態與連擊動畫 */
   update: (delta: number, moveInput: MoveInput, cameraYaw: number) => void;
   /** 取得當前揮劍的判定範圍與劍刃世界座標 */
@@ -116,6 +123,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     slamRing,
     slamRingMat,
     setWeaponVisual,
+    applySkin,
     updateVisuals,
     dispose,
   } = buildRabbitModel(scene);
@@ -1216,6 +1224,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     triggerJump,
     switchWeapon,
     getCurrentWeapon,
+    setSkin: (skinId: SkinId) => applySkin(skinId),
     update,
     getSwordHitbox,
     isInvulnerable: () => state.invulnTimer > 0,
