@@ -116,6 +116,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     slamRing,
     slamRingMat,
     setWeaponVisual,
+    updateVisuals,
     dispose,
   } = buildRabbitModel(scene);
 
@@ -1162,6 +1163,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     earL.rotation.x = state.earPitch * 0.94;
     earR.rotation.z = 0.14 + state.earRoll;
     earL.rotation.z = -0.14 + state.earRoll;
+
+    updateVisuals(elapsed);
   }
 
   function getSwordHitbox(): SwordHitbox {
