@@ -1,10 +1,19 @@
+import React from 'react';
+import { createRoot } from 'react-dom/client';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { createEnemyManager } from './game/enemies';
-import { createPlayer, type SkinId, type WeaponType } from './game/player';
+import { CampfireMenu } from './components/CampfireMenu';
+import {
+  createCampfireScene,
+  type CampfireCameraMode,
+  type CampfireSceneController,
+} from './game/campfireScene';
+import { createEnemyManager, type EnemyManager } from './game/enemies';
+import { createPlayer, type PlayerController, type SkinId, type WeaponType } from './game/player';
 import { saveManager, SKIN_PRICES } from './game/saveData';
 import { soundManager } from './game/sound';
-import { createWorld } from './game/world';
+import { createWorld, type WorldController } from './game/world';
+import './index.css';
 import './pwa';
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
@@ -104,29 +113,30 @@ renderer.domElement.addEventListener('webglcontextrestored', () => {
 });
 
 // =========================================================================
-// 4. 場景初始化、環境反射與獨立場景模組 (./game/world)
+// 4. 階段狀態管理（篝火營地主選單 vs 戰鬥關卡）與共用環境反射貼圖
 // =========================================================================
-const scene = new THREE.Scene();
+type GamePhase = 'campfire' | 'combat';
+
+interface CombatSession {
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  world: WorldController;
+  player: PlayerController;
+  enemyManager: EnemyManager;
+}
 
 const pmremGenerator = new THREE.PMREMGenerator(renderer);
-scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.36;
+const envTexture = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
 pmremGenerator.dispose();
 
-const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.1, 140);
-const world = createWorld(scene);
-
-// =========================================================================
-// 6. 載入獨立主角模組 (./game/player)、存檔造型與怪物管理器 (./game/enemies)
-// =========================================================================
-const player = createPlayer(scene);
 let saveData = saveManager.load();
-player.setSkin(saveData.equippedSkin);
+let gamePhase: GamePhase = 'campfire';
+let menuMode: CampfireCameraMode = 'menu';
+let selectedWeapon: WeaponType = 'greatsword';
+let campfire: CampfireSceneController | null = null;
+let combatSession: CombatSession | null = null;
 
-const enemyManager = createEnemyManager(scene, {
-  camera,
-  obstacles: world.getObstacles(),
-});
+const campfireMenuRoot = createRoot(document.getElementById('campfire-menu-root') as HTMLElement);
 
 // =========================================================================
 // 7. 粒子特效系統
@@ -152,6 +162,9 @@ function spawnBurst(
   speed = 5.5,
   life = 0.45
 ): void {
+  const activeScene = combatSession?.scene;
+  if (!activeScene) return;
+
   for (let i = 0; i < count; i++) {
     const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 1 });
     const mesh = new THREE.Mesh(particleGeo, mat);
@@ -159,7 +172,7 @@ function spawnBurst(
     const theta = Math.random() * Math.PI * 2;
     const up = 0.35 + Math.random() * 0.9;
     const spd = speed * (0.45 + Math.random() * 0.75);
-    scene.add(mesh);
+    activeScene.add(mesh);
     particles.push({
       mesh,
       vx: Math.cos(theta) * spd,
@@ -172,12 +185,22 @@ function spawnBurst(
   }
 }
 
+function clearBurstParticles(): void {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.mesh.parent?.remove(p.mesh);
+    p.mesh.material.dispose();
+  }
+  particles.length = 0;
+}
+
 function updateParticles(dt: number): void {
+  const activeScene = combatSession?.scene;
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
     p.life -= dt;
     if (p.life <= 0) {
-      scene.remove(p.mesh);
+      activeScene?.remove(p.mesh);
       p.mesh.material.dispose();
       particles.splice(i, 1);
       continue;
@@ -338,42 +361,45 @@ cameraOrbitZone.addEventListener('pointerup', endCamTouch);
 cameraOrbitZone.addEventListener('pointercancel', endCamTouch);
 
 // 右下角戰鬥按鈕：攻擊 / 閃避 / 跳躍 / 切換武器
-let weaponType: WeaponType = 'greatsword';
 const btnSwitchWeapon = document.getElementById('btn-switch-weapon') as HTMLElement;
 const switchWeaponLabel = document.getElementById('switch-weapon-label') as HTMLElement;
 
 function setWeaponType(next: WeaponType): void {
-  weaponType = next;
-  const isTwin = weaponType === 'twinblades';
+  selectedWeapon = next;
+  const isTwin = selectedWeapon === 'twinblades';
   switchWeaponLabel.textContent = isTwin ? '雙刀' : '大劍';
   btnSwitchWeapon.classList.toggle('twin-mode', isTwin);
 }
 
 function handleSwitchWeapon(): void {
+  if (gamePhase !== 'combat' || !combatSession) return;
   soundManager.unlock();
-  const next = player.switchWeapon();
+  const next = combatSession.player.switchWeapon();
   setWeaponType(next);
-  const pos = player.mesh.position;
+  const pos = combatSession.player.mesh.position;
   spawnBurst(pos.x, 0.8, pos.z, next === 'twinblades' ? 0x38bdf8 : 0x94a3b8, 8, 3.2, 0.28);
 }
 
 function handleAttack(): void {
+  if (gamePhase !== 'combat' || !combatSession) return;
   soundManager.unlock();
-  player.triggerAttack();
+  combatSession.player.triggerAttack();
 }
 
 function handleJump(): void {
+  if (gamePhase !== 'combat' || !combatSession) return;
   soundManager.unlock();
-  if (player.triggerJump()) {
-    const pos = player.mesh.position;
+  if (combatSession.player.triggerJump()) {
+    const pos = combatSession.player.mesh.position;
     spawnBurst(pos.x, 0.08, pos.z, 0x94a3b8, 6, 2.2, 0.28);
   }
 }
 
 function handleDodge(): void {
+  if (gamePhase !== 'combat' || !combatSession) return;
   soundManager.unlock();
-  if (player.triggerDodge()) {
-    const pos = player.mesh.position;
+  if (combatSession.player.triggerDodge()) {
+    const pos = combatSession.player.mesh.position;
     spawnBurst(pos.x, 0.45, pos.z, 0x38bdf8, 10, 3.8, 0.32);
   }
 }
@@ -404,6 +430,7 @@ bindActionBtn('btn-switch-weapon', handleSwitchWeapon);
 const keys: Record<string, boolean> = {};
 window.addEventListener('keydown', (e) => {
   keys[e.code] = true;
+  if (gamePhase !== 'combat' || !combatSession) return;
   if (e.code === 'Space') {
     e.preventDefault();
     handleJump();
@@ -420,24 +447,35 @@ window.addEventListener('keyup', (e) => {
   keys[e.code] = false;
 });
 
-// 右上角音效開關、說明視窗與 PWA 安裝引導
+// 右上角音效開關、造型切換、返回篝火、說明視窗與 PWA 安裝引導
 const btnAudio = document.getElementById('btn-audio') as HTMLElement;
 const audioLabel = document.getElementById('audio-label') as HTMLElement;
 const audioWave = document.getElementById('audio-wave') as HTMLElement;
 const audioMuteLine = document.getElementById('audio-mute-line') as HTMLElement;
 
-btnAudio.addEventListener('click', () => {
+function syncAudioUi(): void {
+  const muted = soundManager.isMuted();
+  audioLabel.textContent = muted ? '靜音' : '音效';
+  audioWave.style.opacity = muted ? '0.18' : '1';
+  audioMuteLine.style.display = muted ? 'block' : 'none';
+}
+syncAudioUi();
+
+function toggleAudioMute(): void {
   soundManager.unlock();
-  const nextMuted = !soundManager.isMuted();
-  soundManager.setMuted(nextMuted);
-  audioLabel.textContent = nextMuted ? '靜音' : '音效';
-  audioWave.style.opacity = nextMuted ? '0.18' : '1';
-  audioMuteLine.style.display = nextMuted ? 'block' : 'none';
-});
+  soundManager.setMuted(!soundManager.isMuted());
+  syncAudioUi();
+  if (gamePhase === 'campfire') {
+    renderCampfireMenu();
+  }
+}
+
+btnAudio.addEventListener('click', toggleAudioMute);
 
 const shardCountEl = document.getElementById('shard-count') as HTMLElement;
 const btnSwitchSkin = document.getElementById('btn-switch-skin') as HTMLElement;
 const skinLabel = document.getElementById('skin-label') as HTMLElement;
+const btnReturnCampfire = document.getElementById('btn-return-campfire') as HTMLElement;
 
 function syncSaveHud(): void {
   shardCountEl.textContent = String(saveData.shards);
@@ -459,6 +497,7 @@ syncSaveHud();
 btnSwitchSkin.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   e.stopPropagation();
+  if (!combatSession) return;
   soundManager.unlock();
 
   const shadowUnlocked = saveData.unlockedSkins.includes('shadow_assassin');
@@ -467,8 +506,8 @@ btnSwitchSkin.addEventListener('pointerdown', (e) => {
     saveData = result.data;
     if (result.success) {
       soundManager.playUnlockSkin();
-      player.setSkin('shadow_assassin');
-      const pos = player.mesh.position;
+      combatSession.player.setSkin('shadow_assassin');
+      const pos = combatSession.player.mesh.position;
       spawnBurst(pos.x, 0.9, pos.z, 0xfacc15, 16, 4.5, 0.42);
     }
     syncSaveHud();
@@ -479,11 +518,18 @@ btnSwitchSkin.addEventListener('pointerdown', (e) => {
     saveData.equippedSkin === 'moonlight_knight' ? 'shadow_assassin' : 'moonlight_knight';
   const result = saveManager.unlockAndEquipSkin(nextSkin);
   saveData = result.data;
-  player.setSkin(saveData.equippedSkin);
+  combatSession.player.setSkin(saveData.equippedSkin);
   const isShadow = saveData.equippedSkin === 'shadow_assassin';
-  const pos = player.mesh.position;
+  const pos = combatSession.player.mesh.position;
   spawnBurst(pos.x, 0.9, pos.z, isShadow ? 0xfacc15 : 0x38bdf8, 10, 3.6, 0.32);
   syncSaveHud();
+});
+
+btnReturnCampfire.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  soundManager.unlock();
+  enterCampfirePhase();
 });
 
 const helpModal = document.getElementById('help-modal') as HTMLElement;
@@ -539,12 +585,166 @@ if (!isStandalone) {
 }
 
 // =========================================================================
-// 9. 戰鬥回饋與主迴圈
+// 9. 篝火主選單與戰鬥場景生命週期切換 + 主迴圈
 // =========================================================================
+function renderCampfireMenu(): void {
+  if (gamePhase !== 'campfire') {
+    campfireMenuRoot.render(null);
+    return;
+  }
+
+  campfireMenuRoot.render(
+    React.createElement(CampfireMenu, {
+      mode: menuMode,
+      saveData,
+      currentWeapon: selectedWeapon,
+      isMuted: soundManager.isMuted(),
+      onStartGame: () => {
+        soundManager.unlock();
+        enterCombatPhase();
+      },
+      onChangeMode: (nextMode: CampfireCameraMode) => {
+        soundManager.unlock();
+        menuMode = nextMode;
+        campfire?.setCameraMode(nextMode);
+        renderCampfireMenu();
+      },
+      onUnlockOrEquipSkin: (skinId: SkinId) => {
+        soundManager.unlock();
+        const wasUnlocked = saveData.unlockedSkins.includes(skinId);
+        const result = saveManager.unlockAndEquipSkin(skinId);
+        saveData = result.data;
+        if (result.success) {
+          if (!wasUnlocked) {
+            soundManager.playUnlockSkin();
+          } else {
+            soundManager.playSwitchWeapon();
+          }
+          campfire?.setSkin(saveData.equippedSkin);
+          syncSaveHud();
+        }
+        renderCampfireMenu();
+      },
+      onSelectWeapon: (weapon: WeaponType) => {
+        soundManager.unlock();
+        selectedWeapon = weapon;
+        campfire?.setWeapon(weapon);
+        soundManager.playSwitchWeapon();
+        renderCampfireMenu();
+      },
+      onToggleMute: toggleAudioMute,
+    })
+  );
+}
+
+function disposeCombatSession(): void {
+  if (!combatSession) return;
+  clearBurstParticles();
+  combatSession.enemyManager.dispose();
+  combatSession.player.dispose();
+  combatSession.world.dispose();
+  combatSession = null;
+}
+
+function enterCampfirePhase(): void {
+  disposeCombatSession();
+
+  joyState.pointerId = null;
+  joyState.moveX = 0;
+  joyState.moveY = 0;
+  joystickZone.classList.remove('active');
+  joystickKnob.style.transform = 'translate3d(0px, 0px, 0)';
+  camTouch.pointerId = null;
+  Object.keys(keys).forEach((code) => {
+    keys[code] = false;
+  });
+
+  gamePhase = 'campfire';
+  menuMode = 'menu';
+  document.body.classList.add('phase-campfire');
+  document.body.classList.remove('phase-combat');
+
+  campfire?.dispose();
+  campfire = createCampfireScene({
+    initialSkin: saveData.equippedSkin,
+    initialWeapon: selectedWeapon,
+    initialMode: menuMode,
+    aspect: window.innerWidth / window.innerHeight,
+  });
+  campfire.scene.environment = envTexture;
+  campfire.scene.environmentIntensity = 0.34;
+
+  if (!isSoftwareGl) {
+    renderer.compile(campfire.scene, campfire.camera);
+  }
+  renderCampfireMenu();
+}
+
+function enterCombatPhase(): void {
+  campfire?.dispose();
+  campfire = null;
+
+  gamePhase = 'combat';
+  document.body.classList.remove('phase-campfire');
+  document.body.classList.add('phase-combat');
+  campfireMenuRoot.render(null);
+
+  const combatScene = new THREE.Scene();
+  combatScene.environment = envTexture;
+  combatScene.environmentIntensity = 0.36;
+
+  const combatCamera = new THREE.PerspectiveCamera(
+    56,
+    window.innerWidth / window.innerHeight,
+    0.1,
+    140
+  );
+  const world = createWorld(combatScene);
+  const player = createPlayer(combatScene);
+  player.setSkin(saveData.equippedSkin);
+
+  if (player.getCurrentWeapon() !== selectedWeapon) {
+    player.switchWeapon();
+  }
+  setWeaponType(selectedWeapon);
+
+  const enemyManager = createEnemyManager(combatScene, {
+    camera: combatCamera,
+    obstacles: world.getObstacles(),
+  });
+
+  combatSession = {
+    scene: combatScene,
+    camera: combatCamera,
+    world,
+    player,
+    enemyManager,
+  };
+
+  hudState.hp = hudState.maxHp;
+  hudState.kills = 0;
+  hudState.playerHurtInvuln = 0;
+  hudState.hitstopTimer = 0;
+  updatePlayerHud();
+  syncSaveHud();
+  dodgeCooldownMask.style.transform = 'scaleY(0)';
+
+  cameraState.yaw = 0;
+  cameraState.pitch = 0.42;
+  cameraState.targetX = 0;
+  cameraState.targetY = 0.92;
+  cameraState.targetZ = 4.5;
+  cameraState.shakeTimer = 0;
+
+  if (!isSoftwareGl) {
+    renderer.compile(combatScene, combatCamera);
+  }
+}
+
 const _moveInput = { x: 0, y: 0 };
 
-function updateCamera(dt: number): void {
-  const pPos = player.mesh.position;
+function updateCamera(dt: number, session: CombatSession): void {
+  const pPos = session.player.mesh.position;
   const followRate = 1 - Math.exp(-11 * dt);
   cameraState.targetX = THREE.MathUtils.lerp(cameraState.targetX, pPos.x, followRate);
   cameraState.targetY = THREE.MathUtils.lerp(cameraState.targetY, pPos.y + 0.92, followRate);
@@ -562,12 +762,12 @@ function updateCamera(dt: number): void {
     shakeY = (Math.random() - 0.5) * amp;
   }
 
-  camera.position.set(
+  session.camera.position.set(
     cameraState.targetX + Math.sin(cameraState.yaw) * horizDist + shakeX,
     cameraState.targetY + vertDist + shakeY,
     cameraState.targetZ + Math.cos(cameraState.yaw) * horizDist
   );
-  camera.lookAt(cameraState.targetX, cameraState.targetY, cameraState.targetZ);
+  session.camera.lookAt(cameraState.targetX, cameraState.targetY, cameraState.targetZ);
 }
 
 const clock = new THREE.Clock();
@@ -605,68 +805,77 @@ function tick(): void {
   const rawDt = Math.min(clock.getDelta(), 0.05);
   const elapsed = clock.elapsedTime;
 
-  if (hudState.playerHurtInvuln > 0) {
-    hudState.playerHurtInvuln = Math.max(0, hudState.playerHurtInvuln - rawDt);
-  }
+  if (gamePhase === 'campfire' && campfire) {
+    campfire.update(rawDt);
+    renderer.render(campfire.scene, campfire.camera);
+  } else if (gamePhase === 'combat' && combatSession) {
+    const session = combatSession;
 
-  // 0.05 秒頓幀期間凍結角色與怪物模擬，僅保留鏡頭微震
-  if (hudState.hitstopTimer > 0) {
-    hudState.hitstopTimer = Math.max(0, hudState.hitstopTimer - rawDt);
-    updateCamera(rawDt);
-  } else {
-    world.update(rawDt, elapsed, player.mesh.position);
-
-    player.update(rawDt, getCombinedMoveInput(), cameraState.yaw);
-    world.resolveCollisions(player.mesh.position, 0.45);
-    dodgeCooldownMask.style.transform = `scaleY(${player.getDodgeCooldownRatio().toFixed(3)})`;
-
-    const hitbox = player.getSwordHitbox();
-    const combatResult = enemyManager.update(
-      rawDt,
-      player.mesh.position,
-      hitbox,
-      camera,
-      player.isInvulnerable() || hudState.playerHurtInvuln > 0
-    );
-
-    if (combatResult.didHit) {
-      hudState.hitstopTimer = 0.05;
-      cameraState.shakeTimer = 0.1;
-      cameraState.shakeIntensity = hitbox.comboStep === 3 ? 0.24 : 0.15;
+    if (hudState.playerHurtInvuln > 0) {
+      hudState.playerHurtInvuln = Math.max(0, hudState.playerHurtInvuln - rawDt);
     }
 
-    if (combatResult.killedCount > 0) {
-      hudState.kills += combatResult.killedCount;
-      hudState.hp = Math.min(hudState.maxHp, hudState.hp + 10 * combatResult.killedCount);
-      updatePlayerHud();
-    }
+    // 0.05 秒頓幀期間凍結角色與怪物模擬，僅保留鏡頭微震
+    if (hudState.hitstopTimer > 0) {
+      hudState.hitstopTimer = Math.max(0, hudState.hitstopTimer - rawDt);
+      updateCamera(rawDt, session);
+    } else {
+      session.world.update(rawDt, elapsed, session.player.mesh.position);
 
-    if (combatResult.collectedShards > 0) {
-      saveData = saveManager.addShards(combatResult.collectedShards);
-      syncSaveHud();
-    }
+      session.player.update(rawDt, getCombinedMoveInput(), cameraState.yaw);
+      session.world.resolveCollisions(session.player.mesh.position, 0.45);
+      dodgeCooldownMask.style.transform = `scaleY(${session.player
+        .getDodgeCooldownRatio()
+        .toFixed(3)})`;
 
-    if (combatResult.playerDamaged > 0 && hudState.playerHurtInvuln <= 0) {
-      hudState.hp = Math.max(0, hudState.hp - combatResult.playerDamaged);
-      hudState.playerHurtInvuln = 0.45;
-      cameraState.shakeTimer = 0.1;
-      cameraState.shakeIntensity = 0.18;
-      flashDamageVignette();
-      soundManager.playHit();
+      const hitbox = session.player.getSwordHitbox();
+      const combatResult = session.enemyManager.update(
+        rawDt,
+        session.player.mesh.position,
+        hitbox,
+        session.camera,
+        session.player.isInvulnerable() || hudState.playerHurtInvuln > 0
+      );
 
-      if (hudState.hp <= 0) {
-        hudState.hp = hudState.maxHp;
-        player.mesh.position.set(0, 0, 5);
-        spawnBurst(0, 1, 5, 0x38bdf8, 20, 6, 0.5);
+      if (combatResult.didHit) {
+        hudState.hitstopTimer = 0.05;
+        cameraState.shakeTimer = 0.1;
+        cameraState.shakeIntensity = hitbox.comboStep === 3 ? 0.24 : 0.15;
       }
-      updatePlayerHud();
+
+      if (combatResult.killedCount > 0) {
+        hudState.kills += combatResult.killedCount;
+        hudState.hp = Math.min(hudState.maxHp, hudState.hp + 10 * combatResult.killedCount);
+        updatePlayerHud();
+      }
+
+      if (combatResult.collectedShards > 0) {
+        saveData = saveManager.addShards(combatResult.collectedShards);
+        syncSaveHud();
+      }
+
+      if (combatResult.playerDamaged > 0 && hudState.playerHurtInvuln <= 0) {
+        hudState.hp = Math.max(0, hudState.hp - combatResult.playerDamaged);
+        hudState.playerHurtInvuln = 0.45;
+        cameraState.shakeTimer = 0.1;
+        cameraState.shakeIntensity = 0.18;
+        flashDamageVignette();
+        soundManager.playHit();
+
+        if (hudState.hp <= 0) {
+          hudState.hp = hudState.maxHp;
+          session.player.mesh.position.set(0, 0, 5);
+          spawnBurst(0, 1, 5, 0x38bdf8, 20, 6, 0.5);
+        }
+        updatePlayerHud();
+      }
+
+      updateParticles(rawDt);
+      updateCamera(rawDt, session);
     }
 
-    updateParticles(rawDt);
-    updateCamera(rawDt);
+    renderer.render(session.scene, session.camera);
   }
-
-  renderer.render(scene, camera);
 
   if (isSoftwareGl) afterDraw(tick);
   else frameId = requestAnimationFrame(tick);
@@ -675,17 +884,19 @@ function tick(): void {
 function onResize(): void {
   const w = window.innerWidth;
   const h = window.innerHeight;
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
+  const aspect = w / Math.max(1, h);
+  campfire?.resize(aspect);
+  if (combatSession) {
+    combatSession.camera.aspect = aspect;
+    combatSession.camera.updateProjectionMatrix();
+  }
   renderer.setSize(w, h);
   renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
 }
 window.addEventListener('resize', onResize);
 window.addEventListener('orientationchange', () => window.setTimeout(onResize, 120));
 
-if (!isSoftwareGl) {
-  renderer.compile(scene, camera);
-}
+enterCampfirePhase();
 tick();
 
 requestAnimationFrame(() => {

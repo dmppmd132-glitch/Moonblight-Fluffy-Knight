@@ -70,6 +70,15 @@
         overscroll-behavior: none;
       }
 
+      body.phase-campfire .hud-top-left,
+      body.phase-campfire .hud-top-right,
+      body.phase-campfire #enemy-hud-layer,
+      body.phase-campfire #camera-orbit-zone,
+      body.phase-campfire #joystick-zone,
+      body.phase-campfire .action-cluster {
+        display: none !important;
+      }
+
       #game-container {
         position: fixed;
         inset: 0;
@@ -687,8 +696,9 @@
       }
     </style>
   </head>
-  <body>
+  <body class="phase-campfire">
     <div id="game-container"></div>
+    <div id="campfire-menu-root"></div>
     <div id="enemy-hud-layer"></div>
     <div id="damage-vignette"></div>
 
@@ -735,6 +745,10 @@
       <button type="button" class="hud-icon-btn" id="btn-switch-skin" aria-label="切換或解鎖造型">
         <span aria-hidden="true">🎭</span>
         <span id="skin-label">解鎖暗影黑兔 (💎30)</span>
+      </button>
+      <button type="button" class="hud-icon-btn" id="btn-return-campfire" aria-label="返回篝火">
+        <span aria-hidden="true">🔥</span>
+        <span>返回篝火</span>
       </button>
       <button type="button" class="hud-icon-btn" id="btn-pwa-install" style="display: none;">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
