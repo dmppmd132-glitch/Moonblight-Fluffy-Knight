@@ -78,6 +78,7 @@
       body.phase-campfire #camera-orbit-zone,
       body.phase-campfire #joystick-zone,
       body.phase-campfire .action-cluster,
+      body.phase-campfire #musou-combo-badge,
       body.phase-combat #shard-counter,
       body.phase-combat #btn-switch-skin,
       body.phase-combat #btn-pwa-install,
@@ -597,8 +598,34 @@
       }
 
       #btn-switch-weapon span {
-        font-size: 9px;
-        letter-spacing: 0.01em;
+        font-size: 10px;
+        letter-spacing: 0.02em;
+      }
+
+      #musou-combo-badge {
+        position: fixed;
+        right: max(24px, var(--safe-right));
+        bottom: max(210px, calc(var(--safe-bottom) + 190px));
+        z-index: 24;
+        pointer-events: none;
+        padding: 5px 12px;
+        border-radius: 999px;
+        background: rgba(9, 13, 23, 0.82);
+        border: 1px solid rgba(125, 211, 252, 0.55);
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
+        color: #f8fafc;
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        white-space: nowrap;
+        opacity: 0;
+        transform: translateY(6px) scale(0.95);
+        transition: opacity 0.14s ease, transform 0.14s ease;
+      }
+
+      #musou-combo-badge.visible {
+        opacity: 1;
+        transform: translateY(0) scale(1);
       }
 
       .cooldown-mask {
@@ -989,13 +1016,13 @@
         <span id="potion-label">藥水 (3)</span>
       </button>
 
-      <button type="button" class="action-btn skill-ready" id="btn-switch-weapon" aria-label="施放專屬戰技">
+      <button type="button" class="action-btn skill-ready" id="btn-switch-weapon" aria-label="強攻派生戰技">
         <div class="cooldown-mask" id="skill-cooldown-mask"></div>
-        <span class="switch-icon" aria-hidden="true">✨</span>
-        <span id="switch-weapon-label">月牙天衝</span>
+        <span class="switch-icon" aria-hidden="true">💥</span>
+        <span id="switch-weapon-label">重擊</span>
       </button>
 
-      <button type="button" class="action-btn" id="btn-attack" aria-label="揮劍攻擊">
+      <button type="button" class="action-btn" id="btn-attack" aria-label="弱攻連段">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
           <path
             d="M19 5L9 15m0 0l-2.5-2.5M9 15l2.5 2.5M6.5 17.5L4 20"
@@ -1004,9 +1031,11 @@
           />
           <path d="M15 4l5 1-1 5" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
-        <span>攻擊</span>
+        <span>弱攻</span>
       </button>
     </div>
+
+    <div id="musou-combo-badge" aria-live="polite"></div>
 
     <!-- Controls / Help Modal -->
     <div class="modal-backdrop" id="help-modal">
@@ -1015,8 +1044,8 @@
         <ul>
           <li><strong>左下角虛擬搖桿</strong>：控制白兔沿著攝影機視角方向移動（電腦支援 WASD / 方向鍵）。</li>
           <li><strong>右半邊螢幕滑動</strong>：旋轉第三人稱跟隨攝影機視角（電腦支援滑鼠拖曳）。</li>
-          <li><strong>攻擊</strong>：大劍三段重劈／雙刀四段極速連斬，命中時附帶頓幀與擊退（電腦：J）。</li>
-          <li><strong>切武</strong>：即時切換「黑暗符文大劍」與「月光雙刀」（電腦：Q / Tab）。</li>
+          <li><strong>弱攻</strong>：進行 1~4 段連段攻擊，支援動作中提前輸入緩衝（電腦：J / K）。</li>
+          <li><strong>重擊（C1~C5）</strong>：依弱攻段數派生各武器專屬強攻戰技；法杖 C4 可長按延長極光射線（電腦：Q / E）。</li>
           <li><strong>閃避</strong>：向前快速衝刺並附帶短暫無敵時間（電腦：Shift）。</li>
           <li><strong>跳躍</strong>：靈巧躍起閃避地面追擊（電腦：Space）。</li>
         </ul>

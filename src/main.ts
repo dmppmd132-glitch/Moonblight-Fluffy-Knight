@@ -276,7 +276,9 @@ const bossHudName = document.getElementById('boss-hud-name') as HTMLElement;
 const bossHpFill = document.getElementById('boss-hp-fill') as HTMLElement;
 const bossHpText = document.getElementById('boss-hud-hp-text') as HTMLElement;
 const bossAlertBanner = document.getElementById('boss-alert-banner') as HTMLElement;
+const musouComboBadge = document.getElementById('musou-combo-badge') as HTMLElement;
 let bossAlertHideTimeout: number | null = null;
+let lastComboLabel = '';
 
 function showBossAlertBanner(message: string, durationMs = 3000): void {
   bossAlertBanner.textContent = message;
@@ -433,7 +435,7 @@ const endCamTouch = (e: PointerEvent) => {
 cameraOrbitZone.addEventListener('pointerup', endCamTouch);
 cameraOrbitZone.addEventListener('pointercancel', endCamTouch);
 
-// 右下角戰鬥按鈕：攻擊 / 閃避 / 跳躍 / 專屬戰技
+// 右下角戰鬥按鈕：弱攻 / 閃避 / 跳躍 / 重擊派生 C1~C5
 const btnSwitchWeapon = document.getElementById('btn-switch-weapon') as HTMLElement;
 const switchWeaponLabel = document.getElementById('switch-weapon-label') as HTMLElement;
 const skillCooldownMask = document.getElementById('skill-cooldown-mask') as HTMLElement | null;
@@ -442,25 +444,31 @@ function setWeaponType(next: WeaponType): void {
   selectedWeapon = next;
   const cfg = WEAPON_CONFIGS[selectedWeapon];
   const hex = `#${cfg.themeColor.toString(16).padStart(6, '0')}`;
-  switchWeaponLabel.textContent = cfg.skillName;
+  switchWeaponLabel.textContent = '重擊';
   btnSwitchWeapon.style.setProperty('--skill-color', hex);
   btnSwitchWeapon.classList.add('skill-ready');
+  musouComboBadge.style.borderColor = hex;
 }
 
-function handleTriggerSkill(): void {
+function handleHeavyPress(): void {
   if (gamePhase !== 'combat' || !combatSession || combatState.battleResult !== 'playing') return;
   soundManager.unlock();
-  if (combatSession.player.triggerSkill()) {
+  combatSession.player.setHeavyHeld(true);
+  if (combatSession.player.triggerHeavyAttack()) {
     const pos = combatSession.player.mesh.position;
     const cfg = WEAPON_CONFIGS[combatSession.player.getCurrentWeapon()];
     spawnBurst(pos.x, 0.9, pos.z, cfg.themeColor, 14, 4.6, 0.36);
   }
 }
 
+function handleHeavyRelease(): void {
+  combatSession?.player.setHeavyHeld(false);
+}
+
 function handleAttack(): void {
   if (gamePhase !== 'combat' || !combatSession || combatState.battleResult !== 'playing') return;
   soundManager.unlock();
-  combatSession.player.triggerAttack();
+  combatSession.player.triggerLightAttack();
 }
 
 function handleJump(): void {
@@ -494,17 +502,18 @@ function handlePotion(): void {
   }
 }
 
-function bindActionBtn(id: string, fn: () => void): void {
+function bindActionBtn(id: string, onDown: () => void, onUp?: () => void): void {
   const btn = document.getElementById(id) as HTMLElement;
   btn.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     e.stopPropagation();
     btn.classList.add('pressed');
-    fn();
+    onDown();
   });
   const release = (e: PointerEvent) => {
     e.stopPropagation();
     btn.classList.remove('pressed');
+    onUp?.();
   };
   btn.addEventListener('pointerup', release);
   btn.addEventListener('pointercancel', release);
@@ -515,7 +524,7 @@ bindActionBtn('btn-attack', handleAttack);
 bindActionBtn('btn-jump', handleJump);
 bindActionBtn('btn-dodge', handleDodge);
 bindActionBtn('btn-potion', handlePotion);
-bindActionBtn('btn-switch-weapon', handleTriggerSkill);
+bindActionBtn('btn-switch-weapon', handleHeavyPress, handleHeavyRelease);
 
 // 桌面鍵盤輔助操作
 const keys: Record<string, boolean> = {};
@@ -524,20 +533,23 @@ window.addEventListener('keydown', (e) => {
   if (gamePhase !== 'combat' || !combatSession || combatState.battleResult !== 'playing') return;
   if (e.code === 'Space') {
     e.preventDefault();
-    handleJump();
+    if (!e.repeat) handleJump();
   } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-    handleDodge();
+    if (!e.repeat) handleDodge();
   } else if (e.code === 'KeyJ' || e.code === 'KeyK' || e.code === 'Enter') {
-    handleAttack();
+    if (!e.repeat) handleAttack();
   } else if (e.code === 'KeyH' || e.code === 'KeyR') {
-    handlePotion();
+    if (!e.repeat) handlePotion();
   } else if (e.code === 'KeyQ' || e.code === 'KeyE') {
     e.preventDefault();
-    handleTriggerSkill();
+    if (!e.repeat) handleHeavyPress();
   }
 });
 window.addEventListener('keyup', (e) => {
   keys[e.code] = false;
+  if (e.code === 'KeyQ' || e.code === 'KeyE') {
+    handleHeavyRelease();
+  }
 });
 
 // 右上角音效開關、造型切換、返回篝火、說明視窗與 PWA 安裝引導
@@ -813,6 +825,11 @@ function settleBattle(result: 'victory' | 'defeat'): void {
     keys[code] = false;
   });
 
+  combatSession?.player.setHeavyHeld(false);
+  lastComboLabel = '';
+  musouComboBadge.classList.remove('visible');
+  musouComboBadge.textContent = '';
+
   hideBossAlertBanner();
   updateBossHud();
   renderBattleResultOverlay();
@@ -829,6 +846,10 @@ function disposeCombatSession(): void {
 }
 
 function enterCampfirePhase(): void {
+  combatSession?.player.setHeavyHeld(false);
+  lastComboLabel = '';
+  musouComboBadge.classList.remove('visible');
+  musouComboBadge.textContent = '';
   disposeCombatSession();
 
   joyState.pointerId = null;
@@ -1056,6 +1077,13 @@ function tick(): void {
         skillCooldownMask.style.transform = `scaleY(${skillCdRatio.toFixed(3)})`;
       }
 
+      const comboLabel = session.player.getCurrentComboLabel();
+      if (comboLabel !== lastComboLabel) {
+        lastComboLabel = comboLabel;
+        musouComboBadge.textContent = comboLabel;
+        musouComboBadge.classList.toggle('visible', comboLabel.length > 0);
+      }
+
       const hitboxes = session.player.getActiveHitboxes();
       const meleeHitbox = session.player.getSwordHitbox();
       if (session.enemyManager) {
@@ -1071,7 +1099,7 @@ function tick(): void {
           combatState.hitstopTimer = 0.05;
           cameraState.shakeDuration = 0.1;
           cameraState.shakeTimer = 0.1;
-          cameraState.shakeIntensity = meleeHitbox.comboStep === 3 ? 0.24 : 0.15;
+          cameraState.shakeIntensity = meleeHitbox.comboStep >= 3 ? 0.24 : 0.15;
         }
 
         if (combatResult.killedCount > 0) {
@@ -1143,7 +1171,7 @@ function tick(): void {
           combatState.hitstopTimer = 0.05;
           cameraState.shakeDuration = 0.11;
           cameraState.shakeTimer = 0.11;
-          cameraState.shakeIntensity = meleeHitbox.comboStep === 3 ? 0.26 : 0.16;
+          cameraState.shakeIntensity = meleeHitbox.comboStep >= 3 ? 0.26 : 0.16;
         }
 
         if (bossRes.collectedShards > 0) {
