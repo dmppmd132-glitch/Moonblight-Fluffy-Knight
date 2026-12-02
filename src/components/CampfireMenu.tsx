@@ -70,14 +70,18 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between px-4 py-4 sm:px-8 sm:py-6 pt-[max(1rem,env(safe-area-inset-top))] pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] select-none">
       {/* 頂部資訊列：左上標題 + 右上碎片與音效開關 */}
       <header className="flex items-start justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl sm:text-3xl font-bold tracking-wider bg-gradient-to-r from-[#e5c478] via-[#f1e6ca] to-[#cbd5e1] bg-clip-text text-transparent drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
-            月蝕之刃：絨毛騎士
-          </h1>
-          <p className="text-[11px] sm:text-xs font-medium tracking-[0.22em] text-slate-300/80 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
-            MOONBLIGHT: FLUFFY KNIGHT
-          </p>
-        </div>
+        {mode !== 'wardrobe' ? (
+          <div className="flex flex-col gap-1">
+            <h1 className="text-xl sm:text-3xl font-bold tracking-wider bg-gradient-to-r from-[#e5c478] via-[#f1e6ca] to-[#cbd5e1] bg-clip-text text-transparent drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
+              月蝕之刃：絨毛騎士
+            </h1>
+            <p className="text-[11px] sm:text-xs font-medium tracking-[0.22em] text-slate-300/80 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+              MOONBLIGHT: FLUFFY KNIGHT
+            </p>
+          </div>
+        ) : (
+          <div aria-hidden="true" />
+        )}
 
         <div className="pointer-events-auto flex items-center gap-2.5 shrink-0">
           <div
@@ -104,56 +108,56 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
         </div>
       </header>
 
-      {/* 主體互動區：主選單按鈕 / 右側滑出衣櫃面板 / 右側滑出關卡傳送面板 */}
-      <main className="flex-1 flex items-center justify-end my-2 min-h-0">
-        {mode === 'menu' && (
-          <nav
-            aria-label="篝火主選單"
-            className="pointer-events-auto w-full max-w-[290px] sm:max-w-[330px] flex flex-col gap-3.5"
+      {/* 左下角精簡主選單按鈕 */}
+      {mode === 'menu' && (
+        <nav
+          aria-label="篝火主選單"
+          className="pointer-events-auto fixed left-6 bottom-6 z-20 flex flex-col gap-2.5 w-[220px]"
+        >
+          <button
+            type="button"
+            onClick={() => onChangeMode('map_select')}
+            className="group w-full px-4 py-2.5 rounded-xl border border-[#cfa95a]/45 bg-slate-950/65 backdrop-blur-md text-left hover:border-[#e7c87d]/85 hover:bg-slate-900/80 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.55)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
           >
-            <button
-              type="button"
-              onClick={() => onChangeMode('map_select')}
-              className="group w-full min-h-[54px] px-5 py-3.5 rounded-xl border border-[#cfa95a]/45 bg-slate-950/65 backdrop-blur-md text-left hover:border-[#e7c87d]/85 hover:bg-slate-900/80 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.55)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-sm sm:text-base font-semibold tracking-wide text-amber-100 group-hover:text-white whitespace-nowrap">
-                  ⚔️ 踏入迷霧（開始出征）
-                </span>
-                <span
-                  aria-hidden="true"
-                  className="text-amber-300/70 group-hover:translate-x-0.5 transition-transform duration-200 text-sm"
-                >
-                  →
-                </span>
-              </div>
-            </button>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-semibold tracking-wide text-amber-100 group-hover:text-white whitespace-nowrap">
+                ⚔️ 踏入迷霧
+              </span>
+              <span
+                aria-hidden="true"
+                className="text-amber-300/70 group-hover:translate-x-0.5 transition-transform duration-200 text-sm"
+              >
+                →
+              </span>
+            </div>
+          </button>
 
-            <button
-              type="button"
-              onClick={() => onChangeMode('wardrobe')}
-              className="group w-full min-h-[54px] px-5 py-3.5 rounded-xl border border-slate-400/25 bg-slate-950/60 backdrop-blur-md text-left hover:border-sky-400/60 hover:bg-slate-900/75 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.45)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-sm sm:text-base font-semibold tracking-wide text-slate-100 group-hover:text-sky-100 whitespace-nowrap">
-                  🎭 騎士衣櫃（造型與武器）
-                </span>
-                <span
-                  aria-hidden="true"
-                  className="text-slate-400 group-hover:text-sky-300 group-hover:translate-x-0.5 transition-all duration-200 text-sm"
-                >
-                  →
-                </span>
-              </div>
-            </button>
-          </nav>
-        )}
-
-        {mode === 'wardrobe' && (
-          <aside
-            aria-label="騎士衣櫃面板"
-            className="pointer-events-auto w-full max-w-[330px] sm:max-w-[376px] max-h-[calc(100dvh-7.5rem)] overflow-y-auto rounded-2xl border border-slate-400/25 bg-slate-950/72 backdrop-blur-xl p-4 sm:p-5 shadow-[0_20px_50px_rgba(0,0,0,0.7)] flex flex-col gap-4 transition-all duration-300"
+          <button
+            type="button"
+            onClick={() => onChangeMode('wardrobe')}
+            className="group w-full px-4 py-2.5 rounded-xl border border-slate-400/25 bg-slate-950/60 backdrop-blur-md text-left hover:border-sky-400/60 hover:bg-slate-900/75 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.45)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-semibold tracking-wide text-slate-100 group-hover:text-sky-100 whitespace-nowrap">
+                🎭 騎士衣櫃
+              </span>
+              <span
+                aria-hidden="true"
+                className="text-slate-400 group-hover:text-sky-300 group-hover:translate-x-0.5 transition-all duration-200 text-sm"
+              >
+                →
+              </span>
+            </div>
+          </button>
+        </nav>
+      )}
+
+      {/* 右側滑出衣櫃面板 */}
+      {mode === 'wardrobe' && (
+        <aside
+          aria-label="騎士衣櫃面板"
+          className="pointer-events-auto fixed top-14 bottom-4 right-4 z-20 w-[310px] overflow-y-auto p-3 rounded-2xl border border-slate-400/25 bg-slate-950/72 backdrop-blur-xl shadow-[0_20px_50px_rgba(0,0,0,0.7)] flex flex-col gap-3 transition-all duration-300"
+        >
             {/* 造型切換卡片區 */}
             <section className="flex flex-col gap-2.5">
               <div className="flex items-baseline justify-between">
@@ -289,9 +293,11 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                 <span>返回篝火</span>
               </button>
             </div>
-          </aside>
-        )}
+        </aside>
+      )}
 
+      {/* 右側滑出關卡傳送面板 */}
+      <main className="flex-1 flex items-center justify-end my-2 min-h-0">
         {mode === 'map_select' && (
           <aside
             aria-label="出征傳送地圖選擇"

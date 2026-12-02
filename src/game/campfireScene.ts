@@ -391,11 +391,15 @@ export function createCampfireScene(
   const ambientLight = addObj(new THREE.AmbientLight(0x162238, 0.34));
 
   const BONFIRE_POS = new THREE.Vector3(-0.22, 0, 0.42);
-  const fireLight = addObj(new THREE.PointLight(0xff741c, 4.8, 12.5, 1.55));
+  const fireLight = addObj(new THREE.PointLight(0xff741c, 5.1, 15.5, 1.35));
   fireLight.position.set(BONFIRE_POS.x, 0.65, BONFIRE_POS.z);
   fireLight.castShadow = true;
   fireLight.shadow.mapSize.set(512, 512);
   fireLight.shadow.bias = -0.0012;
+
+  // 兔子身前（篝火方向）的柔和暖橘補光，突顯暗影黑兔的頭盔與披風輪廓細節
+  const rabbitWarmFillLight = addObj(new THREE.PointLight(0xff9442, 2.25, 6.8, 1.25));
+  rabbitWarmFillLight.position.set(0.58, 1.18, 1.32);
 
   // 遠方林間朦朧滿月剪影（位於巨樹左後方霧氣中）
   const moonGlowTex = trackTex(
@@ -1673,11 +1677,23 @@ export function createCampfireScene(
   // =========================================================================
   // 8. 雙模式平滑鏡頭運鏡（主選單庇護所全景 vs 衣櫃正面特寫）
   // =========================================================================
-  const MENU_CAM_POS = new THREE.Vector3(0.42, 1.56, 5.15);
-  const MENU_LOOK_AT = new THREE.Vector3(0.55, 1.12, -0.45);
+  rabbit.root.updateMatrixWorld(true);
+  const rabbitPos = new THREE.Vector3();
+  rabbit.root.getWorldPosition(rabbitPos);
 
-  const WARDROBE_CAM_POS = new THREE.Vector3(0.18, 1.08, 2.38);
-  const WARDROBE_LOOK_AT = new THREE.Vector3(1.88, 0.82, 0.78);
+  const MENU_CAM_POS = new THREE.Vector3(rabbitPos.x * 0.56, 1.56, 5.35);
+  const MENU_LOOK_AT = new THREE.Vector3(rabbitPos.x * 0.65, 0.95, 0);
+
+  const WARDROBE_CAM_POS = new THREE.Vector3(
+    rabbitPos.x + 0.45,
+    rabbitPos.y + 1.05,
+    rabbitPos.z + 3.4
+  );
+  const WARDROBE_LOOK_AT = new THREE.Vector3(
+    rabbitPos.x + 0.65,
+    rabbitPos.y + 0.65,
+    rabbitPos.z
+  );
 
   const currentCamPos = new THREE.Vector3().copy(
     cameraMode === 'wardrobe' ? WARDROBE_CAM_POS : MENU_CAM_POS
@@ -1829,7 +1845,8 @@ export function createCampfireScene(
       Math.sin(elapsed * 7.3) * 0.42 +
       Math.sin(elapsed * 16.9 + 1.1) * 0.22 +
       (Math.random() - 0.5) * 0.28;
-    fireLight.intensity = (4.6 + flickerWave) * fireLightBoost;
+    fireLight.intensity = (5.0 + flickerWave) * fireLightBoost;
+    rabbitWarmFillLight.intensity = (2.15 + flickerWave * 0.25) * (1 + fireBoostBlend * 0.45);
     fireLight.position.set(
       BONFIRE_POS.x + Math.sin(elapsed * 9.5) * 0.022,
       0.65 + Math.sin(elapsed * 11.2) * 0.025 + fireBoostBlend * 0.18,
@@ -2020,6 +2037,7 @@ export function createCampfireScene(
     hemiLight.dispose();
     ambientLight.dispose();
     fireLight.dispose();
+    rabbitWarmFillLight.dispose();
     lanternLight.dispose();
     weaponGlowLight.dispose();
     for (let i = 0; i < extraLights.length; i++) {
