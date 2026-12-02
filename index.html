@@ -73,6 +73,7 @@
       body.phase-campfire .hud-top-left,
       body.phase-campfire .hud-top-right,
       body.phase-campfire #enemy-hud-layer,
+      body.phase-campfire #boss-hud,
       body.phase-campfire #camera-orbit-zone,
       body.phase-campfire #joystick-zone,
       body.phase-campfire .action-cluster {
@@ -214,6 +215,67 @@
         font-weight: 700;
         color: #fecaca;
         text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+      }
+
+      /* Top-Center Souls-Like Boss HP Bar */
+      #boss-hud {
+        position: fixed;
+        top: max(74px, calc(var(--safe-top) + 56px));
+        left: 50%;
+        transform: translateX(-50%);
+        width: min(60vw, 560px);
+        z-index: 22;
+        pointer-events: none;
+        display: none;
+        flex-direction: column;
+        gap: 5px;
+      }
+
+      #boss-hud.visible {
+        display: flex;
+      }
+
+      .boss-hud-header {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 0 4px;
+        text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95);
+      }
+
+      .boss-hud-title {
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        color: #fde68a;
+      }
+
+      .boss-hud-hp-num {
+        font-variant-numeric: tabular-nums;
+        font-size: 12px;
+        font-weight: 700;
+        color: #fca5a5;
+      }
+
+      .boss-hp-track {
+        width: 100%;
+        height: 12px;
+        padding: 1px;
+        border-radius: 6px;
+        background: rgba(10, 11, 16, 0.88);
+        border: 1.5px solid rgba(217, 166, 62, 0.78);
+        box-shadow: 0 4px 18px rgba(0, 0, 0, 0.75), inset 0 1px 4px rgba(0, 0, 0, 0.85);
+        overflow: hidden;
+      }
+
+      .boss-hp-fill {
+        width: 100%;
+        height: 100%;
+        border-radius: 4px;
+        background: linear-gradient(90deg, #7f1d1d, #b91c1c, #ef4444);
+        box-shadow: 0 0 12px rgba(239, 68, 68, 0.45);
+        transition: width 0.12s ease-out;
       }
 
       .hud-top-right {
@@ -759,6 +821,17 @@
           <div class="player-hp-fill" id="player-hp-fill"></div>
         </div>
         <span class="player-hp-text" id="player-hp-text">100 / 100</span>
+      </div>
+    </div>
+
+    <!-- Top-Center Boss HP Bar (Stage 3) -->
+    <div id="boss-hud" aria-live="polite">
+      <div class="boss-hud-header">
+        <span class="boss-hud-title" id="boss-hud-name">日蝕重裝巨像 · ECLIPSE COLOSSAL WARDEN</span>
+        <span class="boss-hud-hp-num" id="boss-hud-hp-text">650 / 650</span>
+      </div>
+      <div class="boss-hp-track">
+        <div class="boss-hp-fill" id="boss-hp-fill"></div>
       </div>
     </div>
 

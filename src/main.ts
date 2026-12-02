@@ -11,6 +11,7 @@ import {
   createCampfireScene,
   type CampfireSceneController,
 } from './game/campfireScene';
+import { createBoss, type BossController } from './game/boss';
 import { createEnemyManager, type EnemyManager } from './game/enemies';
 import { MAP_CONFIGS, type MapId } from './game/maps';
 import { createPlayer, type PlayerController, type SkinId, type WeaponType } from './game/player';
@@ -132,7 +133,8 @@ interface CombatSession {
   camera: THREE.PerspectiveCamera;
   world: WorldController;
   player: PlayerController;
-  enemyManager: EnemyManager;
+  enemyManager: EnemyManager | null;
+  boss: BossController | null;
 }
 
 const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -240,6 +242,9 @@ const combatState = {
   bankedShards: 0,
   battleResult: 'playing' as BattleResult,
   hitstopTimer: 0,
+  bossHp: 0,
+  bossMaxHp: 650,
+  bossVictoryDelayTimer: -1,
 };
 
 const cameraState = {
@@ -263,6 +268,25 @@ const btnPotion = document.getElementById('btn-potion') as HTMLElement;
 const potionLabelEl = document.getElementById('potion-label') as HTMLElement;
 const dodgeCooldownMask = document.getElementById('dodge-cooldown-mask') as HTMLElement;
 const damageVignette = document.getElementById('damage-vignette') as HTMLElement;
+const bossHudEl = document.getElementById('boss-hud') as HTMLElement;
+const bossHpFill = document.getElementById('boss-hp-fill') as HTMLElement;
+const bossHpText = document.getElementById('boss-hud-hp-text') as HTMLElement;
+
+function updateBossHud(): void {
+  const showBoss =
+    gamePhase === 'combat' &&
+    selectedMapId === 'abyssal_throne' &&
+    combatState.bossHp > 0 &&
+    combatState.battleResult === 'playing';
+  bossHudEl.classList.toggle('visible', showBoss);
+  if (!showBoss) return;
+  const pct = Math.max(
+    0,
+    Math.min(100, (combatState.bossHp / Math.max(1, combatState.bossMaxHp)) * 100)
+  );
+  bossHpFill.style.width = `${pct}%`;
+  bossHpText.textContent = `${Math.ceil(combatState.bossHp)} / ${combatState.bossMaxHp}`;
+}
 
 function updatePlayerHud(): void {
   const pct = Math.max(0, Math.min(100, (combatState.playerHp / combatState.maxHp) * 100));
@@ -274,6 +298,7 @@ function updatePlayerHud(): void {
   btnPotion.classList.toggle('empty', combatState.potions <= 0);
 }
 updatePlayerHud();
+updateBossHud();
 
 function flashDamageVignette(): void {
   damageVignette.style.opacity = '1';
@@ -739,13 +764,15 @@ function settleBattle(result: 'victory' | 'defeat'): void {
     keys[code] = false;
   });
 
+  updateBossHud();
   renderBattleResultOverlay();
 }
 
 function disposeCombatSession(): void {
   if (!combatSession) return;
   clearBurstParticles();
-  combatSession.enemyManager.dispose();
+  combatSession.enemyManager?.dispose();
+  combatSession.boss?.dispose();
   combatSession.player.dispose();
   combatSession.world.dispose();
   combatSession = null;
@@ -814,10 +841,18 @@ function enterCombatPhase(): void {
   }
   setWeaponType(selectedWeapon);
 
-  const enemyManager = createEnemyManager(combatScene, mapConfig, {
-    camera: combatCamera,
-    obstacles: world.getObstacles(),
-  });
+  const isBossStage = selectedMapId === 'abyssal_throne';
+  const enemyManager = isBossStage
+    ? null
+    : createEnemyManager(combatScene, mapConfig, {
+        camera: combatCamera,
+        obstacles: world.getObstacles(),
+      });
+  const boss = isBossStage
+    ? createBoss(combatScene, {
+        obstacles: world.getObstacles(),
+      })
+    : null;
 
   combatSession = {
     scene: combatScene,
@@ -825,9 +860,11 @@ function enterCombatPhase(): void {
     world,
     player,
     enemyManager,
+    boss,
   };
 
   const health = player.getHealthState();
+  const bossSnapshot = boss?.getState();
   combatState.playerHp = health.hp;
   combatState.maxHp = health.maxHp;
   combatState.potions = health.potions;
@@ -836,8 +873,12 @@ function enterCombatPhase(): void {
   combatState.bankedShards = 0;
   combatState.battleResult = 'playing';
   combatState.hitstopTimer = 0;
+  combatState.bossHp = bossSnapshot?.hp ?? 0;
+  combatState.bossMaxHp = bossSnapshot?.maxHp ?? 650;
+  combatState.bossVictoryDelayTimer = -1;
   combatMapNameEl.textContent = mapConfig.name;
   updatePlayerHud();
+  updateBossHud();
   syncSaveHud();
   dodgeCooldownMask.style.transform = 'scaleY(0)';
 
@@ -940,48 +981,109 @@ function tick(): void {
         .toFixed(3)})`;
 
       const hitbox = session.player.getSwordHitbox();
-      const combatResult = session.enemyManager.update(
-        rawDt,
-        session.player.mesh.position,
-        hitbox,
-        session.camera,
-        session.player.isInvulnerable()
-      );
-
-      if (combatResult.didHit) {
-        combatState.hitstopTimer = 0.05;
-        cameraState.shakeDuration = 0.1;
-        cameraState.shakeTimer = 0.1;
-        cameraState.shakeIntensity = hitbox.comboStep === 3 ? 0.24 : 0.15;
-      }
-
-      if (combatResult.killedCount > 0) {
-        combatState.sessionKills += combatResult.killedCount;
-        updatePlayerHud();
-      }
-
-      if (combatResult.collectedShards > 0) {
-        combatState.sessionShards += combatResult.collectedShards;
-        updatePlayerHud();
-      }
-
-      if (combatResult.playerDamaged > 0) {
-        const wasHit = session.player.takeDamage(
-          combatResult.playerDamaged,
-          combatResult.attackerPos ?? undefined
+      if (session.enemyManager) {
+        const combatResult = session.enemyManager.update(
+          rawDt,
+          session.player.mesh.position,
+          hitbox,
+          session.camera,
+          session.player.isInvulnerable()
         );
-        if (wasHit) {
-          const health = session.player.getHealthState();
-          combatState.playerHp = health.hp;
-          combatState.potions = health.potions;
-          cameraState.shakeDuration = 0.24;
-          cameraState.shakeTimer = 0.24;
-          cameraState.shakeIntensity = 0.34;
-          flashDamageVignette();
-          updatePlayerHud();
 
-          if (health.isDead) {
-            settleBattle('defeat');
+        if (combatResult.didHit) {
+          combatState.hitstopTimer = 0.05;
+          cameraState.shakeDuration = 0.1;
+          cameraState.shakeTimer = 0.1;
+          cameraState.shakeIntensity = hitbox.comboStep === 3 ? 0.24 : 0.15;
+        }
+
+        if (combatResult.killedCount > 0) {
+          combatState.sessionKills += combatResult.killedCount;
+          updatePlayerHud();
+        }
+
+        if (combatResult.collectedShards > 0) {
+          combatState.sessionShards += combatResult.collectedShards;
+          updatePlayerHud();
+        }
+
+        if (combatResult.playerDamaged > 0) {
+          const wasHit = session.player.takeDamage(
+            combatResult.playerDamaged,
+            combatResult.attackerPos ?? undefined
+          );
+          if (wasHit) {
+            const health = session.player.getHealthState();
+            combatState.playerHp = health.hp;
+            combatState.potions = health.potions;
+            cameraState.shakeDuration = 0.24;
+            cameraState.shakeTimer = 0.24;
+            cameraState.shakeIntensity = 0.34;
+            flashDamageVignette();
+            updatePlayerHud();
+
+            if (health.isDead) {
+              settleBattle('defeat');
+            }
+          }
+        }
+      }
+
+      if (session.boss) {
+        const bossRes = session.boss.update(
+          rawDt,
+          session.player.mesh.position,
+          hitbox,
+          session.player.isInvulnerable()
+        );
+        combatState.bossHp = bossRes.hp;
+        combatState.bossMaxHp = bossRes.maxHp;
+        updateBossHud();
+
+        if (bossRes.didHitBoss) {
+          combatState.hitstopTimer = 0.05;
+          cameraState.shakeDuration = 0.11;
+          cameraState.shakeTimer = 0.11;
+          cameraState.shakeIntensity = hitbox.comboStep === 3 ? 0.26 : 0.16;
+        }
+
+        if (bossRes.collectedShards > 0) {
+          combatState.sessionShards += bossRes.collectedShards;
+          updatePlayerHud();
+        }
+
+        if (bossRes.playerDamaged > 0) {
+          const wasHit = session.player.takeDamage(
+            bossRes.playerDamaged,
+            bossRes.attackerPos ?? undefined
+          );
+          if (wasHit) {
+            const health = session.player.getHealthState();
+            combatState.playerHp = health.hp;
+            combatState.potions = health.potions;
+            cameraState.shakeDuration = 0.28;
+            cameraState.shakeTimer = 0.28;
+            cameraState.shakeIntensity = 0.38;
+            flashDamageVignette();
+            updatePlayerHud();
+
+            if (health.isDead) {
+              settleBattle('defeat');
+            }
+          }
+        }
+
+        if (bossRes.bossKilled) {
+          combatState.sessionKills += 1;
+          updatePlayerHud();
+          combatState.bossVictoryDelayTimer = 2.5;
+        }
+
+        if (combatState.bossVictoryDelayTimer > 0) {
+          combatState.bossVictoryDelayTimer -= rawDt;
+          if (combatState.bossVictoryDelayTimer <= 0 && combatState.battleResult === 'playing') {
+            combatState.bossVictoryDelayTimer = -1;
+            settleBattle('victory');
           }
         }
       }

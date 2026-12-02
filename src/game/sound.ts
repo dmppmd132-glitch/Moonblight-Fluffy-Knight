@@ -49,7 +49,7 @@ class SoundManager {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.setValueAtTime(this.muted ? 0 : 1, this.ctx.currentTime);
       this.masterGain.connect(this.ctx.destination);
-      this.noiseBuffer = this.createWhiteNoiseBuffer(this.ctx, 0.5);
+      this.noiseBuffer = this.createWhiteNoiseBuffer(this.ctx, 1.0);
     }
 
     return this.ctx;
@@ -699,6 +699,111 @@ class SoundManager {
     osc.connect(gain).connect(out);
     osc.start(now);
     osc.stop(now + duration + 0.01);
+  }
+
+  /**
+   * 巨型 Boss 專屬音效：登場／蓄力咆哮（低頻鋸齒波 95Hz -> 42Hz ＋ 低通濾波 ＋ 微弱白噪音氣流，約 0.65 秒）
+   */
+  public playBossRoar(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+    const duration = 0.65;
+
+    // 1. 低頻鋸齒波深沉低吼 (95Hz 緩慢下潛至 42Hz)
+    const roarOsc = ctx.createOscillator();
+    const lowpass = ctx.createBiquadFilter();
+    const roarGain = ctx.createGain();
+
+    roarOsc.type = 'sawtooth';
+    roarOsc.frequency.setValueAtTime(95, now);
+    roarOsc.frequency.exponentialRampToValueAtTime(42, now + duration);
+
+    lowpass.type = 'lowpass';
+    lowpass.Q.setValueAtTime(2.6, now);
+    lowpass.frequency.setValueAtTime(460, now);
+    lowpass.frequency.exponentialRampToValueAtTime(145, now + duration);
+
+    roarGain.gain.setValueAtTime(0.001, now);
+    roarGain.gain.linearRampToValueAtTime(0.32, now + 0.08);
+    roarGain.gain.setValueAtTime(0.29, now + 0.32);
+    roarGain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
+
+    roarOsc.connect(lowpass).connect(roarGain).connect(out);
+    roarOsc.start(now);
+    roarOsc.stop(now + duration + 0.02);
+
+    // 2. 微弱白噪音氣流共鳴，增加重裝巨像厚重呼吸壓迫感
+    if (this.noiseBuffer) {
+      const airSrc = ctx.createBufferSource();
+      airSrc.buffer = this.noiseBuffer;
+      airSrc.loop = true;
+
+      const airFilter = ctx.createBiquadFilter();
+      airFilter.type = 'lowpass';
+      airFilter.Q.setValueAtTime(1.1, now);
+      airFilter.frequency.setValueAtTime(680, now);
+      airFilter.frequency.exponentialRampToValueAtTime(210, now + duration);
+
+      const airGain = ctx.createGain();
+      airGain.gain.setValueAtTime(0.001, now);
+      airGain.gain.linearRampToValueAtTime(0.09, now + 0.09);
+      airGain.gain.exponentialRampToValueAtTime(0.0006, now + duration);
+
+      airSrc.connect(airFilter).connect(airGain).connect(out);
+      airSrc.start(now);
+      airSrc.stop(now + duration + 0.02);
+    }
+  }
+
+  /**
+   * 巨型 Boss 專屬音效：震地重劈砸地（極低頻正弦波 110Hz 瞬間下墜至 28Hz ＋ 爆裂白噪音震波）
+   */
+  public playBossSlam(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+
+    // 1. 極低頻正弦波重擊衝擊 (110Hz 瞬間下墜至 28Hz)
+    const impactDur = 0.45;
+    const impactOsc = ctx.createOscillator();
+    const impactGain = ctx.createGain();
+
+    impactOsc.type = 'sine';
+    impactOsc.frequency.setValueAtTime(110, now);
+    impactOsc.frequency.exponentialRampToValueAtTime(28, now + 0.095);
+
+    impactGain.gain.setValueAtTime(0.001, now);
+    impactGain.gain.linearRampToValueAtTime(0.48, now + 0.006);
+    impactGain.gain.exponentialRampToValueAtTime(0.0008, now + impactDur);
+
+    impactOsc.connect(impactGain).connect(out);
+    impactOsc.start(now);
+    impactOsc.stop(now + impactDur + 0.02);
+
+    // 2. 爆裂白噪音震波，表現重錘砸碎石板的崩裂震撼感
+    if (this.noiseBuffer) {
+      const shockDur = 0.38;
+      const shockSrc = ctx.createBufferSource();
+      shockSrc.buffer = this.noiseBuffer;
+
+      const shockFilter = ctx.createBiquadFilter();
+      shockFilter.type = 'lowpass';
+      shockFilter.Q.setValueAtTime(1.4, now);
+      shockFilter.frequency.setValueAtTime(2200, now);
+      shockFilter.frequency.exponentialRampToValueAtTime(150, now + shockDur);
+
+      const shockGain = ctx.createGain();
+      shockGain.gain.setValueAtTime(0.001, now);
+      shockGain.gain.linearRampToValueAtTime(0.36, now + 0.005);
+      shockGain.gain.exponentialRampToValueAtTime(0.0008, now + shockDur);
+
+      shockSrc.connect(shockFilter).connect(shockGain).connect(out);
+      shockSrc.start(now);
+      shockSrc.stop(now + shockDur + 0.02);
+    }
   }
 }
 
