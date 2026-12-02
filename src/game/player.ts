@@ -84,13 +84,17 @@ export interface PlayerController {
   takeDamage: (amount: number, attackerPos?: THREE.Vector3) => boolean;
   /** 使用月光治療藥水恢復生命值 */
   usePotion: () => boolean;
+  /** 直接恢復指定生命值（不消耗藥水，用於據點壓制獎勵） */
+  heal: (amount: number) => number;
   /** 取得當前生命值、藥水數量與死亡狀態 */
   getHealthState: () => PlayerHealthState;
-  /** 每幀更新移動、物理、五把武器連段狀態機、飛行道具與範圍特效 */
+  /** 每幀更新移動、物理、五把武器連段狀態機、鎖定朝向、遠程瞄準與地面高度貼合 */
   update: (
     delta: number,
     moveInput: MoveInput,
     cameraYaw: number,
+    lockedTargetPos?: THREE.Vector3 | readonly THREE.Vector3[] | null,
+    groundY?: number | readonly THREE.Vector3[],
     targets?: readonly THREE.Vector3[]
   ) => void;
   /** 取得目前近戰主判定框（亦於 extraHitboxes 附帶遠程與範圍判定） */
@@ -169,6 +173,7 @@ interface StarfallZone {
   coreMat: THREE.MeshBasicMaterial;
   ringMat: THREE.MeshBasicMaterial;
   x: number;
+  groundY: number;
   z: number;
   elapsed: number;
   duration: number;
@@ -182,6 +187,7 @@ interface BlackHoleZone {
   diskMat: THREE.MeshBasicMaterial;
   outerRingMat: THREE.MeshBasicMaterial;
   x: number;
+  groundY: number;
   z: number;
   elapsed: number;
   pullDuration: number;
@@ -220,6 +226,7 @@ interface ArrowRainZone {
   outerMat: THREE.MeshBasicMaterial;
   fillMat: THREE.MeshBasicMaterial;
   centerX: number;
+  groundY: number;
   centerZ: number;
   radius: number;
   elapsed: number;
@@ -516,7 +523,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   const state = {
     x: 0,
     y: 0,
-    z: 4.5,
+    z: 70,
+    currentGroundY: 0,
     vy: 0,
     grounded: true,
     facingYaw: Math.PI,
@@ -572,6 +580,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     lastActionWasHeavy: false,
     beamZoneRef: null as BeamZone | null,
 
+    // 魂系目標鎖定狀態（零 GC 重用向量）
+    hasLockedTarget: false,
+    lockedTarget: new THREE.Vector3(),
+
     // 劍氣殘影與重劈衝擊環
     slashActive: false,
     slashFadeTimer: 0,
@@ -600,6 +612,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     lastInputLenSq: 0,
   };
 
+  root.position.set(state.x, state.y, state.z);
+  root.rotation.y = state.facingYaw;
+
   const hitboxCache: SwordHitbox = {
     active: false,
     comboStep: 0,
@@ -623,9 +638,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   function healRabbit(amount: number, hitX?: number, hitZ?: number): void {
     if (state.hp <= 0) return;
     state.hp = Math.min(state.maxHp, state.hp + amount);
-    spawnSkillBurst(state.x, 1.0, state.z, 0x34d399, 7, 3.6, 0.34);
+    spawnSkillBurst(state.x, state.y + 1.0, state.z, 0x34d399, 7, 3.6, 0.34);
     if (hitX !== undefined && hitZ !== undefined) {
-      spawnSkillBurst(hitX, 0.9, hitZ, 0xf43f5e, 10, 4.6, 0.34);
+      spawnSkillBurst(hitX, state.y + 0.9, hitZ, 0xf43f5e, 10, 4.6, 0.34);
     }
     if (!state.crimsonHealNotified) {
       state.crimsonHealNotified = true;
@@ -691,7 +706,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     colorHex: number,
     startScale: number,
     endScale: number,
-    life: number
+    life: number,
+    y = state.currentGroundY + 0.05
   ): void {
     const mat = new THREE.MeshBasicMaterial({
       color: colorHex,
@@ -703,7 +719,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     });
     const mesh = new THREE.Mesh(sharedGeos.impactRing, mat);
     mesh.rotation.x = -Math.PI * 0.5;
-    mesh.position.set(x, 0.05, z);
+    mesh.position.set(x, y, z);
     mesh.scale.setScalar(startScale);
     scene.add(mesh);
     impactRings.push({ mesh, life, maxLife: life, startScale, endScale });
@@ -763,8 +779,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       if (proj.consumed) return;
       proj.consumed = true;
       proj.hitbox.active = false;
-      spawnSkillBurst(hitX, 0.95, hitZ, 0xa855f7, 12, 5.2, 0.32);
-      spawnImpactRing(hitX, hitZ, 0xc084fc, 0.35, 1.45, 0.22);
+      spawnSkillBurst(hitX, proj.pos.y, hitZ, 0xa855f7, 12, 5.2, 0.32);
+      spawnImpactRing(hitX, hitZ, 0xc084fc, 0.35, 1.45, 0.22, Math.max(0.05, proj.pos.y - 0.9));
     };
     projectiles.push(proj);
   }
@@ -856,7 +872,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       },
     };
     proj.hitbox.onHit = (hitX, hitZ) => {
-      spawnSkillBurst(hitX, 0.95, hitZ, 0xfacc15, piercing ? 14 : 10, 5.5, 0.28);
+      spawnSkillBurst(hitX, proj.pos.y, hitZ, 0xfacc15, piercing ? 14 : 10, 5.5, 0.28);
       if (!piercing && !proj.consumed) {
         proj.consumed = true;
         proj.hitbox.active = false;
@@ -938,7 +954,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     group.add(coreMesh);
 
     const baseScale = opts?.scale ?? 1.0;
-    group.position.set(startPos.x, 0.88, startPos.z);
+    const waveY = startPos.y;
+    group.position.set(startPos.x, waveY, startPos.z);
     group.rotation.y = Math.atan2(dirX, dirZ);
     group.scale.setScalar(baseScale);
     scene.add(group);
@@ -955,8 +972,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     const proj: ActiveProjectile = {
       kind,
       mesh: group,
-      pos: new THREE.Vector3(startPos.x, 0.88, startPos.z),
-      prevPos: new THREE.Vector3(startPos.x, 0.88, startPos.z),
+      pos: new THREE.Vector3(startPos.x, waveY, startPos.z),
+      prevPos: new THREE.Vector3(startPos.x, waveY, startPos.z),
       vx: dirX * speed,
       vy: 0,
       vz: dirZ * speed,
@@ -976,16 +993,16 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         comboStep: 3,
         attackId,
         damage,
-        origin: new THREE.Vector3(startPos.x, 0.88, startPos.z),
+        origin: new THREE.Vector3(startPos.x, waveY, startPos.z),
         forward: new THREE.Vector3(dirX, 0, dirZ),
-        bladeBase: new THREE.Vector3(startPos.x - rightX * halfW, 0.88, startPos.z - rightZ * halfW),
-        bladeTip: new THREE.Vector3(startPos.x + rightX * halfW, 0.88, startPos.z + rightZ * halfW),
+        bladeBase: new THREE.Vector3(startPos.x - rightX * halfW, waveY, startPos.z - rightZ * halfW),
+        bladeTip: new THREE.Vector3(startPos.x + rightX * halfW, waveY, startPos.z + rightZ * halfW),
         reach: 0,
         radius: 0.72 * baseScale,
         isRadial: true,
         knockbackScale: isTwinWave ? 0.8 : 1.45,
         onHit: (hitX, hitZ) => {
-          spawnSkillBurst(hitX, 0.95, hitZ, trailColor, 10, 6.0, 0.32);
+          spawnSkillBurst(hitX, waveY + 0.08, hitZ, trailColor, 10, 6.0, 0.32);
         },
       },
     };
@@ -993,8 +1010,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   }
 
   function spawnStarfallZone(x: number, z: number, bonusDamage = 0): void {
+    const groundY = state.currentGroundY;
     const group = new THREE.Group();
-    group.position.set(x, 0, z);
+    group.position.set(x, groundY, z);
 
     const pillarMat = new THREE.MeshBasicMaterial({
       color: 0xa855f7,
@@ -1033,8 +1051,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     group.add(ring);
 
     scene.add(group);
-    spawnImpactRing(x, z, 0xa855f7, 0.7, 3.8, 0.42);
-    spawnSkillBurst(x, 1.0, z, 0xc084fc, 20, 7.5, 0.5);
+    spawnImpactRing(x, z, 0xa855f7, 0.7, 3.8, 0.42, groundY + 0.05);
+    spawnSkillBurst(x, groundY + 1.0, z, 0xc084fc, 20, 7.5, 0.5);
 
     starfallZones.push({
       mesh: group,
@@ -1042,6 +1060,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       coreMat,
       ringMat,
       x,
+      groundY,
       z,
       elapsed: 0,
       duration: 1.05,
@@ -1051,8 +1070,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   }
 
   function spawnBlackHoleZone(x: number, z: number, bonusDamage = 0): void {
+    const groundY = state.currentGroundY;
     const group = new THREE.Group();
-    group.position.set(x, 0, z);
+    group.position.set(x, groundY, z);
 
     const coreMat = new THREE.MeshBasicMaterial({
       color: 0x1e1b4b,
@@ -1091,8 +1111,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     group.add(outerRing);
 
     scene.add(group);
-    spawnImpactRing(x, z, 0x9333ea, 4.2, 0.6, 0.45);
-    spawnSkillBurst(x, 1.0, z, 0xa855f7, 22, 7.0, 0.48);
+    spawnImpactRing(x, z, 0x9333ea, 4.2, 0.6, 0.45, groundY + 0.05);
+    spawnSkillBurst(x, groundY + 1.0, z, 0xa855f7, 22, 7.0, 0.48);
 
     blackHoleZones.push({
       mesh: group,
@@ -1100,6 +1120,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       diskMat,
       outerRingMat,
       x,
+      groundY,
       z,
       elapsed: 0,
       pullDuration: 0.92,
@@ -1112,6 +1133,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   function spawnBeamZone(
     kind: 'aurora_beam' | 'orbital_cannon',
     startX: number,
+    startY: number,
     startZ: number,
     dirX: number,
     dirZ: number,
@@ -1122,7 +1144,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     const length = isOrbital ? 16.0 : 14.0;
     const radius = isOrbital ? 1.15 : 0.85;
     const group = new THREE.Group();
-    group.position.set(startX, 0.96, startZ);
+    group.position.set(startX, startY, startZ);
     group.rotation.y = Math.atan2(dirX, dirZ);
 
     const outerMat = new THREE.MeshBasicMaterial({
@@ -1154,8 +1176,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
     scene.add(group);
 
-    const origin = new THREE.Vector3(startX, 0.96, startZ);
-    const tip = new THREE.Vector3(startX + dirX * length, 0.96, startZ + dirZ * length);
+    const origin = new THREE.Vector3(startX, startY, startZ);
+    const tip = new THREE.Vector3(startX + dirX * length, startY, startZ + dirZ * length);
     const beam: BeamZone = {
       kind,
       mesh: group,
@@ -1184,7 +1206,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         isRadial: true,
         knockbackScale: isOrbital ? 1.4 : 0.6,
         onHit: (hitX, hitZ) => {
-          spawnSkillBurst(hitX, 0.95, hitZ, isOrbital ? 0xfacc15 : 0xc084fc, 8, 5.2, 0.25);
+          spawnSkillBurst(hitX, startY, hitZ, isOrbital ? 0xfacc15 : 0xc084fc, 8, 5.2, 0.25);
         },
       },
     };
@@ -1193,8 +1215,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   }
 
   function spawnArrowRainZone(centerX: number, centerZ: number): void {
+    const groundY = state.currentGroundY;
     const ringGroup = new THREE.Group();
-    ringGroup.position.set(centerX, 0.04, centerZ);
+    ringGroup.position.set(centerX, groundY + 0.04, centerZ);
 
     const outerMat = new THREE.MeshBasicMaterial({
       color: 0xfacc15,
@@ -1227,6 +1250,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       outerMat,
       fillMat,
       centerX,
+      groundY,
       centerZ,
       radius: 4.0,
       elapsed: 0,
@@ -1245,7 +1269,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     damage: number,
     knockbackScale: number,
     onHit?: (hitX: number, hitZ: number) => void,
-    comboStep = 3
+    comboStep = 3,
+    y = state.currentGroundY
   ): void {
     const attackId = allocAttackId();
     frameAoEPulses.push({
@@ -1253,10 +1278,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       comboStep,
       attackId,
       damage,
-      origin: new THREE.Vector3(x, 0, z),
+      origin: new THREE.Vector3(x, y, z),
       forward: new THREE.Vector3(0, 0, 1),
-      bladeBase: new THREE.Vector3(x, 0, z),
-      bladeTip: new THREE.Vector3(x, 0, z),
+      bladeBase: new THREE.Vector3(x, y, z),
+      bladeTip: new THREE.Vector3(x, y, z),
       reach,
       radius: 0,
       isRadial: true,
@@ -1297,27 +1322,21 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     state.comboLabelTimer = 0.85;
   }
 
-  function orientTowardInputOrTarget(targets?: readonly THREE.Vector3[]): void {
-    if (state.lastInputLenSq > 0.02) {
-      state.facingYaw = Math.atan2(state.lastInputX, state.lastInputZ);
-      return;
-    }
-    if (targets && targets.length > 0) {
-      let bestDistSq = 12 * 12;
-      let best: THREE.Vector3 | null = null;
-      for (let i = 0; i < targets.length; i++) {
-        const dx = targets[i].x - state.x;
-        const dz = targets[i].z - state.z;
-        const dSq = dx * dx + dz * dz;
-        if (dSq < bestDistSq) {
-          bestDistSq = dSq;
-          best = targets[i];
-        }
-      }
-      if (best) {
-        state.facingYaw = Math.atan2(best.x - state.x, best.z - state.z);
-      }
-    }
+  function snapFacingToLockTarget(): boolean {
+    if (!state.hasLockedTarget) return false;
+    const dx = state.lockedTarget.x - state.x;
+    const dz = state.lockedTarget.z - state.z;
+    if (dx * dx + dz * dz <= 0.0001) return false;
+    state.facingYaw = Math.atan2(dx, dz);
+    return true;
+  }
+
+  function getAimYawFrom(ox: number, oz: number, fallbackYaw: number): number {
+    if (!state.hasLockedTarget) return fallbackYaw;
+    const dx = state.lockedTarget.x - ox;
+    const dz = state.lockedTarget.z - oz;
+    if (dx * dx + dz * dz <= 0.0001) return fallbackYaw;
+    return Math.atan2(dx, dz);
   }
 
   function startLightStep(step: number): void {
@@ -1338,7 +1357,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     slashVfx2.visible = false;
     syncSlashColorForWeapon(currentWeapon);
 
-    if (state.lastInputLenSq > 0.02) {
+    if (!snapFacingToLockTarget() && state.lastInputLenSq > 0.02) {
       state.facingYaw = Math.atan2(state.lastInputX, state.lastInputZ);
     }
     const fwdX = Math.sin(state.facingYaw);
@@ -1537,7 +1556,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     slashVfx2.visible = false;
     syncSlashColorForWeapon(currentWeapon);
 
-    if (state.lastInputLenSq > 0.02) {
+    if (!snapFacingToLockTarget() && state.lastInputLenSq > 0.02) {
       state.facingYaw = Math.atan2(state.lastInputX, state.lastInputZ);
     }
     const fwdX = Math.sin(state.facingYaw);
@@ -1789,7 +1808,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.currentOnHit = (hitX, hitZ) => healRabbit(12, hitX, hitZ);
       slashPivot.rotation.set(0.18, 0, 0.55);
       slashPivot2.rotation.set(0.18, 0, -0.55);
-      spawnSkillBurst(state.x, 0.85, state.z, 0xf43f5e, 18, 7.2, 0.38);
+      spawnSkillBurst(state.x, state.y + 0.85, state.z, 0xf43f5e, 18, 7.2, 0.38);
       soundManager.playDodge();
       soundManager.playSkillBurst();
       return;
@@ -2132,6 +2151,15 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     return true;
   }
 
+  function heal(amount: number): number {
+    if (state.hp <= 0 || amount <= 0) return 0;
+    const prev = state.hp;
+    state.hp = Math.min(state.maxHp, state.hp + amount);
+    spawnSkillBurst(state.x, state.y + 1.0, state.z, 0x34d399, 14, 4.4, 0.4);
+    soundManager.playHeal();
+    return state.hp - prev;
+  }
+
   function getHealthState(): PlayerHealthState {
     return {
       hp: state.hp,
@@ -2145,6 +2173,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     defaultDist: number,
     targets?: readonly THREE.Vector3[]
   ): { x: number; z: number } {
+    if (state.hasLockedTarget) {
+      return { x: state.lockedTarget.x, z: state.lockedTarget.z };
+    }
     const fwdX = Math.sin(state.facingYaw);
     const fwdZ = Math.cos(state.facingYaw);
     let px = state.x + fwdX * defaultDist;
@@ -2165,11 +2196,6 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           }
         }
       }
-    }
-    const r = Math.hypot(px, pz);
-    if (r > 18.5) {
-      px *= 18.5 / r;
-      pz *= 18.5 / r;
     }
     return { x: px, z: pz };
   }
@@ -2196,17 +2222,26 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
       p.prevPos.copy(p.pos);
 
-      if (p.homing && targets && targets.length > 0) {
+      if (p.homing) {
         let nearest: THREE.Vector3 | null = null;
-        let nearestDistSq = 18 * 18;
-        for (let k = 0; k < targets.length; k++) {
-          const tgt = targets[k];
-          const dx = tgt.x - p.pos.x;
-          const dz = tgt.z - p.pos.z;
-          const dSq = dx * dx + dz * dz;
-          if (dSq < nearestDistSq) {
-            nearestDistSq = dSq;
-            nearest = tgt;
+        if (state.hasLockedTarget) {
+          const ldx = state.lockedTarget.x - p.pos.x;
+          const ldz = state.lockedTarget.z - p.pos.z;
+          if (ldx * ldx + ldz * ldz <= 24 * 24) {
+            nearest = state.lockedTarget;
+          }
+        }
+        if (!nearest && targets && targets.length > 0) {
+          let nearestDistSq = 18 * 18;
+          for (let k = 0; k < targets.length; k++) {
+            const tgt = targets[k];
+            const dx = tgt.x - p.pos.x;
+            const dz = tgt.z - p.pos.z;
+            const dSq = dx * dx + dz * dz;
+            if (dSq < nearestDistSq) {
+              nearestDistSq = dSq;
+              nearest = tgt;
+            }
           }
         }
         if (nearest) {
@@ -2268,9 +2303,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       const pulseTimes = [0.05, 0.3, 0.56, 0.82];
       while (z.pulseIndex < pulseTimes.length && t >= pulseTimes[z.pulseIndex]) {
         z.pulseIndex += 1;
-        emitRadialPulse(z.x, z.z, 3.55, 34 + z.bonusDamage, 0.7);
-        spawnImpactRing(z.x, z.z, 0xc084fc, 0.55, 3.5, 0.28);
-        spawnSkillBurst(z.x, 1.1, z.z, 0xe9d5ff, 10, 6.2, 0.34);
+        emitRadialPulse(z.x, z.z, 3.55, 34 + z.bonusDamage, 0.7, undefined, 3, z.groundY);
+        spawnImpactRing(z.x, z.z, 0xc084fc, 0.55, 3.5, 0.28, z.groundY + 0.05);
+        spawnSkillBurst(z.x, z.groundY + 1.1, z.z, 0xe9d5ff, 10, 6.2, 0.34);
       }
 
       const fade = t < 0.12 ? t / 0.12 : Math.max(0, 1 - (t - 0.12) / 0.88);
@@ -2305,18 +2340,18 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           bh.pullTickTimer = 0.2;
           // 負數 knockbackScale 將半徑 5.2 內怪物強力吸向黑洞中心
           emitRadialPulse(bh.x, bh.z, 5.2, 16, -1.15, (hx, hz) => {
-            spawnSkillBurst(hx, 0.9, hz, 0xc084fc, 4, 3.2, 0.2);
-          });
-          spawnImpactRing(bh.x, bh.z, 0x9333ea, 4.4, 0.7, 0.22);
+            spawnSkillBurst(hx, bh.groundY + 0.9, hz, 0xc084fc, 4, 3.2, 0.2);
+          }, 3, bh.groundY);
+          spawnImpactRing(bh.x, bh.z, 0x9333ea, 4.4, 0.7, 0.22, bh.groundY + 0.05);
         }
 
         if (bh.elapsed >= bh.pullDuration) {
           bh.detonated = true;
           emitRadialPulse(bh.x, bh.z, 4.8, 96 + bh.bonusDamage, 1.9, (hx, hz) => {
-            spawnSkillBurst(hx, 1.0, hz, 0xe9d5ff, 12, 7.2, 0.36);
-          });
-          spawnImpactRing(bh.x, bh.z, 0xc084fc, 0.5, 5.0, 0.38);
-          spawnSkillBurst(bh.x, 1.0, bh.z, 0xf3e8ff, 28, 9.5, 0.45);
+            spawnSkillBurst(hx, bh.groundY + 1.0, hz, 0xe9d5ff, 12, 7.2, 0.36);
+          }, 3, bh.groundY);
+          spawnImpactRing(bh.x, bh.z, 0xc084fc, 0.5, 5.0, 0.38, bh.groundY + 0.05);
+          spawnSkillBurst(bh.x, bh.groundY + 1.0, bh.z, 0xf3e8ff, 28, 9.5, 0.45);
           soundManager.playBossSlam();
         }
       } else {
@@ -2390,14 +2425,14 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           const az = zone.centerZ + Math.sin(angle) * rad;
 
           const arrowMesh = buildArrowMesh(1.14);
-          arrowMesh.position.set(ax, 10.5, az);
+          arrowMesh.position.set(ax, zone.groundY + 10.5, az);
           arrowMesh.rotation.x = Math.PI * 0.5;
           scene.add(arrowMesh);
 
           zone.arrows.push({
             mesh: arrowMesh,
             x: ax,
-            y: 10.5,
+            y: zone.groundY + 10.5,
             z: az,
             vy: -38.0,
           });
@@ -2408,12 +2443,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         const a = zone.arrows[j];
         a.y += a.vy * dt;
         a.mesh.position.y = a.y;
-        if (a.y <= 0.18) {
+        if (a.y <= zone.groundY + 0.18) {
           scene.remove(a.mesh);
           zone.arrows.splice(j, 1);
-          spawnSkillBurst(a.x, 0.28, a.z, 0xfacc15, 8, 5.2, 0.25);
-          spawnImpactRing(a.x, a.z, 0xfef08a, 0.28, 1.85, 0.22);
-          emitRadialPulse(a.x, a.z, 2.6, 16, 0.24);
+          spawnSkillBurst(a.x, zone.groundY + 0.28, a.z, 0xfacc15, 8, 5.2, 0.25);
+          spawnImpactRing(a.x, a.z, 0xfef08a, 0.28, 1.85, 0.22, zone.groundY + 0.05);
+          emitRadialPulse(a.x, a.z, 2.6, 16, 0.24, undefined, 3, zone.groundY);
           soundManager.playBowShoot(0.42);
         }
       }
@@ -2446,7 +2481,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       }
       sp.vy -= 12 * dt;
       sp.mesh.position.x += sp.vx * dt;
-      sp.mesh.position.y = Math.max(0.04, sp.mesh.position.y + sp.vy * dt);
+      sp.mesh.position.y = Math.max(state.currentGroundY + 0.04, sp.mesh.position.y + sp.vy * dt);
       sp.mesh.position.z += sp.vz * dt;
       const r = sp.life / sp.maxLife;
       sp.mesh.scale.setScalar(r);
@@ -2472,12 +2507,34 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     delta: number,
     moveInput: MoveInput,
     cameraYaw: number,
-    targets?: readonly THREE.Vector3[]
+    lockedTargetPos?: THREE.Vector3 | readonly THREE.Vector3[] | null,
+    groundY: number | readonly THREE.Vector3[] = 0,
+    targetsArg?: readonly THREE.Vector3[]
   ): void {
     const dt = Math.min(Math.max(delta, 0), 0.05);
     if (dt <= 0) return;
     state.elapsed += dt;
     const elapsed = state.elapsed;
+
+    const isLockedArray = Array.isArray(lockedTargetPos);
+    const resolvedLockedPos = isLockedArray ? null : (lockedTargetPos as THREE.Vector3 | null | undefined);
+    const isGroundArray = Array.isArray(groundY);
+    const resolvedGroundY = isGroundArray ? 0 : (groundY as number);
+    const targets =
+      targetsArg ??
+      (isGroundArray
+        ? (groundY as readonly THREE.Vector3[])
+        : isLockedArray
+          ? (lockedTargetPos as readonly THREE.Vector3[])
+          : undefined);
+    state.currentGroundY = resolvedGroundY;
+
+    if (resolvedLockedPos) {
+      state.hasLockedTarget = true;
+      state.lockedTarget.copy(resolvedLockedPos);
+    } else {
+      state.hasLockedTarget = false;
+    }
 
     frameAoEPulses.length = 0;
 
@@ -2520,7 +2577,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     const prevZ = state.z;
     let speedRatio = 0;
 
-    // 移動控制（雙刀常駐 +15% 移速；弓箭弱攻 100% 全速奔跑不減速！）
+    const lockDx = state.hasLockedTarget ? state.lockedTarget.x - state.x : 0;
+    const lockDz = state.hasLockedTarget ? state.lockedTarget.z - state.z : 0;
+    const hasLockDir = state.hasLockedTarget && lockDx * lockDx + lockDz * lockDz > 0.0001;
+    const lockYaw = hasLockDir ? Math.atan2(lockDx, lockDz) : state.facingYaw;
+
+    // 移動控制（雙刀常駐 +15% 移速；弓箭弱攻 100% 全速奔跑不減速；鎖定時支援繞圈側移並維持面向目標）
     if (state.dodging) {
       state.dodgeTimer += dt;
       const dashSpeed = 14.5;
@@ -2534,7 +2596,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.actionMode === 'heavy' &&
       (state.heavyKind === 'tb_c4' || state.heavyKind === 'tb_c5')
     ) {
-      if (input.lenSq > 0.02) {
+      if (hasLockDir) {
+        state.facingYaw = lerpAngle(state.facingYaw, lockYaw, 1 - Math.exp(-12 * dt));
+      } else if (input.lenSq > 0.02) {
         const targetYaw = Math.atan2(input.x, input.z);
         state.facingYaw = lerpAngle(state.facingYaw, targetYaw, 1 - Math.exp(-7 * dt));
       }
@@ -2565,11 +2629,20 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.x += nx * moveSpeed * input.mag * dt;
       state.z += nz * moveSpeed * input.mag * dt;
 
-      const isBowMobileFire = currentWeapon === 'starlight_bow' && state.actionMode === 'light';
-      const turnRate = state.actionMode !== 'idle' && !isBowMobileFire ? 5.5 : 16;
-      const targetYaw = Math.atan2(nx, nz);
-      state.facingYaw = lerpAngle(state.facingYaw, targetYaw, 1 - Math.exp(-turnRate * dt));
+      if (hasLockDir) {
+        const lockTurnRate = state.actionMode !== 'idle' ? 18 : 14;
+        state.facingYaw = lerpAngle(state.facingYaw, lockYaw, 1 - Math.exp(-lockTurnRate * dt));
+      } else {
+        const isBowMobileFire = currentWeapon === 'starlight_bow' && state.actionMode === 'light';
+        const turnRate = state.actionMode !== 'idle' && !isBowMobileFire ? 5.5 : 16;
+        const targetYaw = Math.atan2(nx, nz);
+        state.facingYaw = lerpAngle(state.facingYaw, targetYaw, 1 - Math.exp(-turnRate * dt));
+      }
       speedRatio = input.mag;
+    } else if (hasLockDir) {
+      // 待機或原地施招期間持續平滑轉向鎖定目標
+      const lockTurnRate = state.actionMode !== 'idle' ? 18 : 14;
+      state.facingYaw = lerpAngle(state.facingYaw, lockYaw, 1 - Math.exp(-lockTurnRate * dt));
     }
 
     // 揮砍前衝或後躍動量衰減
@@ -2581,26 +2654,23 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.lungeVz *= lungeDamp;
     }
 
-    // 重力與落地彈壓
+    // 重力、斜坡貼合與落地彈壓
     if (!state.grounded) {
       state.vy -= 21.5 * dt;
       state.y += state.vy * dt;
-      if (state.y <= 0) {
-        state.y = 0;
+      if (state.y <= resolvedGroundY) {
+        state.y = resolvedGroundY;
         state.vy = 0;
         state.grounded = true;
         state.squash = 0.76;
         state.earPitchVel -= 7.5;
       }
-    }
-
-    // 場地半徑邊界限制
-    const maxArenaRadius = 21.5;
-    const arenaR = Math.hypot(state.x, state.z);
-    if (arenaR > maxArenaRadius) {
-      const s = maxArenaRadius / arenaR;
-      state.x *= s;
-      state.z *= s;
+    } else {
+      state.y = THREE.MathUtils.damp(state.y, resolvedGroundY, 32, dt);
+      if (Math.abs(state.y - resolvedGroundY) < 0.001) {
+        state.y = resolvedGroundY;
+      }
+      state.vy = 0;
     }
 
     state.squash = THREE.MathUtils.damp(state.squash, 1, 12, dt);
@@ -2623,9 +2693,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     root.position.set(state.x, state.y, state.z);
     root.rotation.y = state.facingYaw;
 
-    const shadowScale = Math.max(0.45, 1 - state.y * 0.25);
+    const heightAboveGround = Math.max(0, state.y - resolvedGroundY);
+    const shadowScale = Math.max(0.45, 1 - heightAboveGround * 0.25);
     contactShadow.scale.setScalar(shadowScale);
-    contactShadow.position.y = -state.y + 0.015;
+    contactShadow.position.y = -(state.y - resolvedGroundY) + 0.015;
 
     // 待機呼吸與奔跑彈跳（弓箭全速走射亦維持流暢奔跑腳步！）
     let targetWaistYaw = 0;
@@ -2885,8 +2956,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           state.stepEventFired = true;
           bodyPivot.updateMatrixWorld(true);
           staffCastAnchor.getWorldPosition(_vec3A);
-          _vec3A.y = 0.96;
-          spawnMagicOrb(_vec3A, fwdX, fwdZ, step === 4 ? 36 : 28);
+          _vec3A.y = state.y + 0.96;
+          const aimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
+          spawnMagicOrb(_vec3A, Math.sin(aimYaw), Math.cos(aimYaw), step === 4 ? 36 : 28);
           state.moonOrbs = Math.min(4, state.moonOrbs + 1);
           spawnSkillBurst(_vec3A.x, _vec3A.y, _vec3A.z, 0xa855f7, 8, 4.2, 0.25);
         }
@@ -2913,17 +2985,20 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           state.stepEventFired = true;
           bodyPivot.updateMatrixWorld(true);
           bowMuzzleAnchor.getWorldPosition(_vec3A);
-          _vec3A.y = 0.92;
+          _vec3A.y = state.y + 0.92;
+          const baseAimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
           if (step === 2 || step === 4) {
             const spread = step === 4 ? 0.12 : 0.08;
             for (let s = -1; s <= 1; s += 2) {
-              const yaw = state.facingYaw + s * spread;
+              const yaw = baseAimYaw + s * spread;
               spawnStarlightArrow(_vec3A, Math.sin(yaw), Math.cos(yaw), {
                 damage: step === 4 ? 22 : 18,
               });
             }
           } else {
-            spawnStarlightArrow(_vec3A, fwdX, fwdZ, { damage: step === 3 ? 32 : 26 });
+            spawnStarlightArrow(_vec3A, Math.sin(baseAimYaw), Math.cos(baseAimYaw), {
+              damage: step === 3 ? 32 : 26,
+            });
           }
           spawnSkillBurst(_vec3A.x, _vec3A.y, _vec3A.z, 0xfacc15, 5, 3.6, 0.18);
         }
@@ -3104,7 +3179,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               state.slamImpactDone = true;
               state.squash = 0.72;
               state.slamRingTimer = 0.26;
-              slamRing.position.set(state.x + fwdX * 1.15, 0.04, state.z + fwdZ * 1.15);
+              slamRing.position.set(state.x + fwdX * 1.15, resolvedGroundY + 0.04, state.z + fwdZ * 1.15);
               slamRing.scale.setScalar(0.5);
               slamRing.visible = true;
             }
@@ -3202,8 +3277,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
             if (hk === 'gs_c3' && state.heavyChainStep === 3) {
               // C3-3【月牙天衝】發射巨大青藍色貫穿劍氣波
-              _vec3A.set(state.x + fwdX * 1.1, 0.88, state.z + fwdZ * 1.1);
-              spawnCrescentWave(_vec3A, fwdX, fwdZ, { damage: 85, scale: 1.15 });
+              _vec3A.set(state.x + fwdX * 1.1, state.y + 0.88, state.z + fwdZ * 1.1);
+              const aimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
+              spawnCrescentWave(_vec3A, Math.sin(aimYaw), Math.cos(aimYaw), {
+                damage: 85,
+                scale: 1.15,
+              });
             } else if (hk === 'gs_c4' && state.heavyChainStep === 3) {
               // C4-3【蒼穹崩擊】地面衝擊波
               emitRadialPulse(state.x + fwdX * 1.4, state.z + fwdZ * 1.4, 3.6, 55, 1.5);
@@ -3212,11 +3291,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               // C5-4【日蝕隕星大重劈】全場巨型衝擊波
               state.vy = Math.min(state.vy, -10.5);
               emitRadialPulse(state.x + fwdX * 1.5, state.z + fwdZ * 1.5, 6.2, 110, 1.95, (hx, hz) => {
-                spawnSkillBurst(hx, 1.0, hz, 0x38bdf8, 14, 7.5, 0.4);
+                spawnSkillBurst(hx, state.y + 1.0, hz, 0x38bdf8, 14, 7.5, 0.4);
               });
               spawnImpactRing(state.x + fwdX * 1.5, state.z + fwdZ * 1.5, 0x38bdf8, 0.7, 6.4, 0.48);
               spawnImpactRing(state.x + fwdX * 1.5, state.z + fwdZ * 1.5, 0xfbbf24, 0.4, 4.6, 0.36);
-              spawnSkillBurst(state.x + fwdX * 1.5, 0.5, state.z + fwdZ * 1.5, 0x38bdf8, 28, 9.5, 0.5);
+              spawnSkillBurst(state.x + fwdX * 1.5, state.y + 0.5, state.z + fwdZ * 1.5, 0x38bdf8, 28, 9.5, 0.5);
               soundManager.playBossSlam();
             }
           }
@@ -3289,11 +3368,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           while (state.stepBurstIndex < hitCount && t >= state.stepBurstIndex * interval + 0.03) {
             state.stepBurstIndex += 1;
             emitRadialPulse(state.x, state.z, 2.55, 22, 0.55);
-            spawnSkillBurst(state.x, 0.85, state.z, 0x2dd4bf, 7, 5.2, 0.24);
+            spawnSkillBurst(state.x, state.y + 0.85, state.z, 0x2dd4bf, 7, 5.2, 0.24);
             soundManager.playTwinSlash((state.stepBurstIndex % 3) + 1);
             if (hk === 'tb_c3' && (state.stepBurstIndex === 2 || state.stepBurstIndex === 4)) {
-              _vec3A.set(state.x + fwdX * 0.9, 0.88, state.z + fwdZ * 0.9);
-              spawnCrescentWave(_vec3A, fwdX, fwdZ, {
+              _vec3A.set(state.x + fwdX * 0.9, state.y + 0.88, state.z + fwdZ * 0.9);
+              const aimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
+              spawnCrescentWave(_vec3A, Math.sin(aimYaw), Math.cos(aimYaw), {
                 kind: 'twin_wave',
                 damage: 32,
                 speed: 20,
@@ -3334,13 +3414,14 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             state.beamZoneRef.duration = Math.min(1.52, state.beamZoneRef.duration + dt * 1.4);
             state.attackDuration = Math.max(state.attackDuration, 0.2 + state.beamZoneRef.duration);
           }
-          state.beamZoneRef.mesh.position.set(state.x + fwdX * 0.85, 0.96, state.z + fwdZ * 0.85);
+          const beamY = state.y + 0.96;
+          state.beamZoneRef.mesh.position.set(state.x + fwdX * 0.85, beamY, state.z + fwdZ * 0.85);
           state.beamZoneRef.mesh.rotation.y = state.facingYaw;
-          state.beamZoneRef.hitbox.origin.set(state.x + fwdX * 0.85, 0.96, state.z + fwdZ * 0.85);
+          state.beamZoneRef.hitbox.origin.set(state.x + fwdX * 0.85, beamY, state.z + fwdZ * 0.85);
           state.beamZoneRef.hitbox.bladeBase.copy(state.beamZoneRef.hitbox.origin);
           state.beamZoneRef.hitbox.bladeTip.set(
             state.x + fwdX * (0.85 + state.beamZoneRef.length),
-            0.96,
+            beamY,
             state.z + fwdZ * (0.85 + state.beamZoneRef.length)
           );
           state.beamZoneRef.hitbox.forward.set(fwdX, 0, fwdZ);
@@ -3354,15 +3435,16 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           if (hk === 'ms_c1') {
             emitRadialPulse(state.x, state.z, 4.3, 42 + orbBonus * 10, 2.25);
             spawnImpactRing(state.x, state.z, 0xa855f7, 0.6, 4.4, 0.36);
-            spawnSkillBurst(state.x, 0.95, state.z, 0xc084fc, 22, 7.5, 0.38);
+            spawnSkillBurst(state.x, state.y + 0.95, state.z, 0xc084fc, 22, 7.5, 0.38);
           } else if (hk === 'ms_c2') {
             const count = 3 + orbBonus;
             bodyPivot.updateMatrixWorld(true);
             staffCastAnchor.getWorldPosition(_vec3A);
-            _vec3A.y = 0.96;
+            _vec3A.y = state.y + 0.96;
+            const baseAimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
             for (let i = 0; i < count; i++) {
               const offset = count > 1 ? ((i / (count - 1)) - 0.5) * 0.72 : 0;
-              const yaw = state.facingYaw + offset;
+              const yaw = baseAimYaw + offset;
               spawnMagicOrb(_vec3A, Math.sin(yaw), Math.cos(yaw), 28);
             }
           } else if (hk === 'ms_c3') {
@@ -3373,6 +3455,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             state.beamZoneRef = spawnBeamZone(
               'aurora_beam',
               state.x + fwdX * 0.85,
+              state.y + 0.96,
               state.z + fwdZ * 0.85,
               fwdX,
               fwdZ,
@@ -3420,7 +3503,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             state.z += fwdZ * dashSpd * dt;
             bodyPivot.visible = Math.sin(elapsed * 45) > 0;
             if (Math.random() < 0.75) {
-              spawnSkillBurst(state.x, 0.9, state.z, 0xf43f5e, 3, 3.8, 0.24);
+              spawnSkillBurst(state.x, state.y + 0.9, state.z, 0xf43f5e, 3, 3.8, 0.24);
             }
           } else {
             bodyPivot.visible = true;
@@ -3432,7 +3515,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               slashVfx.scale.setScalar(1.65);
               slashVfx2.scale.setScalar(1.65);
               spawnImpactRing(state.x, state.z, 0xf43f5e, 0.7, 4.3, 0.34);
-              spawnSkillBurst(state.x, 0.95, state.z, 0xfda4af, 22, 8.0, 0.4);
+              spawnSkillBurst(state.x, state.y + 0.95, state.z, 0xfda4af, 22, 8.0, 0.4);
               soundManager.playSlash(3);
             }
             forceImmediateWaistSpin = true;
@@ -3468,7 +3551,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             slashVfx.scale.setScalar(rScale);
             slashVfx2.scale.setScalar(rScale * 0.88);
             spawnImpactRing(state.x, state.z, 0xf43f5e, 0.85, hk === 'bs_c5' ? 5.2 : 4.4, 0.38);
-            spawnSkillBurst(state.x, 0.85, state.z, 0xf43f5e, 24, 8.5, 0.44);
+            spawnSkillBurst(state.x, state.y + 0.85, state.z, 0xf43f5e, 24, 8.5, 0.44);
           }
           if (state.slashActive) {
             slashVfx.rotation.y = -spin * Math.PI * 2.2;
@@ -3501,15 +3584,16 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           state.stepEventFired = true;
           bodyPivot.updateMatrixWorld(true);
           bowMuzzleAnchor.getWorldPosition(_vec3A);
-          _vec3A.y = Math.max(0.95, _vec3A.y);
+          _vec3A.y = Math.max(state.y + 0.95, _vec3A.y);
+          const baseAimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
 
           if (hk === 'sb_c1') {
             for (let s = -1; s <= 1; s++) {
-              const yaw = state.facingYaw + s * 0.24;
+              const yaw = baseAimYaw + s * 0.24;
               spawnStarlightArrow(_vec3A, Math.sin(yaw), Math.cos(yaw), { damage: 28 });
             }
           } else if (hk === 'sb_c2') {
-            spawnStarlightArrow(_vec3A, fwdX, fwdZ, {
+            spawnStarlightArrow(_vec3A, Math.sin(baseAimYaw), Math.cos(baseAimYaw), {
               damage: 72,
               speed: 38,
               piercing: true,
@@ -3523,7 +3607,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             spawnArrowRainZone(pt.x, pt.z);
           } else if (hk === 'sb_c4') {
             for (let k = 0; k < 8; k++) {
-              const yaw = state.facingYaw + (k / 8) * Math.PI * 2;
+              const yaw = baseAimYaw + (k / 8) * Math.PI * 2;
               spawnStarlightArrow(_vec3A, Math.sin(yaw), Math.cos(yaw), {
                 damage: 28,
                 speed: 24,
@@ -3533,18 +3617,23 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             }
           } else {
             // sb_c5 日蝕軌道光砲
+            const beamOriginX = state.x + fwdX * 0.9;
+            const beamOriginY = state.y + 0.96;
+            const beamOriginZ = state.z + fwdZ * 0.9;
+            const beamAimYaw = getAimYawFrom(beamOriginX, beamOriginZ, state.facingYaw);
             spawnBeamZone(
               'orbital_cannon',
-              state.x + fwdX * 0.9,
-              state.z + fwdZ * 0.9,
-              fwdX,
-              fwdZ,
+              beamOriginX,
+              beamOriginY,
+              beamOriginZ,
+              Math.sin(beamAimYaw),
+              Math.cos(beamAimYaw),
               0.7,
               46
             );
             const pt = findNearestForwardPoint(6.0, targets);
             spawnImpactRing(pt.x, pt.z, 0xfacc15, 0.8, 5.2, 0.45);
-            spawnSkillBurst(pt.x, 1.0, pt.z, 0xfef08a, 24, 9.0, 0.45);
+            spawnSkillBurst(pt.x, state.y + 1.0, pt.z, 0xfef08a, 24, 9.0, 0.45);
           }
         }
       }
@@ -3793,8 +3882,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     if (currentWeapon === 'blood_scythe') {
       if (state.actionMode === 'heavy' && state.heavyKind === 'bs_c1') {
         // 血鎖鉤鐮前方 5.6 單位拉扯線段
-        hitboxCache.bladeBase.set(state.x, 0.9, state.z);
-        hitboxCache.bladeTip.set(state.x + fwdX * 5.6, 0.9, state.z + fwdZ * 5.6);
+        hitboxCache.bladeBase.set(state.x, state.y + 0.9, state.z);
+        hitboxCache.bladeTip.set(state.x + fwdX * 5.6, state.y + 0.9, state.z + fwdZ * 5.6);
       } else {
         scytheBaseAnchor.getWorldPosition(hitboxCache.bladeBase);
         scytheTipAnchor.getWorldPosition(hitboxCache.bladeTip);
@@ -3932,6 +4021,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     setSkin: (skinId: SkinId) => applySkin(skinId),
     takeDamage,
     usePotion,
+    heal,
     getHealthState,
     update,
     getSwordHitbox,

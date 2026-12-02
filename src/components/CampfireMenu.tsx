@@ -13,7 +13,7 @@ import { MAP_LIST, type MapId } from '../game/maps';
 import { SKIN_PRICES, type SaveData } from '../game/saveData';
 import type { CampfireCameraMode } from '../game/campfireScene';
 import type { SkinId, WeaponType } from '../game/rabbitModel';
-import { WEAPON_LIST, type WeaponId } from '../game/weapons';
+import { WEAPON_CONFIGS, WEAPON_LIST, type WeaponId } from '../game/weapons';
 
 export type CampfireMenuMode = CampfireCameraMode | 'map_select';
 
@@ -65,6 +65,8 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
   const canAffordShadow = saveData.shards >= shadowPrice;
   const isMoonlightEquipped = saveData.equippedSkin === 'moonlight_knight';
   const isShadowEquipped = saveData.equippedSkin === 'shadow_assassin';
+  const equippedWeaponConfig = WEAPON_CONFIGS[saveData.equippedWeapon] ?? WEAPON_CONFIGS.greatsword;
+  const equippedWeaponAccent = toHexColor(equippedWeaponConfig.themeColor);
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between px-4 py-4 sm:px-8 sm:py-6 pt-[max(1rem,env(safe-area-inset-top))] pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] select-none">
@@ -156,7 +158,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
       {mode === 'wardrobe' && (
         <aside
           aria-label="騎士衣櫃面板"
-          className="pointer-events-auto fixed top-14 bottom-4 right-4 z-20 w-[310px] overflow-y-auto p-3 rounded-2xl border border-slate-400/25 bg-slate-950/72 backdrop-blur-xl shadow-[0_20px_50px_rgba(0,0,0,0.7)] flex flex-col gap-3 transition-all duration-300"
+          className="pointer-events-auto fixed top-12 bottom-3 right-3 sm:right-4 z-20 w-[310px] sm:w-[328px] overflow-y-auto overscroll-contain p-3 rounded-2xl border border-slate-400/25 bg-slate-950/75 backdrop-blur-xl shadow-[0_20px_50px_rgba(0,0,0,0.7)] flex flex-col gap-3 transition-all duration-300"
         >
             {/* 造型切換卡片區 */}
             <section className="flex flex-col gap-2.5">
@@ -337,6 +339,50 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                     </button>
                   );
                 })}
+              </div>
+
+              {/* 當前武器專屬出招表卡片 */}
+              <div
+                aria-label="當前武器專屬出招表"
+                className="mt-1 rounded-xl border border-[#cfa95a]/55 bg-slate-900/80 p-2.5 shadow-[0_0_20px_rgba(207,169,90,0.12)] flex flex-col gap-2"
+              >
+                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#cfa95a]/25">
+                  <h3 className="text-xs font-bold tracking-wide text-[#f3d999] truncate">
+                    📜 出招秘笈：{equippedWeaponConfig.name}
+                  </h3>
+                  <span className="shrink-0 text-[10px] font-medium text-amber-200/75">
+                    {equippedWeaponConfig.styleTag}
+                  </span>
+                </div>
+
+                <p className="rounded-lg border border-amber-400/25 bg-amber-950/35 px-2 py-1.5 text-[11px] leading-snug font-medium text-amber-200">
+                  {equippedWeaponConfig.mechanicTip}
+                </p>
+
+                <ul className="flex flex-col gap-1.5">
+                  {equippedWeaponConfig.combos.map((combo) => (
+                    <li
+                      key={`${equippedWeaponConfig.id}-${combo.input}`}
+                      className="flex items-start gap-2 rounded-lg bg-slate-950/55 px-2 py-1.5 border border-slate-700/45"
+                    >
+                      <span
+                        className="mt-0.5 shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold tracking-tight whitespace-nowrap"
+                        style={{
+                          borderColor: `${equippedWeaponAccent}88`,
+                          backgroundColor: `${equippedWeaponAccent}1f`,
+                          color: equippedWeaponAccent,
+                          boxShadow: `0 0 8px ${equippedWeaponAccent}2e`,
+                        }}
+                      >
+                        {combo.input}
+                      </span>
+                      <div className="min-w-0 text-[11px] leading-snug text-slate-300">
+                        <strong className="font-semibold text-slate-100">{combo.name}</strong>
+                        <span className="text-slate-400"> — {combo.desc}</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
               </div>
             </section>
 

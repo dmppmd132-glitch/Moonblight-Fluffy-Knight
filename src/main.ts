@@ -12,7 +12,11 @@ import {
   type CampfireSceneController,
 } from './game/campfireScene';
 import { createBoss, type BossController } from './game/boss';
-import { createEnemyManager, type EnemyManager } from './game/enemies';
+import {
+  createEnemyManager,
+  type EnemyEntity,
+  type EnemyManager,
+} from './game/enemies';
 import { MAP_CONFIGS, type MapId } from './game/maps';
 import { createPlayer, type PlayerController, type SkinId, type WeaponType } from './game/player';
 import { WEAPON_CONFIGS } from './game/weapons';
@@ -129,6 +133,23 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
 // =========================================================================
 type GamePhase = 'campfire' | 'combat';
 
+interface LockOnReticle {
+  group: THREE.Group;
+  outerRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  innerRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  dispose: () => void;
+}
+
+type LockedTargetRef =
+  | { kind: 'boss'; boss: BossController }
+  | { kind: 'enemy'; enemy: EnemyEntity };
+
+interface OutpostGuardState {
+  triggered: boolean;
+  completed: boolean;
+  guards: EnemyEntity[];
+}
+
 interface CombatSession {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
@@ -136,6 +157,8 @@ interface CombatSession {
   player: PlayerController;
   enemyManager: EnemyManager | null;
   boss: BossController | null;
+  lockReticle: LockOnReticle;
+  outpostGuards: Map<string, OutpostGuardState>;
 }
 
 const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -221,7 +244,8 @@ function updateParticles(dt: number): void {
     }
     p.vy -= p.gravity * dt;
     p.mesh.position.x += p.vx * dt;
-    p.mesh.position.y = Math.max(0.04, p.mesh.position.y + p.vy * dt);
+    const floorY = combatSession?.world.getGroundHeight(p.mesh.position.x, p.mesh.position.z) ?? 0;
+    p.mesh.position.y = Math.max(floorY + 0.04, p.mesh.position.y + p.vy * dt);
     p.mesh.position.z += p.vz * dt;
     p.mesh.rotation.x += 7 * dt;
     p.mesh.rotation.y += 6 * dt;
@@ -248,6 +272,7 @@ const combatState = {
   bossName: '',
   bossSpawned: false,
   bossVictoryDelayTimer: -1,
+  lockedTarget: null as LockedTargetRef | null,
 };
 
 const cameraState = {
@@ -279,6 +304,169 @@ const bossAlertBanner = document.getElementById('boss-alert-banner') as HTMLElem
 const musouComboBadge = document.getElementById('musou-combo-badge') as HTMLElement;
 let bossAlertHideTimeout: number | null = null;
 let lastComboLabel = '';
+
+// 92x92 半透明圓形 2D 雷達小地圖（顯示於左上角血條狀態欄正下方）
+const MINIMAP_SIZE = 92;
+const minimapCanvas = document.createElement('canvas');
+const minimapDpr = Math.min(window.devicePixelRatio || 1, 2);
+minimapCanvas.id = 'combat-minimap';
+minimapCanvas.width = Math.round(MINIMAP_SIZE * minimapDpr);
+minimapCanvas.height = Math.round(MINIMAP_SIZE * minimapDpr);
+Object.assign(minimapCanvas.style, {
+  position: 'fixed',
+  top: 'max(76px, calc(var(--safe-top) + 64px))',
+  left: 'max(14px, var(--safe-left))',
+  width: `${MINIMAP_SIZE}px`,
+  height: `${MINIMAP_SIZE}px`,
+  borderRadius: '50%',
+  background: 'rgba(9, 13, 23, 0.56)',
+  border: '1px solid rgba(148, 163, 184, 0.34)',
+  boxShadow: '0 4px 16px rgba(0, 0, 0, 0.45)',
+  backdropFilter: 'blur(6px)',
+  webkitBackdropFilter: 'blur(6px)',
+  pointerEvents: 'none',
+  zIndex: '20',
+  display: 'none',
+});
+document.body.appendChild(minimapCanvas);
+const minimapCtx = minimapCanvas.getContext('2d');
+
+function drawMinimap(session: CombatSession, elapsed: number): void {
+  if (!minimapCtx) return;
+  const ctx = minimapCtx;
+  const half = MINIMAP_SIZE * 0.5;
+  const scale = 40 / 88; // 覆蓋 Z ∈ [-81, +88] 三層神域戰場
+  const toMapX = (wx: number) => half + wx * scale;
+  const toMapY = (wz: number) => half + (wz - 4) * scale;
+
+  ctx.save();
+  ctx.setTransform(minimapDpr, 0, 0, minimapDpr, 0, 0);
+  ctx.clearRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
+
+  // 圓形遮罩裁切
+  ctx.beginPath();
+  ctx.arc(half, half, half - 1, 0, Math.PI * 2);
+  ctx.clip();
+
+  // 背景淡十字輔助線
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.moveTo(half, 3);
+  ctx.lineTo(half, MINIMAP_SIZE - 3);
+  ctx.moveTo(3, half);
+  ctx.lineTo(MINIMAP_SIZE - 3, half);
+  ctx.stroke();
+
+  // 繪製三層平台與斜坡輪廓
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.2)';
+  ctx.strokeStyle = 'rgba(203, 213, 225, 0.28)';
+  ctx.lineWidth = 0.75;
+
+  const drawCircleArea = (wx: number, wz: number, r: number) => {
+    ctx.beginPath();
+    ctx.arc(toMapX(wx), toMapY(wz), r * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  };
+  const drawRectArea = (minX: number, maxX: number, minZ: number, maxZ: number) => {
+    const x = toMapX(minX);
+    const y = toMapY(minZ);
+    const w = (maxX - minX) * scale;
+    const h = (maxZ - minZ) * scale;
+    ctx.fillRect(x, y, w, h);
+  };
+
+  drawCircleArea(0, 70, 18); // 第一層水鏡前庭
+  drawRectArea(-7, 7, 32, 52); // 第一段斜坡
+  drawRectArea(-11, 11, -5, 32); // 第二層中央十字廣場
+  drawRectArea(-24, 24, 4, 20); // 東西向石橋
+  drawCircleArea(-30, 12, 17); // 西側鳥居據點
+  drawCircleArea(30, 12, 17); // 東側星象台據點
+  drawRectArea(-7, 7, -30, -5); // 第二段發光神橋
+  drawCircleArea(0, -56, 25); // 第三層神殿本陣
+
+  // 繪製第二層雙據點狀態（未佔領紅點 / 已佔領藍點）
+  const outposts = session.world.getOutposts();
+  const pulse = 0.5 + 0.5 * Math.sin(elapsed * 5.0);
+  for (let i = 0; i < outposts.length; i++) {
+    const op = outposts[i];
+    const ox = toMapX(op.position.x);
+    const oy = toMapY(op.position.z);
+    ctx.beginPath();
+    ctx.arc(ox, oy, op.captured ? 5.2 : 5.5 + pulse * 1.8, 0, Math.PI * 2);
+    ctx.fillStyle = op.captured ? 'rgba(56, 189, 248, 0.28)' : 'rgba(239, 68, 68, 0.28)';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(ox, oy, 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = op.captured ? '#38bdf8' : '#ef4444';
+    ctx.fill();
+    ctx.lineWidth = 0.9;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+  }
+
+  // 繪製場上一般怪物微小光點
+  if (session.enemyManager) {
+    const enemies = session.enemyManager.getEnemies();
+    ctx.fillStyle = 'rgba(251, 113, 133, 0.85)';
+    for (let i = 0; i < enemies.length; i++) {
+      const en = enemies[i];
+      if (!en.alive || en.dying || en.hp <= 0) continue;
+      ctx.beginPath();
+      ctx.arc(toMapX(en.root.position.x), toMapY(en.root.position.z), 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // 繪製 Boss 位置（閃耀金點）
+  if (session.boss) {
+    const bState = session.boss.getState();
+    if (bState.alive && !bState.dying && bState.hp > 0) {
+      const bx = toMapX(session.boss.root.position.x);
+      const by = toMapY(session.boss.root.position.z);
+      ctx.beginPath();
+      ctx.arc(bx, by, 6 + pulse * 1.6, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.34)';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(bx, by, 3.8, 0, Math.PI * 2);
+      ctx.fillStyle = '#facc15';
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = '#fef08a';
+      ctx.stroke();
+    }
+  }
+
+  // 繪製兔子主角座標與面朝方向箭頭
+  const pPos = session.player.mesh.position;
+  const px = toMapX(pPos.x);
+  const py = toMapY(pPos.z);
+  const facing = session.player.mesh.rotation.y;
+  const fx = Math.sin(facing);
+  const fz = Math.cos(facing);
+
+  ctx.save();
+  ctx.translate(px, py);
+  ctx.rotate(Math.atan2(fx, -fz));
+  ctx.beginPath();
+  ctx.moveTo(0, -4.6);
+  ctx.lineTo(3.1, 3.4);
+  ctx.lineTo(0, 1.8);
+  ctx.lineTo(-3.1, 3.4);
+  ctx.closePath();
+  ctx.fillStyle = '#f8fafc';
+  ctx.fill();
+  ctx.lineWidth = 0.9;
+  ctx.strokeStyle = '#34d399';
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.restore();
+}
 
 function showBossAlertBanner(message: string, durationMs = 3000): void {
   bossAlertBanner.textContent = message;
@@ -418,6 +606,7 @@ cameraOrbitZone.addEventListener('pointerdown', (e) => {
 
 cameraOrbitZone.addEventListener('pointermove', (e) => {
   if (e.pointerId !== camTouch.pointerId) return;
+  if (combatState.lockedTarget) return;
   const dx = e.clientX - camTouch.lastX;
   const dy = e.clientY - camTouch.lastY;
   camTouch.lastX = e.clientX;
@@ -435,10 +624,114 @@ const endCamTouch = (e: PointerEvent) => {
 cameraOrbitZone.addEventListener('pointerup', endCamTouch);
 cameraOrbitZone.addEventListener('pointercancel', endCamTouch);
 
-// 右下角戰鬥按鈕：弱攻 / 閃避 / 跳躍 / 重擊派生 C1~C5
+// 右下角戰鬥按鈕：弱攻 / 閃避 / 跳躍 / 鎖定目標 / 重擊派生 C1~C5
+const btnLock = document.getElementById('btn-lock') as HTMLElement;
+const lockLabel = document.getElementById('lock-label') as HTMLElement;
 const btnSwitchWeapon = document.getElementById('btn-switch-weapon') as HTMLElement;
 const switchWeaponLabel = document.getElementById('switch-weapon-label') as HTMLElement;
 const skillCooldownMask = document.getElementById('skill-cooldown-mask') as HTMLElement | null;
+
+function createLockOnReticle(scene: THREE.Scene): LockOnReticle {
+  const group = new THREE.Group();
+  group.visible = false;
+
+  const outerGeo = new THREE.RingGeometry(0.84, 1.0, 24);
+  const outerMat = new THREE.MeshBasicMaterial({
+    color: 0xfacc15,
+    transparent: true,
+    opacity: 0.92,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const outerRing = new THREE.Mesh(outerGeo, outerMat);
+  outerRing.rotation.x = -Math.PI / 2;
+  group.add(outerRing);
+
+  const innerGeo = new THREE.RingGeometry(0.54, 0.66, 6);
+  const innerMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.88,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const innerRing = new THREE.Mesh(innerGeo, innerMat);
+  innerRing.rotation.x = -Math.PI / 2;
+  innerRing.position.y = 0.02;
+  group.add(innerRing);
+
+  scene.add(group);
+
+  return {
+    group,
+    outerRing,
+    innerRing,
+    dispose: () => {
+      scene.remove(group);
+      outerGeo.dispose();
+      outerMat.dispose();
+      innerGeo.dispose();
+      innerMat.dispose();
+    },
+  };
+}
+
+function getLockedTargetPosition(target: LockedTargetRef | null): THREE.Vector3 | null {
+  if (!target) return null;
+  if (target.kind === 'boss') {
+    const bState = target.boss.getState();
+    return bState.alive && !bState.dying && bState.hp > 0 ? target.boss.root.position : null;
+  }
+  const en = target.enemy;
+  return en.alive && !en.dying && en.hp > 0 ? en.root.position : null;
+}
+
+function findBestLockTarget(session: CombatSession, maxRange = 28): LockedTargetRef | null {
+  if (session.boss) {
+    const bState = session.boss.getState();
+    if (bState.alive && !bState.dying && bState.hp > 0) {
+      return { kind: 'boss', boss: session.boss };
+    }
+  }
+  if (session.enemyManager) {
+    const pPos = session.player.mesh.position;
+    const list = session.enemyManager.getEnemies();
+    let bestEnemy: EnemyEntity | null = null;
+    let bestDistSq = maxRange * maxRange;
+    for (let i = 0; i < list.length; i++) {
+      const en = list[i];
+      if (!en.alive || en.dying || en.hp <= 0) continue;
+      const dx = en.root.position.x - pPos.x;
+      const dz = en.root.position.z - pPos.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestEnemy = en;
+      }
+    }
+    if (bestEnemy) {
+      return { kind: 'enemy', enemy: bestEnemy };
+    }
+  }
+  return null;
+}
+
+function syncLockOnUi(): void {
+  const active = Boolean(combatState.lockedTarget);
+  btnLock.classList.toggle('locked', active);
+  lockLabel.textContent = active ? '鎖定中' : '鎖定';
+}
+
+function toggleLockOn(): void {
+  if (gamePhase !== 'combat' || !combatSession || combatState.battleResult !== 'playing') return;
+  soundManager.unlock();
+  if (combatState.lockedTarget) {
+    combatState.lockedTarget = null;
+  } else {
+    combatState.lockedTarget = findBestLockTarget(combatSession);
+  }
+  syncLockOnUi();
+}
 
 function setWeaponType(next: WeaponType): void {
   selectedWeapon = next;
@@ -457,7 +750,7 @@ function handleHeavyPress(): void {
   if (combatSession.player.triggerHeavyAttack()) {
     const pos = combatSession.player.mesh.position;
     const cfg = WEAPON_CONFIGS[combatSession.player.getCurrentWeapon()];
-    spawnBurst(pos.x, 0.9, pos.z, cfg.themeColor, 14, 4.6, 0.36);
+    spawnBurst(pos.x, pos.y + 0.9, pos.z, cfg.themeColor, 14, 4.6, 0.36);
   }
 }
 
@@ -476,7 +769,7 @@ function handleJump(): void {
   soundManager.unlock();
   if (combatSession.player.triggerJump()) {
     const pos = combatSession.player.mesh.position;
-    spawnBurst(pos.x, 0.08, pos.z, 0x94a3b8, 6, 2.2, 0.28);
+    spawnBurst(pos.x, pos.y + 0.08, pos.z, 0x94a3b8, 6, 2.2, 0.28);
   }
 }
 
@@ -485,7 +778,7 @@ function handleDodge(): void {
   soundManager.unlock();
   if (combatSession.player.triggerDodge()) {
     const pos = combatSession.player.mesh.position;
-    spawnBurst(pos.x, 0.45, pos.z, 0x38bdf8, 10, 3.8, 0.32);
+    spawnBurst(pos.x, pos.y + 0.45, pos.z, 0x38bdf8, 10, 3.8, 0.32);
   }
 }
 
@@ -498,7 +791,7 @@ function handlePotion(): void {
     combatState.potions = health.potions;
     updatePlayerHud();
     const pos = combatSession.player.mesh.position;
-    spawnBurst(pos.x, 0.85, pos.z, 0x34d399, 14, 3.8, 0.4);
+    spawnBurst(pos.x, pos.y + 0.85, pos.z, 0x34d399, 14, 3.8, 0.4);
   }
 }
 
@@ -524,6 +817,7 @@ bindActionBtn('btn-attack', handleAttack);
 bindActionBtn('btn-jump', handleJump);
 bindActionBtn('btn-dodge', handleDodge);
 bindActionBtn('btn-potion', handlePotion);
+bindActionBtn('btn-lock', toggleLockOn);
 bindActionBtn('btn-switch-weapon', handleHeavyPress, handleHeavyRelease);
 
 // 桌面鍵盤輔助操作
@@ -543,6 +837,9 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'KeyQ' || e.code === 'KeyE') {
     e.preventDefault();
     if (!e.repeat) handleHeavyPress();
+  } else if (e.code === 'KeyF' || e.code === 'Tab') {
+    e.preventDefault();
+    if (!e.repeat) toggleLockOn();
   }
 });
 window.addEventListener('keyup', (e) => {
@@ -614,7 +911,7 @@ btnSwitchSkin.addEventListener('pointerdown', (e) => {
       soundManager.playUnlockSkin();
       combatSession.player.setSkin('shadow_assassin');
       const pos = combatSession.player.mesh.position;
-      spawnBurst(pos.x, 0.9, pos.z, 0xfacc15, 16, 4.5, 0.42);
+      spawnBurst(pos.x, pos.y + 0.9, pos.z, 0xfacc15, 16, 4.5, 0.42);
     }
     syncSaveHud();
     return;
@@ -627,7 +924,7 @@ btnSwitchSkin.addEventListener('pointerdown', (e) => {
   combatSession.player.setSkin(saveData.equippedSkin);
   const isShadow = saveData.equippedSkin === 'shadow_assassin';
   const pos = combatSession.player.mesh.position;
-  spawnBurst(pos.x, 0.9, pos.z, isShadow ? 0xfacc15 : 0x38bdf8, 10, 3.6, 0.32);
+  spawnBurst(pos.x, pos.y + 0.9, pos.z, isShadow ? 0xfacc15 : 0x38bdf8, 10, 3.6, 0.32);
   syncSaveHud();
 });
 
@@ -826,11 +1123,17 @@ function settleBattle(result: 'victory' | 'defeat'): void {
   });
 
   combatSession?.player.setHeavyHeld(false);
+  combatState.lockedTarget = null;
+  syncLockOnUi();
+  if (combatSession) {
+    combatSession.lockReticle.group.visible = false;
+  }
   lastComboLabel = '';
   musouComboBadge.classList.remove('visible');
   musouComboBadge.textContent = '';
 
   hideBossAlertBanner();
+  minimapCanvas.style.display = 'none';
   updateBossHud();
   renderBattleResultOverlay();
 }
@@ -838,6 +1141,7 @@ function settleBattle(result: 'victory' | 'defeat'): void {
 function disposeCombatSession(): void {
   if (!combatSession) return;
   clearBurstParticles();
+  combatSession.lockReticle.dispose();
   combatSession.enemyManager?.dispose();
   combatSession.boss?.dispose();
   combatSession.player.dispose();
@@ -847,6 +1151,8 @@ function disposeCombatSession(): void {
 
 function enterCampfirePhase(): void {
   combatSession?.player.setHeavyHeld(false);
+  combatState.lockedTarget = null;
+  syncLockOnUi();
   lastComboLabel = '';
   musouComboBadge.classList.remove('visible');
   musouComboBadge.textContent = '';
@@ -865,6 +1171,7 @@ function enterCampfirePhase(): void {
   gamePhase = 'campfire';
   menuMode = 'menu';
   hideBossAlertBanner();
+  minimapCanvas.style.display = 'none';
   document.body.classList.add('phase-campfire');
   document.body.classList.remove('phase-combat');
 
@@ -901,7 +1208,7 @@ function enterCombatPhase(): void {
     56,
     window.innerWidth / window.innerHeight,
     0.1,
-    140
+    240
   );
   const mapConfig = MAP_CONFIGS[selectedMapId];
   const world = createWorld(combatScene, mapConfig);
@@ -912,18 +1219,28 @@ function enterCombatPhase(): void {
   player.setWeapon(selectedWeapon);
   setWeaponType(selectedWeapon);
 
-  const isBossStage = selectedMapId === 'abyssal_throne';
-  const enemyManager = isBossStage
-    ? null
-    : createEnemyManager(combatScene, mapConfig, {
-        camera: combatCamera,
-        obstacles: world.getObstacles(),
-      });
-  const boss = isBossStage
-    ? createBoss(combatScene, 'warden', {
-        obstacles: world.getObstacles(),
-      })
-    : null;
+  const pathSpawnPoints: Array<[number, number]> = [
+    [-3.5, 57],
+    [3.5, 57],
+    [0, 42],
+    [-6.5, 19],
+    [6.5, 19],
+    [0, 8],
+  ];
+  const enemyManager = createEnemyManager(combatScene, mapConfig, {
+    camera: combatCamera,
+    obstacles: world.getObstacles(),
+    spawnPoints: pathSpawnPoints.slice(0, Math.min(pathSpawnPoints.length, mapConfig.enemyCount)),
+    getGroundHeight: (x, z) => world.getGroundHeight(x, z),
+    resolveWorldCollision: (pos, r) => world.resolveCollisions(pos, r),
+  });
+  const boss: BossController | null = null;
+  const outpostGuards = new Map<string, OutpostGuardState>();
+  for (const op of world.getOutposts()) {
+    outpostGuards.set(op.id, { triggered: false, completed: false, guards: [] });
+  }
+
+  const lockReticle = createLockOnReticle(combatScene);
 
   combatSession = {
     scene: combatScene,
@@ -932,10 +1249,11 @@ function enterCombatPhase(): void {
     player,
     enemyManager,
     boss,
+    lockReticle,
+    outpostGuards,
   };
 
   const health = player.getHealthState();
-  const bossSnapshot = boss?.getState();
   combatState.playerHp = health.hp;
   combatState.maxHp = health.maxHp;
   combatState.potions = health.potions;
@@ -944,13 +1262,16 @@ function enterCombatPhase(): void {
   combatState.bankedShards = 0;
   combatState.battleResult = 'playing';
   combatState.hitstopTimer = 0;
-  combatState.bossHp = bossSnapshot?.hp ?? 0;
-  combatState.bossMaxHp = bossSnapshot?.maxHp ?? 650;
-  combatState.bossName = bossSnapshot?.name ?? '';
-  combatState.bossSpawned = isBossStage;
+  combatState.bossHp = 0;
+  combatState.bossMaxHp = 650;
+  combatState.bossName = '';
+  combatState.bossSpawned = false;
   combatState.bossVictoryDelayTimer = -1;
+  combatState.lockedTarget = null;
+  syncLockOnUi();
   combatMapNameEl.textContent = mapConfig.name;
   hideBossAlertBanner();
+  minimapCanvas.style.display = 'block';
   updatePlayerHud();
   updateBossHud();
   syncSaveHud();
@@ -960,7 +1281,7 @@ function enterCombatPhase(): void {
   cameraState.pitch = 0.42;
   cameraState.targetX = 0;
   cameraState.targetY = 0.92;
-  cameraState.targetZ = 4.5;
+  cameraState.targetZ = 70;
   cameraState.shakeTimer = 0;
 
   if (!isSoftwareGl) {
@@ -971,12 +1292,37 @@ function enterCombatPhase(): void {
 const _moveInput = { x: 0, y: 0 };
 const _targetPositions: THREE.Vector3[] = [];
 
+function lerpAngleShortest(from: number, to: number, alpha: number): number {
+  const diff = ((to - from + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+  return from + diff * alpha;
+}
+
 function updateCamera(dt: number, session: CombatSession): void {
   const pPos = session.player.mesh.position;
+  const lockedPos = getLockedTargetPosition(combatState.lockedTarget);
   const followRate = 1 - Math.exp(-11 * dt);
-  cameraState.targetX = THREE.MathUtils.lerp(cameraState.targetX, pPos.x, followRate);
-  cameraState.targetY = THREE.MathUtils.lerp(cameraState.targetY, pPos.y + 0.92, followRate);
-  cameraState.targetZ = THREE.MathUtils.lerp(cameraState.targetZ, pPos.z, followRate);
+
+  let desiredFocusX = pPos.x;
+  let desiredFocusY = pPos.y + 0.92;
+  let desiredFocusZ = pPos.z;
+
+  if (lockedPos) {
+    const dx = lockedPos.x - pPos.x;
+    const dz = lockedPos.z - pPos.z;
+    if (dx * dx + dz * dz > 0.04) {
+      const desiredYaw = Math.atan2(-dx, -dz);
+      const yawAlpha = 1 - Math.exp(-7.5 * dt);
+      cameraState.yaw = lerpAngleShortest(cameraState.yaw, desiredYaw, yawAlpha);
+    }
+    // 魂系過肩構圖：角色維持偏下，略微將焦點向鎖定目標推移
+    desiredFocusX = THREE.MathUtils.lerp(pPos.x, lockedPos.x, 0.22);
+    desiredFocusZ = THREE.MathUtils.lerp(pPos.z, lockedPos.z, 0.22);
+    desiredFocusY = pPos.y + 1.05;
+  }
+
+  cameraState.targetX = THREE.MathUtils.lerp(cameraState.targetX, desiredFocusX, followRate);
+  cameraState.targetY = THREE.MathUtils.lerp(cameraState.targetY, desiredFocusY, followRate);
+  cameraState.targetZ = THREE.MathUtils.lerp(cameraState.targetZ, desiredFocusZ, followRate);
 
   const horizDist = Math.cos(cameraState.pitch) * cameraState.distance;
   const vertDist = Math.sin(cameraState.pitch) * cameraState.distance;
@@ -1066,8 +1412,38 @@ function tick(): void {
         }
       }
 
-      session.player.update(rawDt, getCombinedMoveInput(), cameraState.yaw, _targetPositions);
-      session.world.resolveCollisions(session.player.mesh.position, 0.45);
+      let lockedPos = getLockedTargetPosition(combatState.lockedTarget);
+      if (combatState.lockedTarget && !lockedPos) {
+        // 原目標死亡時自動無縫切換下一隻最近存活怪物（若無怪則自動解除鎖定）
+        combatState.lockedTarget = findBestLockTarget(session);
+        lockedPos = getLockedTargetPosition(combatState.lockedTarget);
+        syncLockOnUi();
+      }
+
+      if (lockedPos && combatState.lockedTarget) {
+        const isBossLock = combatState.lockedTarget.kind === 'boss';
+        const pulse = 1 + Math.sin(elapsed * 5.2) * 0.05;
+        const lockGroundY = session.world.getGroundHeight(lockedPos.x, lockedPos.z);
+        session.lockReticle.group.visible = true;
+        session.lockReticle.group.position.set(lockedPos.x, lockGroundY + 0.08, lockedPos.z);
+        session.lockReticle.group.scale.setScalar((isBossLock ? 1.65 : 1.02) * pulse);
+        session.lockReticle.outerRing.rotation.z += rawDt * 1.6;
+        session.lockReticle.innerRing.rotation.z -= rawDt * 2.4;
+      } else {
+        session.lockReticle.group.visible = false;
+      }
+
+      const pPos = session.player.mesh.position;
+      const groundY = session.world.getGroundHeight(pPos.x, pPos.z);
+      session.player.update(
+        rawDt,
+        getCombinedMoveInput(),
+        cameraState.yaw,
+        lockedPos,
+        groundY,
+        _targetPositions
+      );
+      session.world.resolveCollisions(pPos, 0.45);
       dodgeCooldownMask.style.transform = `scaleY(${session.player
         .getDodgeCooldownRatio()
         .toFixed(3)})`;
@@ -1089,11 +1465,23 @@ function tick(): void {
       if (session.enemyManager) {
         const combatResult = session.enemyManager.update(
           rawDt,
-          session.player.mesh.position,
+          pPos,
           hitboxes,
           session.camera,
           session.player.isInvulnerable()
         );
+
+        // 同步怪物座標貼合三層立體地形高度
+        const activeEnemies = session.enemyManager.getEnemies();
+        for (let i = 0; i < activeEnemies.length; i++) {
+          const en = activeEnemies[i];
+          if (en.alive || en.dying) {
+            en.root.position.y = session.world.getGroundHeight(
+              en.root.position.x,
+              en.root.position.z
+            );
+          }
+        }
 
         if (combatResult.didHit) {
           combatState.hitstopTimer = 0.05;
@@ -1107,14 +1495,59 @@ function tick(): void {
           updatePlayerHud();
         }
 
+        // 無雙雙據點佔領循環（踏入半徑 15 生成守衛，清光後壓制回血 +25）
+        const outposts = session.world.getOutposts();
+        for (let i = 0; i < outposts.length; i++) {
+          const outpost = outposts[i];
+          if (outpost.captured) continue;
+          const tracker = session.outpostGuards.get(outpost.id);
+          if (!tracker) continue;
+
+          if (!tracker.triggered) {
+            const distToOutpost = Math.hypot(
+              pPos.x - outpost.position.x,
+              pPos.z - outpost.position.z
+            );
+            if (distToOutpost <= 15) {
+              tracker.triggered = true;
+              const guardCount = selectedMapId === 'abyssal_throne' ? 4 : 3;
+              tracker.guards = session.enemyManager.spawnWave(
+                outpost.position.x,
+                outpost.position.z,
+                guardCount,
+                { radius: 8.0, tag: outpost.id, noRespawn: true }
+              );
+              showBossAlertBanner(`⚔️ 突入${outpost.name}！清光守衛以壓制據點`, 2400);
+            }
+          } else if (
+            !tracker.completed &&
+            tracker.guards.length > 0 &&
+            tracker.guards.every((g) => !g.alive && !g.dying && g.hp <= 0)
+          ) {
+            tracker.completed = true;
+            session.world.setOutpostCaptured(outpost.id, true);
+            session.player.heal(25);
+            const healed = session.player.getHealthState();
+            combatState.playerHp = healed.hp;
+            updatePlayerHud();
+            spawnBurst(pPos.x, pPos.y + 0.95, pPos.z, 0x34d399, 18, 4.4, 0.46);
+            showBossAlertBanner('🚩 據點壓制成功！HP +25', 2800);
+          }
+        }
+
+        // 雙據點皆壓制完成後，於第三層奧林帕斯神殿本陣 (0, 9, -56) 召喚關卡首領
         if (
-          selectedMapId === 'moonlight_ruins' &&
-          combatState.sessionKills >= 6 &&
+          outposts.length > 0 &&
+          outposts.every((o) => o.captured) &&
           !combatState.bossSpawned
         ) {
           combatState.bossSpawned = true;
-          session.boss = createBoss(session.scene, 'direwolf', {
+          const bossType = selectedMapId === 'abyssal_throne' ? 'warden' : 'direwolf';
+          session.boss = createBoss(session.scene, bossType, {
+            spawnPosition: { x: 0, y: 9, z: -56 },
             obstacles: session.world.getObstacles(),
+            getGroundHeight: (x, z) => session.world.getGroundHeight(x, z),
+            resolveWorldCollision: (pos, r) => session.world.resolveCollisions(pos, r),
           });
           const spawnedState = session.boss.getState();
           combatState.bossHp = spawnedState.hp;
@@ -1122,10 +1555,10 @@ function tick(): void {
           combatState.bossName = spawnedState.name;
           updateBossHud();
 
-          cameraState.shakeDuration = 0.42;
-          cameraState.shakeTimer = 0.42;
-          cameraState.shakeIntensity = 0.36;
-          showBossAlertBanner('⚠️ 領域首領現身：月光腐化巨狼');
+          cameraState.shakeDuration = 0.45;
+          cameraState.shakeTimer = 0.45;
+          cameraState.shakeIntensity = 0.38;
+          showBossAlertBanner(`⚠️ 雙據點壓制！${spawnedState.name}降臨第三層神殿`, 3400);
         }
 
         if (combatResult.collectedShards > 0) {
@@ -1158,9 +1591,13 @@ function tick(): void {
       if (session.boss) {
         const bossRes = session.boss.update(
           rawDt,
-          session.player.mesh.position,
+          pPos,
           hitboxes,
           session.player.isInvulnerable()
+        );
+        session.boss.root.position.y = session.world.getGroundHeight(
+          session.boss.root.position.x,
+          session.boss.root.position.z
         );
         combatState.bossHp = bossRes.hp;
         combatState.bossMaxHp = bossRes.maxHp;
@@ -1224,6 +1661,7 @@ function tick(): void {
 
       updateParticles(rawDt);
       updateCamera(rawDt, session);
+      drawMinimap(session, elapsed);
     }
 
     renderer.render(session.scene, session.camera);

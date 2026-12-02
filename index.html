@@ -602,6 +602,33 @@
         letter-spacing: 0.02em;
       }
 
+      #btn-lock {
+        right: 172px;
+        bottom: 104px;
+        width: 56px;
+        height: 56px;
+        border-color: rgba(148, 163, 184, 0.35);
+        background: rgba(15, 23, 42, 0.72);
+      }
+
+      #btn-lock .lock-icon {
+        font-size: 15px;
+        line-height: 1;
+        pointer-events: none;
+      }
+
+      #btn-lock span:last-child {
+        font-size: 10px;
+        letter-spacing: 0.02em;
+      }
+
+      #btn-lock.locked {
+        border-color: #facc15;
+        background: rgba(113, 63, 18, 0.72);
+        color: #fef08a;
+        box-shadow: 0 0 18px rgba(250, 204, 21, 0.52);
+      }
+
       #musou-combo-badge {
         position: fixed;
         right: max(24px, var(--safe-right));
@@ -1016,6 +1043,11 @@
         <span id="potion-label">藥水 (3)</span>
       </button>
 
+      <button type="button" class="action-btn" id="btn-lock" aria-label="鎖定目標">
+        <span class="lock-icon" aria-hidden="true">🎯</span>
+        <span id="lock-label">鎖定</span>
+      </button>
+
       <button type="button" class="action-btn skill-ready" id="btn-switch-weapon" aria-label="強攻派生戰技">
         <div class="cooldown-mask" id="skill-cooldown-mask"></div>
         <span class="switch-icon" aria-hidden="true">💥</span>
@@ -1044,6 +1076,7 @@
         <ul>
           <li><strong>左下角虛擬搖桿</strong>：控制白兔沿著攝影機視角方向移動（電腦支援 WASD / 方向鍵）。</li>
           <li><strong>右半邊螢幕滑動</strong>：旋轉第三人稱跟隨攝影機視角（電腦支援滑鼠拖曳）。</li>
+          <li><strong>鎖定目標</strong>：一鍵鎖定 Boss 或最近怪物，維持魂系過肩自動跟隨與精準瞄準（電腦：F / Tab）。</li>
           <li><strong>弱攻</strong>：進行 1~4 段連段攻擊，支援動作中提前輸入緩衝（電腦：J / K）。</li>
           <li><strong>重擊（C1~C5）</strong>：依弱攻段數派生各武器專屬強攻戰技；法杖 C4 可長按延長極光射線（電腦：Q / E）。</li>
           <li><strong>閃避</strong>：向前快速衝刺並附帶短暫無敵時間（電腦：Shift）。</li>

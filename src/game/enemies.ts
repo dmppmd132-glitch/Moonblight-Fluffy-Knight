@@ -51,6 +51,8 @@ export interface EnemyEntity {
   patrolTargetX: number;
   patrolTargetZ: number;
   patrolWaitTimer: number;
+  noRespawn?: boolean;
+  tag?: string;
 }
 
 export interface EnemyManagerOptions {
@@ -62,6 +64,10 @@ export interface EnemyManagerOptions {
   spawnPoints?: ReadonlyArray<[number, number]>;
   /** 可選的地圖配置（若未以第二參數傳入 MapConfig 時使用） */
   mapConfig?: MapConfig;
+  /** 可選的地形高度查詢函式 */
+  getGroundHeight?: (x: number, z: number) => number;
+  /** 可選的世界邊界與障礙物碰撞解算函式 */
+  resolveWorldCollision?: (position: THREE.Vector3, radius: number) => void;
 }
 
 export interface EnemyManager {
@@ -73,6 +79,13 @@ export interface EnemyManager {
     camera?: THREE.Camera,
     playerInvulnerable?: boolean
   ) => EnemyUpdateResult;
+  /** 在指定座標周圍生成一波守衛怪物（支援標記與關閉自動重生） */
+  spawnWave: (
+    centerX: number,
+    centerZ: number,
+    count: number,
+    opts?: { radius?: number; tag?: string; noRespawn?: boolean }
+  ) => EnemyEntity[];
   /** 取得目前所有怪物實體列表（供小地圖、鎖定或距離查詢使用） */
   getEnemies: () => readonly EnemyEntity[];
   /** 設定或更新用於螢幕血條投影的攝影機 */
@@ -204,6 +217,9 @@ export function createEnemyManager(
 
   let activeCamera: THREE.Camera | null = options.camera ?? null;
   let worldObstacles: readonly EnemyObstacle[] = options.obstacles ?? [];
+  const sampleGroundY = options.getGroundHeight ?? (() => 0);
+  const resolveWorldCollision = options.resolveWorldCollision;
+  let nextEnemyId = 1;
   let elapsed = 0;
   const attackHitMap = new Map<number, Set<EnemyEntity>>();
 
@@ -290,7 +306,10 @@ export function createEnemyManager(
       }
       p.vy -= p.gravity * dt;
       p.mesh.position.x += p.vx * dt;
-      p.mesh.position.y = Math.max(0.04, p.mesh.position.y + p.vy * dt);
+      p.mesh.position.y = Math.max(
+        sampleGroundY(p.mesh.position.x, p.mesh.position.z) + 0.04,
+        p.mesh.position.y + p.vy * dt
+      );
       p.mesh.position.z += p.vz * dt;
       p.mesh.rotation.x += 7 * dt;
       p.mesh.rotation.y += 6 * dt;
@@ -303,9 +322,10 @@ export function createEnemyManager(
   function spawnDroppedShards(x: number, z: number): void {
     const baseCount = 3 + Math.floor(Math.random() * 3); // 基礎 3~5 顆微光碎片
     const count = Math.max(1, Math.ceil(baseCount * activeMapConfig.shardDropMultiplier));
+    const baseY = sampleGroundY(x, z);
     for (let i = 0; i < count; i++) {
       const mesh = new THREE.Mesh(sharedGeos.lootShard, lootShardMat);
-      mesh.position.set(x, 0.95, z);
+      mesh.position.set(x, baseY + 0.95, z);
       mesh.scale.set(0.85, 1.35, 0.85);
       mesh.rotation.set(Math.random() * 0.4, Math.random() * Math.PI * 2, Math.random() * 0.4);
       scene.add(mesh);
@@ -380,18 +400,23 @@ export function createEnemyManager(
         pos.z += s.vz * dt;
         s.mesh.rotation.y += 4.2 * dt;
 
-        // 限制在競技場範圍內
-        const r = Math.hypot(pos.x, pos.z);
-        if (r > 21.2) {
-          const clampScale = 21.2 / r;
-          pos.x *= clampScale;
-          pos.z *= clampScale;
-          s.vx *= -0.4;
-          s.vz *= -0.4;
+        if (resolveWorldCollision) {
+          resolveWorldCollision(pos, 0.22);
+        } else {
+          // 限制在競技場範圍內
+          const r = Math.hypot(pos.x, pos.z);
+          if (r > 21.2) {
+            const clampScale = 21.2 / r;
+            pos.x *= clampScale;
+            pos.z *= clampScale;
+            s.vx *= -0.4;
+            s.vz *= -0.4;
+          }
         }
 
-        if (pos.y <= groundY) {
-          pos.y = groundY;
+        const shardFloorY = sampleGroundY(pos.x, pos.z) + groundY;
+        if (pos.y <= shardFloorY) {
+          pos.y = shardFloorY;
           if (Math.abs(s.vy) > 1.8) {
             s.vy = -s.vy * 0.36;
             s.vx *= 0.55;
@@ -405,7 +430,8 @@ export function createEnemyManager(
         }
       } else {
         // 落地後上下懸浮並自轉
-        pos.y = groundY + Math.sin(elapsed * 3.8 + s.phase) * 0.08;
+        const shardFloorY = sampleGroundY(pos.x, pos.z) + groundY;
+        pos.y = shardFloorY + Math.sin(elapsed * 3.8 + s.phase) * 0.08;
         s.mesh.rotation.y += 2.8 * dt;
         s.mesh.rotation.x = Math.sin(elapsed * 2.1 + s.phase) * 0.16;
       }
@@ -417,8 +443,13 @@ export function createEnemyManager(
   function pickPatrolTarget(en: EnemyEntity): void {
     const ang = Math.random() * Math.PI * 2;
     const rad = 1.4 + Math.random() * 2.2;
-    en.patrolTargetX = THREE.MathUtils.clamp(en.patrolAnchorX + Math.cos(ang) * rad, -19.5, 19.5);
-    en.patrolTargetZ = THREE.MathUtils.clamp(en.patrolAnchorZ + Math.sin(ang) * rad, -19.5, 19.5);
+    if (resolveWorldCollision) {
+      en.patrolTargetX = en.patrolAnchorX + Math.cos(ang) * rad;
+      en.patrolTargetZ = en.patrolAnchorZ + Math.sin(ang) * rad;
+    } else {
+      en.patrolTargetX = THREE.MathUtils.clamp(en.patrolAnchorX + Math.cos(ang) * rad, -19.5, 19.5);
+      en.patrolTargetZ = THREE.MathUtils.clamp(en.patrolAnchorZ + Math.sin(ang) * rad, -19.5, 19.5);
+    }
   }
 
   function syncHpUi(en: EnemyEntity): void {
@@ -436,24 +467,28 @@ export function createEnemyManager(
   function resolveCollisions(en: EnemyEntity): void {
     const pos = en.root.position;
     const entityRadius = 0.58;
-    const maxArenaRadius = 21.5;
-    const r = Math.hypot(pos.x, pos.z);
-    if (r > maxArenaRadius) {
-      const s = maxArenaRadius / r;
-      pos.x *= s;
-      pos.z *= s;
-    }
+    if (resolveWorldCollision) {
+      resolveWorldCollision(pos, entityRadius);
+    } else {
+      const maxArenaRadius = 21.5;
+      const r = Math.hypot(pos.x, pos.z);
+      if (r > maxArenaRadius) {
+        const s = maxArenaRadius / r;
+        pos.x *= s;
+        pos.z *= s;
+      }
 
-    for (let i = 0; i < worldObstacles.length; i++) {
-      const ob = worldObstacles[i];
-      const dx = pos.x - ob.x;
-      const dz = pos.z - ob.z;
-      const dist = Math.hypot(dx, dz);
-      const minDist = ob.radius + entityRadius;
-      if (dist < minDist && dist > 0.0001) {
-        const push = (minDist - dist) / dist;
-        pos.x += dx * push;
-        pos.z += dz * push;
+      for (let i = 0; i < worldObstacles.length; i++) {
+        const ob = worldObstacles[i];
+        const dx = pos.x - ob.x;
+        const dz = pos.z - ob.z;
+        const dist = Math.hypot(dx, dz);
+        const minDist = ob.radius + entityRadius;
+        if (dist < minDist && dist > 0.0001) {
+          const push = (minDist - dist) / dist;
+          pos.x += dx * push;
+          pos.z += dz * push;
+        }
       }
     }
 
@@ -471,11 +506,18 @@ export function createEnemyManager(
         pos.z += dz * push;
       }
     }
+
+    pos.y = sampleGroundY(pos.x, pos.z);
   }
 
-  function createShadowFiend(id: number, spawnX: number, spawnZ: number): EnemyEntity {
+  function createShadowFiend(
+    id: number,
+    spawnX: number,
+    spawnZ: number,
+    waveOpts?: { tag?: string; noRespawn?: boolean }
+  ): EnemyEntity {
     const root = new THREE.Group();
-    root.position.set(spawnX, 0, spawnZ);
+    root.position.set(spawnX, sampleGroundY(spawnX, spawnZ), spawnZ);
 
     const bodyPivot = new THREE.Group();
     bodyPivot.position.y = 1.05;
@@ -619,11 +661,46 @@ export function createEnemyManager(
       patrolTargetX: spawnX,
       patrolTargetZ: spawnZ,
       patrolWaitTimer: 0.4 + Math.random() * 0.8,
+      noRespawn: waveOpts?.noRespawn,
+      tag: waveOpts?.tag,
     };
 
     hpBarCanvases.set(entity, { canvas: hpCanvas, ctx: hpCtx, tex: hpTex });
     pickPatrolTarget(entity);
     return entity;
+  }
+
+  function spawnWave(
+    centerX: number,
+    centerZ: number,
+    count: number,
+    opts: { radius?: number; tag?: string; noRespawn?: boolean } = {}
+  ): EnemyEntity[] {
+    const radius = opts.radius ?? 7.5;
+    const spawned: EnemyEntity[] = [];
+    for (let i = 0; i < count; i++) {
+      const ang = (i / Math.max(1, count)) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      const dist = radius * (0.45 + Math.random() * 0.45);
+      const sx = centerX + Math.cos(ang) * dist;
+      const sz = centerZ + Math.sin(ang) * dist;
+      const en = createShadowFiend(nextEnemyId++, sx, sz, {
+        tag: opts.tag,
+        noRespawn: opts.noRespawn ?? true,
+      });
+      resolveCollisions(en);
+      spawnBurst(
+        en.root.position.x,
+        en.root.position.y + 0.9,
+        en.root.position.z,
+        activeMapConfig.crystalColor,
+        10,
+        4.5,
+        0.4
+      );
+      enemies.push(en);
+      spawned.push(en);
+    }
+    return spawned;
   }
 
   const spawnPool: ReadonlyArray<[number, number]> = options.spawnPoints ?? [
@@ -636,7 +713,9 @@ export function createEnemyManager(
     [5.8, -14.2],
     [0.0, -16.5],
   ];
-  const targetEnemyCount = Math.max(1, Math.floor(activeMapConfig.enemyCount));
+  const targetEnemyCount = options.spawnPoints
+    ? options.spawnPoints.length
+    : Math.max(1, Math.floor(activeMapConfig.enemyCount));
   for (let i = 0; i < targetEnemyCount; i++) {
     let sx: number;
     let sz: number;
@@ -647,7 +726,7 @@ export function createEnemyManager(
       sx = Math.cos(ang) * 13.5;
       sz = Math.sin(ang) * 13.5;
     }
-    enemies.push(createShadowFiend(i + 1, sx, sz));
+    enemies.push(createShadowFiend(nextEnemyId++, sx, sz));
   }
 
   function applyDamageToEnemy(
@@ -681,7 +760,7 @@ export function createEnemyManager(
 
     spawnBurst(
       en.root.position.x,
-      1.05,
+      en.root.position.y + 1.05,
       en.root.position.z,
       0x7dd3fc,
       hitbox.comboStep === 3 ? 18 : 13,
@@ -702,14 +781,22 @@ export function createEnemyManager(
 
       spawnBurst(
         en.root.position.x,
-        1.05,
+        en.root.position.y + 1.05,
         en.root.position.z,
         activeMapConfig.crystalColor,
         18,
         7.2,
         0.55
       );
-      spawnBurst(en.root.position.x, 1.05, en.root.position.z, 0x1e1b4b, 12, 5.0, 0.5);
+      spawnBurst(
+        en.root.position.x,
+        en.root.position.y + 1.05,
+        en.root.position.z,
+        0x1e1b4b,
+        12,
+        5.0,
+        0.5
+      );
       spawnDroppedShards(en.root.position.x, en.root.position.z);
       return true;
     }
@@ -832,7 +919,7 @@ export function createEnemyManager(
           en.dying = false;
           en.alive = false;
           en.root.visible = false;
-          en.respawnTimer = 3.5;
+          en.respawnTimer = en.noRespawn ? -1 : 3.5;
           en.bodyPivot.scale.setScalar(1);
           en.armorMat.emissive.copy(coreBaseEmissive);
           en.armorMat.emissiveIntensity = coreBaseEmissiveIntensity;
@@ -846,17 +933,32 @@ export function createEnemyManager(
         continue;
       }
 
-      // 死亡等待重生
+      // 死亡等待重生（據點守衛 noRespawn 不重生）
       if (!en.alive) {
+        if (en.noRespawn) {
+          continue;
+        }
         en.respawnTimer -= dt;
         if (en.respawnTimer <= 0) {
           const ang = Math.random() * Math.PI * 2;
-          const dist = 10.5 + Math.random() * 5.0;
-          const sx = THREE.MathUtils.clamp(playerPos.x + Math.cos(ang) * dist, -18, 18);
-          const sz = THREE.MathUtils.clamp(playerPos.z + Math.sin(ang) * dist, -18, 18);
-          en.root.position.set(sx, 0, sz);
-          en.patrolAnchorX = sx;
-          en.patrolAnchorZ = sz;
+          const dist = resolveWorldCollision ? 3.0 + Math.random() * 4.5 : 10.5 + Math.random() * 5.0;
+          const baseX = resolveWorldCollision ? en.patrolAnchorX : playerPos.x;
+          const baseZ = resolveWorldCollision ? en.patrolAnchorZ : playerPos.z;
+          const sx = resolveWorldCollision
+            ? baseX + Math.cos(ang) * dist
+            : THREE.MathUtils.clamp(baseX + Math.cos(ang) * dist, -18, 18);
+          const sz = resolveWorldCollision
+            ? baseZ + Math.sin(ang) * dist
+            : THREE.MathUtils.clamp(baseZ + Math.sin(ang) * dist, -18, 18);
+          en.root.position.set(sx, sampleGroundY(sx, sz), sz);
+          if (resolveWorldCollision) {
+            resolveWorldCollision(en.root.position, 0.58);
+            en.root.position.y = sampleGroundY(en.root.position.x, en.root.position.z);
+          }
+          if (!resolveWorldCollision) {
+            en.patrolAnchorX = sx;
+            en.patrolAnchorZ = sz;
+          }
           pickPatrolTarget(en);
 
           en.hp = en.maxHp;
@@ -873,7 +975,15 @@ export function createEnemyManager(
           en.bodyPivot.scale.setScalar(1);
           en.alive = true;
           en.root.visible = true;
-          spawnBurst(sx, 0.9, sz, activeMapConfig.crystalColor, 12, 4.5, 0.45);
+          spawnBurst(
+            en.root.position.x,
+            en.root.position.y + 0.9,
+            en.root.position.z,
+            activeMapConfig.crystalColor,
+            12,
+            4.5,
+            0.45
+          );
         }
         continue;
       }
@@ -944,7 +1054,7 @@ export function createEnemyManager(
             en.auraRing.material.opacity = 0.85;
             spawnBurst(
               en.root.position.x + dirX * 0.35,
-              1.0,
+              en.root.position.y + 1.0,
               en.root.position.z + dirZ * 0.35,
               0xef4444,
               8,
@@ -952,7 +1062,7 @@ export function createEnemyManager(
               0.28
             );
 
-            if (!playerInvulnerable && playerPos.y < 0.85) {
+            if (!playerInvulnerable && playerPos.y - en.root.position.y < 0.85) {
               playerDamaged += enemyAttackDamage;
               if (!attackerPos) {
                 attackerPos = en.root.position.clone();
@@ -1008,7 +1118,11 @@ export function createEnemyManager(
       // 血條 UI 更新：若有提供 camera 且存在 #enemy-hud-layer 則用螢幕投影；否則啟用 3D 頭頂血條
       if (en.hpWrap && activeCamera) {
         en.hpBarSprite.visible = false;
-        _projVec.set(en.root.position.x, en.bodyPivot.position.y + 1.05, en.root.position.z);
+        _projVec.set(
+          en.root.position.x,
+          en.root.position.y + en.bodyPivot.position.y + 1.05,
+          en.root.position.z
+        );
         _projVec.project(activeCamera);
 
         if (_projVec.z > 1 || _projVec.z < -1) {
@@ -1080,6 +1194,7 @@ export function createEnemyManager(
 
   return {
     update,
+    spawnWave,
     getEnemies: () => enemies,
     setCamera: (camera: THREE.Camera | null) => {
       activeCamera = camera;

@@ -15,9 +15,13 @@ export interface BossOptions {
   /** 首領類型（預設 'warden'；第 1 關可傳入 'direwolf'） */
   bossType?: BossType;
   /** 初始生成座標（預設位於競技場深處 x: 0, z: -10.5） */
-  spawnPosition?: { x: number; z: number };
+  spawnPosition?: { x: number; y?: number; z: number };
   /** 可選的場地障礙物清單 */
   obstacles?: readonly BossObstacle[];
+  /** 可選的地形高度查詢函式 */
+  getGroundHeight?: (x: number, z: number) => number;
+  /** 可選的世界邊界與障礙物碰撞解算函式 */
+  resolveWorldCollision?: (position: THREE.Vector3, radius: number) => void;
 }
 
 export interface BossUpdateResult {
@@ -365,11 +369,14 @@ export function createBoss(
   };
 
   let worldObstacles: readonly BossObstacle[] = options.obstacles ?? [];
+  const sampleGroundY = options.getGroundHeight ?? (() => spawnYBase);
+  const resolveWorldCollision = options.resolveWorldCollision;
 
   const root = addObj(new THREE.Group());
   const spawnX = options.spawnPosition?.x ?? 0;
   const spawnZ = options.spawnPosition?.z ?? -10.5;
-  root.position.set(spawnX, 0, spawnZ);
+  const spawnYBase = options.spawnPosition?.y ?? options.getGroundHeight?.(spawnX, spawnZ) ?? 0;
+  root.position.set(spawnX, spawnYBase, spawnZ);
 
   const contactShadow = new THREE.Mesh(
     trackGeo(new THREE.CircleGeometry(isDirewolf ? 1.55 : 1.75, 28)),
@@ -1350,7 +1357,7 @@ export function createBoss(
   // 2. 動態填充地面紅圈／直線紅毯預警系統（隨 Boss 類型自動套用對應尺寸）
   // =========================================================================
   const telegraphRoot = addObj(new THREE.Group());
-  telegraphRoot.position.y = 0.04;
+  telegraphRoot.position.y = root.position.y + 0.04;
 
   const borderMat = trackMat(
     new THREE.MeshBasicMaterial({
@@ -1568,7 +1575,7 @@ export function createBoss(
     });
     const mesh = new THREE.Mesh(sharedShockGeo, mat);
     mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(x, 0.08, z);
+    mesh.position.set(x, sampleGroundY(x, z) + 0.08, z);
     scene.add(mesh);
     shockwaves.push({
       mesh,
@@ -1583,6 +1590,8 @@ export function createBoss(
     for (let i = 0; i < spikeCount; i++) {
       const ang = (i / spikeCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.22;
       const r = radius * (0.35 + Math.random() * 0.6);
+      const sx = cx + Math.cos(ang) * r;
+      const sz = cz + Math.sin(ang) * r;
       const mat = new THREE.MeshStandardMaterial({
         color: 0x38bdf8,
         emissive: 0x0ea5e9,
@@ -1594,7 +1603,7 @@ export function createBoss(
         opacity: 1,
       });
       const mesh = new THREE.Mesh(sharedSpikeEruptGeo, mat);
-      mesh.position.set(cx + Math.cos(ang) * r, 0.0, cz + Math.sin(ang) * r);
+      mesh.position.set(sx, sampleGroundY(sx, sz), sz);
       mesh.rotation.set(
         (Math.random() - 0.5) * 0.32,
         Math.random() * Math.PI * 2,
@@ -1613,9 +1622,10 @@ export function createBoss(
   }
 
   function spawnBossLootExplosion(x: number, z: number): void {
+    const baseY = sampleGroundY(x, z);
     for (let i = 0; i < BOSS_SHARD_DROP_COUNT; i++) {
       const mesh = new THREE.Mesh(sharedShardGeo, lootShardMat);
-      mesh.position.set(x, 1.2 + Math.random() * 0.5, z);
+      mesh.position.set(x, baseY + 1.2 + Math.random() * 0.5, z);
       mesh.scale.set(0.9, 1.45, 0.9);
       mesh.rotation.set(Math.random() * 0.5, Math.random() * Math.PI * 2, Math.random() * 0.5);
       scene.add(mesh);
@@ -1666,29 +1676,38 @@ export function createBoss(
 
   function resolveBossCollisions(): void {
     const bossRadius = isDirewolf ? 1.15 : 1.35;
-    const maxArenaRadius = 16.8;
-    const r = Math.hypot(root.position.x, root.position.z);
-    if (r > maxArenaRadius && r > 0.0001) {
-      const s = maxArenaRadius / r;
-      root.position.x *= s;
-      root.position.z *= s;
-    }
+    if (resolveWorldCollision) {
+      resolveWorldCollision(root.position, bossRadius);
+    } else {
+      const maxArenaRadius = 16.8;
+      const dxC = root.position.x - spawnX;
+      const dzC = root.position.z - spawnZ;
+      const r = Math.hypot(dxC, dzC);
+      if (r > maxArenaRadius && r > 0.0001) {
+        const s = maxArenaRadius / r;
+        root.position.x = spawnX + dxC * s;
+        root.position.z = spawnZ + dzC * s;
+      }
 
-    for (let i = 0; i < worldObstacles.length; i++) {
-      const ob = worldObstacles[i];
-      const dx = root.position.x - ob.x;
-      const dz = root.position.z - ob.z;
-      const dist = Math.hypot(dx, dz);
-      const minDist = ob.radius + bossRadius;
-      if (dist < minDist && dist > 0.0001) {
-        const push = (minDist - dist) / dist;
-        root.position.x += dx * push;
-        root.position.z += dz * push;
+      for (let i = 0; i < worldObstacles.length; i++) {
+        const ob = worldObstacles[i];
+        const dx = root.position.x - ob.x;
+        const dz = root.position.z - ob.z;
+        const dist = Math.hypot(dx, dz);
+        const minDist = ob.radius + bossRadius;
+        if (dist < minDist && dist > 0.0001) {
+          const push = (minDist - dist) / dist;
+          root.position.x += dx * push;
+          root.position.z += dz * push;
+        }
       }
     }
+    root.position.y = sampleGroundY(root.position.x, root.position.z);
+    telegraphRoot.position.y = root.position.y + 0.04;
   }
 
   function beginAttackTelegraph(type: BossAttackType, playerPos: THREE.Vector3): void {
+    telegraphRoot.position.y = root.position.y + 0.04;
     currentAttack = type;
     phaseState = 'telegraph';
     stateTimer = 0;
@@ -1823,7 +1842,7 @@ export function createBoss(
       const sparkZ = bz - (dist > 0.01 ? (dz / dist) * 0.7 : 0);
       spawnSparks(
         sparkX,
-        isDirewolf ? 1.35 : 1.85,
+        root.position.y + (isDirewolf ? 1.35 : 1.85),
         sparkZ,
         isDirewolf ? 0x38bdf8 : 0xfbbf24,
         16,
@@ -1838,7 +1857,7 @@ export function createBoss(
         deathTimer = 1.15;
         hideAllTelegraphs();
         const deathColor = isDirewolf ? 0x38bdf8 : 0xf59e0b;
-        spawnSparks(bx, isDirewolf ? 1.45 : 2.0, bz, deathColor, 38, 9.5, 0.72);
+        spawnSparks(bx, root.position.y + (isDirewolf ? 1.45 : 2.0), bz, deathColor, 38, 9.5, 0.72);
         spawnShockwave(bx, bz, isDirewolf ? 0x7dd3fc : 0xfbbf24, isDirewolf ? 5.6 : 7.2);
         spawnBossLootExplosion(bx, bz);
         soundManager.playUnlockSkin();
@@ -1862,7 +1881,10 @@ export function createBoss(
       }
       s.vy -= s.gravity * dt;
       s.mesh.position.x += s.vx * dt;
-      s.mesh.position.y = Math.max(0.05, s.mesh.position.y + s.vy * dt);
+      s.mesh.position.y = Math.max(
+        sampleGroundY(s.mesh.position.x, s.mesh.position.z) + 0.05,
+        s.mesh.position.y + s.vy * dt
+      );
       s.mesh.position.z += s.vz * dt;
       const t = s.life / s.maxLife;
       s.mesh.scale.setScalar(t);
@@ -1942,17 +1964,22 @@ export function createBoss(
         pos.z += d.vz * dt;
         d.mesh.rotation.y += 4.5 * dt;
 
-        const r = Math.hypot(pos.x, pos.z);
-        if (r > 17.4) {
-          const clampScale = 17.4 / r;
-          pos.x *= clampScale;
-          pos.z *= clampScale;
-          d.vx *= -0.45;
-          d.vz *= -0.45;
+        if (resolveWorldCollision) {
+          resolveWorldCollision(pos, 0.25);
+        } else {
+          const r = Math.hypot(pos.x - spawnX, pos.z - spawnZ);
+          if (r > 17.4) {
+            const clampScale = 17.4 / r;
+            pos.x = spawnX + (pos.x - spawnX) * clampScale;
+            pos.z = spawnZ + (pos.z - spawnZ) * clampScale;
+            d.vx *= -0.45;
+            d.vz *= -0.45;
+          }
         }
 
-        if (pos.y <= groundY) {
-          pos.y = groundY;
+        const shardFloorY = sampleGroundY(pos.x, pos.z) + groundY;
+        if (pos.y <= shardFloorY) {
+          pos.y = shardFloorY;
           if (Math.abs(d.vy) > 1.8) {
             d.vy = -d.vy * 0.36;
             d.vx *= 0.58;
@@ -1965,7 +1992,8 @@ export function createBoss(
           }
         }
       } else {
-        pos.y = groundY + Math.sin(elapsed * 3.8 + d.phase) * 0.09;
+        const shardFloorY = sampleGroundY(pos.x, pos.z) + groundY;
+        pos.y = shardFloorY + Math.sin(elapsed * 3.8 + d.phase) * 0.09;
         d.mesh.rotation.y += 2.8 * dt;
       }
     }
@@ -2128,14 +2156,18 @@ export function createBoss(
 
           spawnShockwave(lockedOriginX, lockedOriginZ, 0x38bdf8, SLAM_RADIUS * 1.08);
           spawnCrystalEruptionRing(lockedOriginX, lockedOriginZ, SLAM_RADIUS);
-          spawnSparks(lockedOriginX, 0.35, lockedOriginZ, 0x38bdf8, 30, 8.8, 0.5);
+          spawnSparks(lockedOriginX, root.position.y + 0.35, lockedOriginZ, 0x38bdf8, 30, 8.8, 0.5);
           soundManager.playBossSlam();
 
           const distToCenter = Math.hypot(
             playerPos.x - lockedOriginX,
             playerPos.z - lockedOriginZ
           );
-          if (!playerInvulnerable && distToCenter <= SLAM_RADIUS && playerPos.y < 1.25) {
+          if (
+            !playerInvulnerable &&
+            distToCenter <= SLAM_RADIUS &&
+            playerPos.y - root.position.y < 1.25
+          ) {
             playerDamaged += SLAM_DAMAGE;
             attackerPos = root.position.clone();
           }
@@ -2160,21 +2192,35 @@ export function createBoss(
         }
 
         if (Math.random() < 0.75) {
-          spawnSparks(root.position.x, 0.65, root.position.z, 0x38bdf8, 2, 4.5, 0.24);
+          spawnSparks(
+            root.position.x,
+            root.position.y + 0.65,
+            root.position.z,
+            0x38bdf8,
+            2,
+            4.5,
+            0.24
+          );
         }
 
         const hitDist = Math.hypot(
           playerPos.x - root.position.x,
           playerPos.z - root.position.z
         );
-        if (!chargeHitDealt && !playerInvulnerable && hitDist < 1.55 && playerPos.y < 1.4) {
+        if (
+          !chargeHitDealt &&
+          !playerInvulnerable &&
+          hitDist < 1.55 &&
+          playerPos.y - root.position.y < 1.4
+        ) {
           chargeHitDealt = true;
           playerDamaged += CHARGE_DAMAGE;
           attackerPos = root.position.clone();
           soundManager.playHit();
         }
 
-        if (Math.hypot(root.position.x, root.position.z) > 16.4) {
+        const maxChargeBound = resolveWorldCollision ? 23.5 : 16.4;
+        if (Math.hypot(root.position.x - spawnX, root.position.z - spawnZ) > maxChargeBound) {
           stateTimer = stateDuration;
         }
       }
@@ -2324,14 +2370,18 @@ export function createBoss(
           const impactX = root.position.x + Math.sin(lockedYaw) * 1.4;
           const impactZ = root.position.z + Math.cos(lockedYaw) * 1.4;
           spawnShockwave(root.position.x, root.position.z, 0xfbbf24, SLAM_RADIUS * 1.1);
-          spawnSparks(impactX, 0.25, impactZ, 0xf59e0b, 32, 9.5, 0.55);
+          spawnSparks(impactX, root.position.y + 0.25, impactZ, 0xf59e0b, 32, 9.5, 0.55);
           soundManager.playBossSlam();
 
           const distToCenter = Math.hypot(
             playerPos.x - lockedOriginX,
             playerPos.z - lockedOriginZ
           );
-          if (!playerInvulnerable && distToCenter <= SLAM_RADIUS && playerPos.y < 1.25) {
+          if (
+            !playerInvulnerable &&
+            distToCenter <= SLAM_RADIUS &&
+            playerPos.y - root.position.y < 1.25
+          ) {
             playerDamaged += SLAM_DAMAGE;
             attackerPos = root.position.clone();
           }
@@ -2356,7 +2406,7 @@ export function createBoss(
           wp.armPivotR.rotation.set(-1.1, 1.15, -0.9);
           const sweepX = root.position.x + Math.sin(lockedYaw) * 2.4;
           const sweepZ = root.position.z + Math.cos(lockedYaw) * 2.4;
-          spawnSparks(sweepX, 1.1, sweepZ, 0xfcd34d, 22, 8.2, 0.42);
+          spawnSparks(sweepX, root.position.y + 1.1, sweepZ, 0xfcd34d, 22, 8.2, 0.42);
           soundManager.playSlash(3);
 
           const pdx = playerPos.x - lockedOriginX;
@@ -2370,7 +2420,7 @@ export function createBoss(
             !playerInvulnerable &&
             pDist <= CLEAVE_RADIUS &&
             dot >= Math.cos(CLEAVE_ARC_RAD * 0.5) &&
-            playerPos.y < 1.3
+            playerPos.y - root.position.y < 1.3
           ) {
             playerDamaged += CLEAVE_DAMAGE;
             attackerPos = root.position.clone();
@@ -2407,21 +2457,35 @@ export function createBoss(
         wp.legPivots[1].rotation.x = -Math.sin(runWave) * 0.45;
 
         if (Math.random() < 0.65) {
-          spawnSparks(root.position.x, 0.3, root.position.z, 0xf59e0b, 2, 4.2, 0.24);
+          spawnSparks(
+            root.position.x,
+            root.position.y + 0.3,
+            root.position.z,
+            0xf59e0b,
+            2,
+            4.2,
+            0.24
+          );
         }
 
         const hitDist = Math.hypot(
           playerPos.x - root.position.x,
           playerPos.z - root.position.z
         );
-        if (!chargeHitDealt && !playerInvulnerable && hitDist < 1.65 && playerPos.y < 1.45) {
+        if (
+          !chargeHitDealt &&
+          !playerInvulnerable &&
+          hitDist < 1.65 &&
+          playerPos.y - root.position.y < 1.45
+        ) {
           chargeHitDealt = true;
           playerDamaged += CHARGE_DAMAGE;
           attackerPos = root.position.clone();
           soundManager.playHit();
         }
 
-        if (Math.hypot(root.position.x, root.position.z) > 16.4) {
+        const maxChargeBound = resolveWorldCollision ? 23.5 : 16.4;
+        if (Math.hypot(root.position.x - spawnX, root.position.z - spawnZ) > maxChargeBound) {
           stateTimer = stateDuration;
         }
       }
