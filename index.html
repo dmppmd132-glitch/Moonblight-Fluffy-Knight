@@ -74,6 +74,7 @@
       body.phase-campfire .hud-top-right,
       body.phase-campfire #enemy-hud-layer,
       body.phase-campfire #boss-hud,
+      body.phase-campfire #boss-alert-banner,
       body.phase-campfire #camera-orbit-zone,
       body.phase-campfire #joystick-zone,
       body.phase-campfire .action-cluster,
@@ -287,6 +288,34 @@
         background: linear-gradient(90deg, #7f1d1d, #b91c1c, #ef4444);
         box-shadow: 0 0 12px rgba(239, 68, 68, 0.45);
         transition: width 0.12s ease-out;
+      }
+
+      /* Boss Appearance Warning Banner */
+      #boss-alert-banner {
+        position: fixed;
+        top: max(112px, calc(var(--safe-top) + 98px));
+        left: 50%;
+        transform: translate(-50%, -10px) scale(0.96);
+        opacity: 0;
+        pointer-events: none;
+        z-index: 28;
+        padding: 9px 18px;
+        border-radius: 10px;
+        background: rgba(24, 9, 14, 0.88);
+        border: 1px solid rgba(248, 113, 113, 0.7);
+        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.72), 0 0 22px rgba(239, 68, 68, 0.35);
+        color: #fecaca;
+        font-size: 14px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        white-space: nowrap;
+        text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95);
+        transition: opacity 0.22s ease, transform 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+      }
+
+      #boss-alert-banner.visible {
+        opacity: 1;
+        transform: translate(-50%, 0) scale(1);
       }
 
       .hud-top-right {
@@ -846,7 +875,7 @@
       </div>
     </div>
 
-    <!-- Top-Center Boss HP Bar (Stage 3) -->
+    <!-- Top-Center Boss HP Bar (Dynamic Stage 1 / Stage 3) -->
     <div id="boss-hud" aria-live="polite">
       <div class="boss-hud-header">
         <span class="boss-hud-title" id="boss-hud-name">日蝕重裝巨像 · ECLIPSE COLOSSAL WARDEN</span>
@@ -855,6 +884,11 @@
       <div class="boss-hp-track">
         <div class="boss-hp-fill" id="boss-hp-fill"></div>
       </div>
+    </div>
+
+    <!-- Boss Spawn Warning Banner -->
+    <div id="boss-alert-banner" role="status" aria-live="assertive">
+      ⚠️ 領域首領現身：月光腐化巨狼
     </div>
 
     <!-- Top-Right Compact Controls -->

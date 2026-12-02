@@ -245,6 +245,8 @@ const combatState = {
   hitstopTimer: 0,
   bossHp: 0,
   bossMaxHp: 650,
+  bossName: '',
+  bossSpawned: false,
   bossVictoryDelayTimer: -1,
 };
 
@@ -270,17 +272,41 @@ const potionLabelEl = document.getElementById('potion-label') as HTMLElement;
 const dodgeCooldownMask = document.getElementById('dodge-cooldown-mask') as HTMLElement;
 const damageVignette = document.getElementById('damage-vignette') as HTMLElement;
 const bossHudEl = document.getElementById('boss-hud') as HTMLElement;
+const bossHudName = document.getElementById('boss-hud-name') as HTMLElement;
 const bossHpFill = document.getElementById('boss-hp-fill') as HTMLElement;
 const bossHpText = document.getElementById('boss-hud-hp-text') as HTMLElement;
+const bossAlertBanner = document.getElementById('boss-alert-banner') as HTMLElement;
+let bossAlertHideTimeout: number | null = null;
+
+function showBossAlertBanner(message: string, durationMs = 3000): void {
+  bossAlertBanner.textContent = message;
+  bossAlertBanner.classList.add('visible');
+  if (bossAlertHideTimeout !== null) {
+    window.clearTimeout(bossAlertHideTimeout);
+  }
+  bossAlertHideTimeout = window.setTimeout(() => {
+    bossAlertBanner.classList.remove('visible');
+    bossAlertHideTimeout = null;
+  }, durationMs);
+}
+
+function hideBossAlertBanner(): void {
+  if (bossAlertHideTimeout !== null) {
+    window.clearTimeout(bossAlertHideTimeout);
+    bossAlertHideTimeout = null;
+  }
+  bossAlertBanner.classList.remove('visible');
+}
 
 function updateBossHud(): void {
   const showBoss =
     gamePhase === 'combat' &&
-    selectedMapId === 'abyssal_throne' &&
+    Boolean(combatSession?.boss) &&
     combatState.bossHp > 0 &&
     combatState.battleResult === 'playing';
   bossHudEl.classList.toggle('visible', showBoss);
   if (!showBoss) return;
+  bossHudName.textContent = combatState.bossName;
   const pct = Math.max(
     0,
     Math.min(100, (combatState.bossHp / Math.max(1, combatState.bossMaxHp)) * 100)
@@ -787,6 +813,7 @@ function settleBattle(result: 'victory' | 'defeat'): void {
     keys[code] = false;
   });
 
+  hideBossAlertBanner();
   updateBossHud();
   renderBattleResultOverlay();
 }
@@ -816,6 +843,7 @@ function enterCampfirePhase(): void {
 
   gamePhase = 'campfire';
   menuMode = 'menu';
+  hideBossAlertBanner();
   document.body.classList.add('phase-campfire');
   document.body.classList.remove('phase-combat');
 
@@ -871,7 +899,7 @@ function enterCombatPhase(): void {
         obstacles: world.getObstacles(),
       });
   const boss = isBossStage
-    ? createBoss(combatScene, {
+    ? createBoss(combatScene, 'warden', {
         obstacles: world.getObstacles(),
       })
     : null;
@@ -897,8 +925,11 @@ function enterCombatPhase(): void {
   combatState.hitstopTimer = 0;
   combatState.bossHp = bossSnapshot?.hp ?? 0;
   combatState.bossMaxHp = bossSnapshot?.maxHp ?? 650;
+  combatState.bossName = bossSnapshot?.name ?? '';
+  combatState.bossSpawned = isBossStage;
   combatState.bossVictoryDelayTimer = -1;
   combatMapNameEl.textContent = mapConfig.name;
+  hideBossAlertBanner();
   updatePlayerHud();
   updateBossHud();
   syncSaveHud();
@@ -1048,6 +1079,27 @@ function tick(): void {
           updatePlayerHud();
         }
 
+        if (
+          selectedMapId === 'moonlight_ruins' &&
+          combatState.sessionKills >= 6 &&
+          !combatState.bossSpawned
+        ) {
+          combatState.bossSpawned = true;
+          session.boss = createBoss(session.scene, 'direwolf', {
+            obstacles: session.world.getObstacles(),
+          });
+          const spawnedState = session.boss.getState();
+          combatState.bossHp = spawnedState.hp;
+          combatState.bossMaxHp = spawnedState.maxHp;
+          combatState.bossName = spawnedState.name;
+          updateBossHud();
+
+          cameraState.shakeDuration = 0.42;
+          cameraState.shakeTimer = 0.42;
+          cameraState.shakeIntensity = 0.36;
+          showBossAlertBanner('⚠️ 領域首領現身：月光腐化巨狼');
+        }
+
         if (combatResult.collectedShards > 0) {
           combatState.sessionShards += combatResult.collectedShards;
           updatePlayerHud();
@@ -1084,6 +1136,7 @@ function tick(): void {
         );
         combatState.bossHp = bossRes.hp;
         combatState.bossMaxHp = bossRes.maxHp;
+        combatState.bossName = bossRes.name;
         updateBossHud();
 
         if (bossRes.didHitBoss) {
