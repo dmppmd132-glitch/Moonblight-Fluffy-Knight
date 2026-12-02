@@ -5,6 +5,12 @@ export type WeaponId =
   | 'blood_scythe'
   | 'starlight_bow';
 
+export interface WeaponComboEntry {
+  input: string;
+  name: string;
+  desc: string;
+}
+
 export interface WeaponConfig {
   id: WeaponId;
   name: string;
@@ -13,6 +19,8 @@ export interface WeaponConfig {
   skillCooldown: number;
   unlockCost: number;
   themeColor: number;
+  mechanicTip: string;
+  combos: { input: string; name: string; desc: string }[];
 }
 
 export const WEAPON_CONFIGS: Record<WeaponId, WeaponConfig> = {
@@ -24,6 +32,12 @@ export const WEAPON_CONFIGS: Record<WeaponId, WeaponConfig> = {
     skillCooldown: 5.5,
     unlockCost: 0,
     themeColor: 0x38bdf8,
+    mechanicTip: '弱攻起手後，連按「強攻」可觸發多段重擊連鎖',
+    combos: [
+      { input: 'C1 (強)', name: '破盾重劈', desc: '原地蓄力砸地造成高硬直' },
+      { input: 'C3 (輕×2 → 強×3)', name: '月牙天衝', desc: '三連重擊終結發射貫穿月牙波' },
+      { input: 'C5 (輕×4 → 強×4)', name: '日蝕隕星大重劈', desc: '八段終極連鎖引發全場衝擊波' },
+    ],
   },
   twinblades: {
     id: 'twinblades',
@@ -33,6 +47,12 @@ export const WEAPON_CONFIGS: Record<WeaponId, WeaponConfig> = {
     skillCooldown: 5.0,
     unlockCost: 0,
     themeColor: 0x2dd4bf,
+    mechanicTip: '移速+15%，弱攻最高4段後按強攻傾瀉自動多段連舞',
+    combos: [
+      { input: 'C3 (輕×2 → 強)', name: '青藍十字氣刃', desc: '4連擊交錯雙氣刃' },
+      { input: 'C4 (輕×3 → 強)', name: '幻影旋風亂舞', desc: '6連擊無敵高速旋轉斬' },
+      { input: 'C5 (輕×4 → 強)', name: '月蝕千刃終結', desc: '8連擊高速穿梭瞬斬＋後空翻' },
+    ],
   },
   moon_staff: {
     id: 'moon_staff',
@@ -42,6 +62,13 @@ export const WEAPON_CONFIGS: Record<WeaponId, WeaponConfig> = {
     skillCooldown: 6.5,
     unlockCost: 60,
     themeColor: 0xa855f7,
+    mechanicTip: '弱攻積攢環繞法球，C4時「長按強攻」可持續噴射雷射',
+    combos: [
+      { input: 'C1 (強)', name: '新月斥力場', desc: '彈開周圍靠近的怪物保命' },
+      { input: 'C3 (輕×2 → 強)', name: '星隕審判光柱', desc: '前方召喚垂直光柱轟炸' },
+      { input: 'C4 (輕×3 → 長按強)', name: '月光極光射線', desc: '持續噴射1.5秒貫穿光束' },
+      { input: 'C5 (輕×4 → 強)', name: '超新星黑洞', desc: '吸引周圍怪物聚集後大爆炸' },
+    ],
   },
   blood_scythe: {
     id: 'blood_scythe',
@@ -51,6 +78,13 @@ export const WEAPON_CONFIGS: Record<WeaponId, WeaponConfig> = {
     skillCooldown: 6.0,
     unlockCost: 120,
     themeColor: 0xf43f5e,
+    mechanicTip: '支援「輕→重→輕→重」交替死神舞步，強攻命中可吸血',
+    combos: [
+      { input: 'C1 (強)', name: '血鎖鉤鐮', desc: '將遠處怪物強行拉近身邊' },
+      { input: 'C2 (輕 → 強)', name: '猩紅圓舞', desc: '360度大旋風橫掃並回復HP' },
+      { input: '交替 (輕→重→輕→重)', name: '幽影瞬步處決', desc: '紅霧瞬移穿過背後十字斬' },
+      { input: 'C5 (輕×4 → 強)', name: '血月降臨', desc: '高躍巨型血月斬擊大量回血' },
+    ],
   },
   starlight_bow: {
     id: 'starlight_bow',
@@ -60,6 +94,13 @@ export const WEAPON_CONFIGS: Record<WeaponId, WeaponConfig> = {
     skillCooldown: 6.5,
     unlockCost: 150,
     themeColor: 0xfacc15,
+    mechanicTip: '弱攻可全速移動走射不減速，強攻自帶後空翻躲招',
+    combos: [
+      { input: 'C1 (強)', name: '散射三連箭', desc: '扇形齊射3箭並向後跳開' },
+      { input: 'C2 (輕 → 強)', name: '穿雲破甲狙擊', desc: '射出高穿透金色光束矢' },
+      { input: 'C3 (輕×2 → 強)', name: '騰空流星箭雨', desc: '後空翻躍起降下密集箭雨' },
+      { input: 'C5 (輕×4 → 強)', name: '日蝕軌道光砲', desc: '最高滯空轟出毀滅光束砲' },
+    ],
   },
 };
 
