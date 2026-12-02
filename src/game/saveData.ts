@@ -1,5 +1,6 @@
 import { MAP_CONFIGS, type MapId } from './maps';
 import { SKIN_CONFIGS, type SkinId } from './rabbitModel';
+import { WEAPON_CONFIGS, type WeaponId } from './weapons';
 
 export interface SaveData {
   /** 微光碎片數量 */
@@ -10,6 +11,10 @@ export interface SaveData {
   equippedSkin: SkinId;
   /** 已解鎖地圖列表 */
   unlockedMaps: MapId[];
+  /** 已解鎖武器列表 */
+  unlockedWeapons: WeaponId[];
+  /** 目前裝備武器 */
+  equippedWeapon: WeaponId;
 }
 
 export const SKIN_PRICES: Record<SkinId, number> = {
@@ -24,6 +29,8 @@ const DEFAULT_SAVE_DATA: SaveData = {
   unlockedSkins: ['moonlight_knight'],
   equippedSkin: 'moonlight_knight',
   unlockedMaps: ['moonlight_ruins'],
+  unlockedWeapons: ['greatsword', 'twinblades'],
+  equippedWeapon: 'greatsword',
 };
 
 function isValidSkinId(value: unknown): value is SkinId {
@@ -34,12 +41,18 @@ function isValidMapId(value: unknown): value is MapId {
   return typeof value === 'string' && value in MAP_CONFIGS;
 }
 
+function isValidWeaponId(value: unknown): value is WeaponId {
+  return typeof value === 'string' && value in WEAPON_CONFIGS;
+}
+
 function cloneSaveData(data: SaveData): SaveData {
   return {
     shards: data.shards,
     unlockedSkins: [...data.unlockedSkins],
     equippedSkin: data.equippedSkin,
     unlockedMaps: [...data.unlockedMaps],
+    unlockedWeapons: [...data.unlockedWeapons],
+    equippedWeapon: data.equippedWeapon,
   };
 }
 
@@ -80,11 +93,28 @@ function normalizeSaveData(raw: unknown): SaveData {
   }
   const unlockedMaps = Array.from(unlockedMapSet);
 
+  const unlockedWeaponSet = new Set<WeaponId>(['greatsword', 'twinblades']);
+  if (Array.isArray(record.unlockedWeapons)) {
+    for (const item of record.unlockedWeapons) {
+      if (isValidWeaponId(item)) {
+        unlockedWeaponSet.add(item);
+      }
+    }
+  }
+  const unlockedWeapons = Array.from(unlockedWeaponSet);
+
+  const equippedWeapon =
+    isValidWeaponId(record.equippedWeapon) && unlockedWeaponSet.has(record.equippedWeapon)
+      ? record.equippedWeapon
+      : 'greatsword';
+
   return {
     shards,
     unlockedSkins,
     equippedSkin,
     unlockedMaps,
+    unlockedWeapons,
+    equippedWeapon,
   };
 }
 
@@ -181,6 +211,36 @@ class SaveManager {
       ...current,
       shards: current.shards - cost,
       unlockedMaps: [...current.unlockedMaps, mapId],
+    };
+    this.persist(updated);
+    return { success: true, data: cloneSaveData(updated) };
+  }
+
+  public unlockAndEquipWeapon(weaponId: WeaponId): { success: boolean; data: SaveData } {
+    if (!isValidWeaponId(weaponId)) {
+      return { success: false, data: this.load() };
+    }
+
+    const current = this.load();
+    if (current.unlockedWeapons.includes(weaponId)) {
+      const updated: SaveData = {
+        ...current,
+        equippedWeapon: weaponId,
+      };
+      this.persist(updated);
+      return { success: true, data: cloneSaveData(updated) };
+    }
+
+    const cost = WEAPON_CONFIGS[weaponId].unlockCost;
+    if (current.shards < cost) {
+      return { success: false, data: cloneSaveData(current) };
+    }
+
+    const updated: SaveData = {
+      ...current,
+      shards: current.shards - cost,
+      unlockedWeapons: [...current.unlockedWeapons, weaponId],
+      equippedWeapon: weaponId,
     };
     this.persist(updated);
     return { success: true, data: cloneSaveData(updated) };

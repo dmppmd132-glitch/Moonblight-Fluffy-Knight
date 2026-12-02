@@ -15,6 +15,7 @@ import { createBoss, type BossController } from './game/boss';
 import { createEnemyManager, type EnemyManager } from './game/enemies';
 import { MAP_CONFIGS, type MapId } from './game/maps';
 import { createPlayer, type PlayerController, type SkinId, type WeaponType } from './game/player';
+import { WEAPON_CONFIGS } from './game/weapons';
 import { saveManager, SKIN_PRICES } from './game/saveData';
 import { soundManager } from './game/sound';
 import { createWorld, type WorldController } from './game/world';
@@ -144,7 +145,7 @@ pmremGenerator.dispose();
 let saveData = saveManager.load();
 let gamePhase: GamePhase = 'campfire';
 let menuMode: CampfireMenuMode = 'menu';
-let selectedWeapon: WeaponType = 'greatsword';
+let selectedWeapon: WeaponType = saveData.equippedWeapon;
 let selectedMapId: MapId = 'moonlight_ruins';
 let campfire: CampfireSceneController | null = null;
 let combatSession: CombatSession | null = null;
@@ -406,24 +407,28 @@ const endCamTouch = (e: PointerEvent) => {
 cameraOrbitZone.addEventListener('pointerup', endCamTouch);
 cameraOrbitZone.addEventListener('pointercancel', endCamTouch);
 
-// 右下角戰鬥按鈕：攻擊 / 閃避 / 跳躍 / 切換武器
+// 右下角戰鬥按鈕：攻擊 / 閃避 / 跳躍 / 專屬戰技
 const btnSwitchWeapon = document.getElementById('btn-switch-weapon') as HTMLElement;
 const switchWeaponLabel = document.getElementById('switch-weapon-label') as HTMLElement;
+const skillCooldownMask = document.getElementById('skill-cooldown-mask') as HTMLElement | null;
 
 function setWeaponType(next: WeaponType): void {
   selectedWeapon = next;
-  const isTwin = selectedWeapon === 'twinblades';
-  switchWeaponLabel.textContent = isTwin ? '雙刀' : '大劍';
-  btnSwitchWeapon.classList.toggle('twin-mode', isTwin);
+  const cfg = WEAPON_CONFIGS[selectedWeapon];
+  const hex = `#${cfg.themeColor.toString(16).padStart(6, '0')}`;
+  switchWeaponLabel.textContent = cfg.skillName;
+  btnSwitchWeapon.style.setProperty('--skill-color', hex);
+  btnSwitchWeapon.classList.add('skill-ready');
 }
 
-function handleSwitchWeapon(): void {
+function handleTriggerSkill(): void {
   if (gamePhase !== 'combat' || !combatSession || combatState.battleResult !== 'playing') return;
   soundManager.unlock();
-  const next = combatSession.player.switchWeapon();
-  setWeaponType(next);
-  const pos = combatSession.player.mesh.position;
-  spawnBurst(pos.x, 0.8, pos.z, next === 'twinblades' ? 0x38bdf8 : 0x94a3b8, 8, 3.2, 0.28);
+  if (combatSession.player.triggerSkill()) {
+    const pos = combatSession.player.mesh.position;
+    const cfg = WEAPON_CONFIGS[combatSession.player.getCurrentWeapon()];
+    spawnBurst(pos.x, 0.9, pos.z, cfg.themeColor, 14, 4.6, 0.36);
+  }
 }
 
 function handleAttack(): void {
@@ -484,7 +489,7 @@ bindActionBtn('btn-attack', handleAttack);
 bindActionBtn('btn-jump', handleJump);
 bindActionBtn('btn-dodge', handleDodge);
 bindActionBtn('btn-potion', handlePotion);
-bindActionBtn('btn-switch-weapon', handleSwitchWeapon);
+bindActionBtn('btn-switch-weapon', handleTriggerSkill);
 
 // 桌面鍵盤輔助操作
 const keys: Record<string, boolean> = {};
@@ -500,9 +505,9 @@ window.addEventListener('keydown', (e) => {
     handleAttack();
   } else if (e.code === 'KeyH' || e.code === 'KeyR') {
     handlePotion();
-  } else if (e.code === 'KeyQ' || e.code === 'Tab') {
+  } else if (e.code === 'KeyQ' || e.code === 'KeyE') {
     e.preventDefault();
-    handleSwitchWeapon();
+    handleTriggerSkill();
   }
 });
 window.addEventListener('keyup', (e) => {
@@ -694,6 +699,23 @@ function renderCampfireMenu(): void {
         }
         renderCampfireMenu();
       },
+      onUnlockOrEquipWeapon: (weaponId: WeaponType) => {
+        soundManager.unlock();
+        const wasUnlocked = saveData.unlockedWeapons.includes(weaponId);
+        const result = saveManager.unlockAndEquipWeapon(weaponId);
+        saveData = result.data;
+        if (result.success) {
+          selectedWeapon = saveData.equippedWeapon;
+          if (!wasUnlocked) {
+            soundManager.playUnlockSkin();
+          } else {
+            soundManager.playSwitchWeapon();
+          }
+          campfire?.setWeapon(saveData.equippedWeapon);
+          syncSaveHud();
+        }
+        renderCampfireMenu();
+      },
       onUnlockMap: (mapId: MapId) => {
         soundManager.unlock();
         const wasUnlocked = saveData.unlockedMaps.includes(mapId);
@@ -837,9 +859,8 @@ function enterCombatPhase(): void {
   const player = createPlayer(combatScene);
   player.setSkin(saveData.equippedSkin);
 
-  if (player.getCurrentWeapon() !== selectedWeapon) {
-    player.switchWeapon();
-  }
+  selectedWeapon = saveData.equippedWeapon;
+  player.setWeapon(selectedWeapon);
   setWeaponType(selectedWeapon);
 
   const isBossStage = selectedMapId === 'abyssal_throne';
@@ -896,6 +917,7 @@ function enterCombatPhase(): void {
 }
 
 const _moveInput = { x: 0, y: 0 };
+const _targetPositions: THREE.Vector3[] = [];
 
 function updateCamera(dt: number, session: CombatSession): void {
   const pPos = session.player.mesh.position;
@@ -975,18 +997,41 @@ function tick(): void {
     } else {
       session.world.update(rawDt, elapsed, session.player.mesh.position);
 
-      session.player.update(rawDt, getCombinedMoveInput(), cameraState.yaw);
+      _targetPositions.length = 0;
+      if (session.enemyManager) {
+        const enemyList = session.enemyManager.getEnemies();
+        for (let i = 0; i < enemyList.length; i++) {
+          const en = enemyList[i];
+          if (en.alive && !en.dying) {
+            _targetPositions.push(en.root.position);
+          }
+        }
+      }
+      if (session.boss) {
+        const bState = session.boss.getState();
+        if (bState.alive) {
+          _targetPositions.push(session.boss.root.position);
+        }
+      }
+
+      session.player.update(rawDt, getCombinedMoveInput(), cameraState.yaw, _targetPositions);
       session.world.resolveCollisions(session.player.mesh.position, 0.45);
       dodgeCooldownMask.style.transform = `scaleY(${session.player
         .getDodgeCooldownRatio()
         .toFixed(3)})`;
+      const skillCdRatio = session.player.getSkillCooldownRatio();
+      btnSwitchWeapon.classList.toggle('skill-ready', skillCdRatio <= 0.001);
+      if (skillCooldownMask) {
+        skillCooldownMask.style.transform = `scaleY(${skillCdRatio.toFixed(3)})`;
+      }
 
-      const hitbox = session.player.getSwordHitbox();
+      const hitboxes = session.player.getActiveHitboxes();
+      const meleeHitbox = session.player.getSwordHitbox();
       if (session.enemyManager) {
         const combatResult = session.enemyManager.update(
           rawDt,
           session.player.mesh.position,
-          hitbox,
+          hitboxes,
           session.camera,
           session.player.isInvulnerable()
         );
@@ -995,7 +1040,7 @@ function tick(): void {
           combatState.hitstopTimer = 0.05;
           cameraState.shakeDuration = 0.1;
           cameraState.shakeTimer = 0.1;
-          cameraState.shakeIntensity = hitbox.comboStep === 3 ? 0.24 : 0.15;
+          cameraState.shakeIntensity = meleeHitbox.comboStep === 3 ? 0.24 : 0.15;
         }
 
         if (combatResult.killedCount > 0) {
@@ -1034,7 +1079,7 @@ function tick(): void {
         const bossRes = session.boss.update(
           rawDt,
           session.player.mesh.position,
-          hitbox,
+          hitboxes,
           session.player.isInvulnerable()
         );
         combatState.bossHp = bossRes.hp;
@@ -1045,7 +1090,7 @@ function tick(): void {
           combatState.hitstopTimer = 0.05;
           cameraState.shakeDuration = 0.11;
           cameraState.shakeTimer = 0.11;
-          cameraState.shakeIntensity = hitbox.comboStep === 3 ? 0.26 : 0.16;
+          cameraState.shakeIntensity = meleeHitbox.comboStep === 3 ? 0.26 : 0.16;
         }
 
         if (bossRes.collectedShards > 0) {
@@ -1087,6 +1132,13 @@ function tick(): void {
             settleBattle('victory');
           }
         }
+      }
+
+      const latestHealth = session.player.getHealthState();
+      if (latestHealth.hp !== combatState.playerHp) {
+        combatState.playerHp = latestHealth.hp;
+        combatState.potions = latestHealth.potions;
+        updatePlayerHud();
       }
 
       updateParticles(rawDt);

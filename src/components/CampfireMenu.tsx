@@ -6,8 +6,6 @@ import {
   Lock,
   Skull,
   Sparkles,
-  Sword,
-  Swords,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -15,6 +13,7 @@ import { MAP_LIST, type MapId } from '../game/maps';
 import { SKIN_PRICES, type SaveData } from '../game/saveData';
 import type { CampfireCameraMode } from '../game/campfireScene';
 import type { SkinId, WeaponType } from '../game/rabbitModel';
+import { WEAPON_LIST, type WeaponId } from '../game/weapons';
 
 export type CampfireMenuMode = CampfireCameraMode | 'map_select';
 
@@ -35,10 +34,12 @@ export interface CampfireMenuProps {
   onChangeMode: (mode: CampfireMenuMode) => void;
   /** 點擊解鎖或穿戴指定造型 */
   onUnlockOrEquipSkin: (skinId: SkinId) => void;
+  /** 點擊解鎖或裝備指定武器 */
+  onUnlockOrEquipWeapon: (weaponId: WeaponId) => void;
   /** 點擊解鎖指定關卡 */
   onUnlockMap?: (mapId: MapId) => void;
-  /** 切換預覽武器（大劍／雙刀） */
-  onSelectWeapon: (weapon: WeaponType) => void;
+  /** 切換預覽武器（向下相容） */
+  onSelectWeapon?: (weapon: WeaponType) => void;
   /** 切換音效靜音狀態 */
   onToggleMute: () => void;
 }
@@ -50,14 +51,13 @@ function toHexColor(colorNum: number): string {
 export const CampfireMenu: React.FC<CampfireMenuProps> = ({
   mode,
   saveData,
-  currentWeapon,
   selectedMapId = 'moonlight_ruins',
   isMuted,
   onStartGame,
   onChangeMode,
   onUnlockOrEquipSkin,
+  onUnlockOrEquipWeapon,
   onUnlockMap,
-  onSelectWeapon,
   onToggleMute,
 }) => {
   const isShadowUnlocked = saveData.unlockedSkins.includes('shadow_assassin');
@@ -248,37 +248,95 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
               </button>
             </section>
 
-            {/* 武器預覽切換區 */}
-            <section className="pt-3 border-t border-slate-400/15 flex flex-col gap-2.5">
-              <h2 className="text-sm font-semibold tracking-wider text-slate-200">
-                武器預覽
-              </h2>
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => onSelectWeapon('greatsword')}
-                  className={`min-h-[44px] px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center justify-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                    currentWeapon === 'greatsword'
-                      ? 'border-sky-400/75 bg-sky-950/50 text-sky-100'
-                      : 'border-slate-500/25 bg-slate-900/55 text-slate-300 hover:border-slate-400/50 hover:text-white'
-                  }`}
-                >
-                  <Sword className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>黑暗符文大劍</span>
-                </button>
+            {/* 武器庫：五把武器解鎖、裝備與即時 3D 預覽 */}
+            <section className="pt-3 border-t border-slate-400/15 flex flex-col gap-2">
+              <div className="flex items-baseline justify-between">
+                <h2 className="text-sm font-semibold tracking-wider text-slate-200">
+                  武器庫
+                </h2>
+                <span className="text-xs text-slate-400 tabular-nums">
+                  已解鎖 {saveData.unlockedWeapons.length} / {WEAPON_LIST.length}
+                </span>
+              </div>
+              <div className="flex flex-col gap-2">
+                {WEAPON_LIST.map((weapon) => {
+                  const isEquipped = saveData.equippedWeapon === weapon.id;
+                  const isUnlocked = saveData.unlockedWeapons.includes(weapon.id);
+                  const canAfford = saveData.shards >= weapon.unlockCost;
+                  const accentHex = toHexColor(weapon.themeColor);
 
-                <button
-                  type="button"
-                  onClick={() => onSelectWeapon('twinblades')}
-                  className={`min-h-[44px] px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center justify-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                    currentWeapon === 'twinblades'
-                      ? 'border-sky-400/75 bg-sky-950/50 text-sky-100'
-                      : 'border-slate-500/25 bg-slate-900/55 text-slate-300 hover:border-slate-400/50 hover:text-white'
-                  }`}
-                >
-                  <Swords className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>月光雙刀</span>
-                </button>
+                  return (
+                    <button
+                      key={weapon.id}
+                      type="button"
+                      onClick={() => onUnlockOrEquipWeapon(weapon.id)}
+                      style={
+                        isEquipped
+                          ? {
+                              borderColor: accentHex,
+                              boxShadow: `0 0 18px ${accentHex}33`,
+                            }
+                          : undefined
+                      }
+                      className={`w-full p-2.5 rounded-xl border text-left transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                        isEquipped
+                          ? 'bg-slate-900/85'
+                          : isUnlocked
+                            ? 'border-slate-500/25 bg-slate-900/55 hover:border-slate-400/60 hover:bg-slate-900/80'
+                            : canAfford
+                              ? 'border-sky-400/50 bg-slate-900/65 hover:border-sky-300/80 hover:bg-slate-900/85'
+                              : 'border-slate-700/60 bg-slate-900/40 opacity-80'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="inline-block w-2 h-2 rounded-full shrink-0"
+                              style={{
+                                backgroundColor: accentHex,
+                                boxShadow: `0 0 8px ${accentHex}`,
+                              }}
+                              aria-hidden="true"
+                            />
+                            <span className="text-xs sm:text-sm font-semibold text-slate-100 truncate">
+                              {weapon.name}
+                            </span>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300 shrink-0">
+                              {weapon.styleTag}
+                            </span>
+                          </div>
+                          <div className="mt-1 text-[11px] text-slate-400 truncate">
+                            戰技：{weapon.skillName}
+                          </div>
+                        </div>
+
+                        {isEquipped ? (
+                          <span
+                            className="shrink-0 text-[11px] font-semibold whitespace-nowrap flex items-center gap-1"
+                            style={{ color: accentHex }}
+                          >
+                            <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>已裝備</span>
+                          </span>
+                        ) : isUnlocked ? (
+                          <span className="shrink-0 text-[11px] font-medium text-slate-300 whitespace-nowrap">
+                            點擊裝備
+                          </span>
+                        ) : (
+                          <span
+                            className={`shrink-0 text-[11px] font-semibold tabular-nums whitespace-nowrap flex items-center gap-1 ${
+                              canAfford ? 'text-sky-300' : 'text-slate-400'
+                            }`}
+                          >
+                            <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span>💎 {weapon.unlockCost} 解鎖</span>
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </section>
 

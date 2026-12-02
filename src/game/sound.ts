@@ -805,6 +805,140 @@ class SoundManager {
       shockSrc.stop(now + shockDur + 0.02);
     }
   }
+
+  /**
+   * 聖光月輪法杖：紫藍追蹤魔法光彈發射音效
+   */
+  public playMagicCast(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(1180, now + 0.14);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.18, now + 0.014);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.18);
+
+    osc.connect(gain).connect(out);
+    osc.start(now);
+    osc.stop(now + 0.19);
+
+    const chime = ctx.createOscillator();
+    const chimeGain = ctx.createGain();
+    chime.type = 'triangle';
+    chime.frequency.setValueAtTime(1320, now + 0.02);
+    chime.frequency.exponentialRampToValueAtTime(1960, now + 0.16);
+
+    chimeGain.gain.setValueAtTime(0.001, now + 0.02);
+    chimeGain.gain.linearRampToValueAtTime(0.08, now + 0.032);
+    chimeGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.17);
+
+    chime.connect(chimeGain).connect(out);
+    chime.start(now + 0.02);
+    chime.stop(now + 0.18);
+  }
+
+  /**
+   * 星辰獵月弓：清脆彈弦與高速光箭破空聲
+   */
+  public playBowShoot(volumeScale = 1): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+    const v = Math.max(0.2, Math.min(1, volumeScale));
+
+    // 弓弦回彈震動
+    const stringOsc = ctx.createOscillator();
+    const stringGain = ctx.createGain();
+    stringOsc.type = 'triangle';
+    stringOsc.frequency.setValueAtTime(360, now);
+    stringOsc.frequency.exponentialRampToValueAtTime(125, now + 0.09);
+
+    stringGain.gain.setValueAtTime(0.001, now);
+    stringGain.gain.linearRampToValueAtTime(0.22 * v, now + 0.005);
+    stringGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.1);
+
+    stringOsc.connect(stringGain).connect(out);
+    stringOsc.start(now);
+    stringOsc.stop(now + 0.11);
+
+    // 高速破空箭嘯
+    if (this.noiseBuffer) {
+      const dur = 0.085;
+      const noiseSrc = ctx.createBufferSource();
+      noiseSrc.buffer = this.noiseBuffer;
+
+      const bandpass = ctx.createBiquadFilter();
+      bandpass.type = 'bandpass';
+      bandpass.Q.setValueAtTime(2.8, now);
+      bandpass.frequency.setValueAtTime(3400, now);
+      bandpass.frequency.exponentialRampToValueAtTime(980, now + dur);
+
+      const noiseGain = ctx.createGain();
+      noiseGain.gain.setValueAtTime(0.001, now);
+      noiseGain.gain.linearRampToValueAtTime(0.22 * v, now + 0.006);
+      noiseGain.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+
+      noiseSrc.connect(bandpass).connect(noiseGain).connect(out);
+      noiseSrc.start(now);
+      noiseSrc.stop(now + dur + 0.01);
+    }
+  }
+
+  /**
+   * 五把武器專屬主動戰技施放共鳴聲
+   */
+  public playSkillBurst(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+    const sweepOsc = ctx.createOscillator();
+    const sweepGain = ctx.createGain();
+    sweepOsc.type = 'sawtooth';
+    sweepOsc.frequency.setValueAtTime(180, now);
+    sweepOsc.frequency.exponentialRampToValueAtTime(740, now + 0.14);
+    sweepOsc.frequency.exponentialRampToValueAtTime(320, now + 0.34);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(2400, now);
+    filter.frequency.exponentialRampToValueAtTime(520, now + 0.34);
+
+    sweepGain.gain.setValueAtTime(0.001, now);
+    sweepGain.gain.linearRampToValueAtTime(0.24, now + 0.018);
+    sweepGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.35);
+
+    sweepOsc.connect(filter).connect(sweepGain).connect(out);
+    sweepOsc.start(now);
+    sweepOsc.stop(now + 0.36);
+
+    if (this.noiseBuffer) {
+      const burstSrc = ctx.createBufferSource();
+      burstSrc.buffer = this.noiseBuffer;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(1.8, now);
+      bp.frequency.setValueAtTime(1800, now);
+      bp.frequency.exponentialRampToValueAtTime(420, now + 0.28);
+
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, now);
+      nGain.gain.linearRampToValueAtTime(0.28, now + 0.012);
+      nGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.29);
+
+      burstSrc.connect(bp).connect(nGain).connect(out);
+      burstSrc.start(now);
+      burstSrc.stop(now + 0.3);
+    }
+  }
 }
 
 export const soundManager = new SoundManager();

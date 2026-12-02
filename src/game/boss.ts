@@ -42,7 +42,7 @@ export interface BossController {
   update: (
     delta: number,
     playerPos: THREE.Vector3,
-    swordHitbox: SwordHitbox,
+    swordHitbox: SwordHitbox | readonly SwordHitbox[],
     playerInvulnerable?: boolean
   ) => BossUpdateResult;
   getState: () => BossStateSnapshot;
@@ -850,7 +850,7 @@ export function createBoss(
   // =========================================================================
   let hp = BOSS_MAX_HP;
   let elapsed = 0;
-  let lastAttackId = -1;
+  const hitAttackIds = new Set<number>();
   let flashTimer = 0;
 
   let phaseState: BossPhaseState = 'idle_chase';
@@ -954,62 +954,81 @@ export function createBoss(
     goldTrimMat.emissiveIntensity = 0.55;
   }
 
-  function checkBossSwordHit(swordHitbox: SwordHitbox): { didHit: boolean; killed: boolean } {
-    if (
-      !swordHitbox.active ||
-      phaseState === 'dying' ||
-      phaseState === 'dead' ||
-      swordHitbox.attackId === lastAttackId
-    ) {
+  function checkBossSwordHit(
+    swordHitbox: SwordHitbox | readonly SwordHitbox[]
+  ): { didHit: boolean; killed: boolean } {
+    if (phaseState === 'dying' || phaseState === 'dead') {
       return { didHit: false, killed: false };
     }
 
+    const hitboxes: readonly SwordHitbox[] = Array.isArray(swordHitbox)
+      ? swordHitbox
+      : [swordHitbox];
+
+    let didHitAny = false;
+    let killed = false;
     const bx = root.position.x;
     const bz = root.position.z;
-    const dx = bx - swordHitbox.origin.x;
-    const dz = bz - swordHitbox.origin.z;
-    const dist = Math.hypot(dx, dz);
 
-    const bladeDist = distanceToSegmentXZ(
-      bx,
-      bz,
-      swordHitbox.bladeBase.x,
-      swordHitbox.bladeBase.z,
-      swordHitbox.bladeTip.x,
-      swordHitbox.bladeTip.z
-    );
-    const dot =
-      dist > 0.01 ? (dx * swordHitbox.forward.x + dz * swordHitbox.forward.z) / dist : 1;
-    const hitByArc = dist < swordHitbox.reach + 0.9 && dot > -0.25;
-    const hitByBlade = bladeDist < swordHitbox.radius + 1.3;
+    for (let h = 0; h < hitboxes.length; h++) {
+      const hb = hitboxes[h];
+      if (!hb.active || hitAttackIds.has(hb.attackId)) {
+        continue;
+      }
 
-    if (!hitByArc && !hitByBlade) {
-      return { didHit: false, killed: false };
+      const dx = bx - hb.origin.x;
+      const dz = bz - hb.origin.z;
+      const dist = Math.hypot(dx, dz);
+
+      const bladeDist = distanceToSegmentXZ(
+        bx,
+        bz,
+        hb.bladeBase.x,
+        hb.bladeBase.z,
+        hb.bladeTip.x,
+        hb.bladeTip.z
+      );
+      const dot =
+        dist > 0.01 ? (dx * hb.forward.x + dz * hb.forward.z) / dist : 1;
+      const hitByArc = hb.reach > 0 && dist < hb.reach + 0.9 && (hb.isRadial ? true : dot > -0.25);
+      const hitByBlade = bladeDist < hb.radius + 1.3;
+
+      if (!hitByArc && !hitByBlade) {
+        continue;
+      }
+
+      if (hitAttackIds.size > 64) {
+        const oldest = hitAttackIds.values().next().value;
+        if (oldest !== undefined) {
+          hitAttackIds.delete(oldest);
+        }
+      }
+      hitAttackIds.add(hb.attackId);
+      hb.onHit?.(bx, bz);
+      hp = Math.max(0, hp - hb.damage);
+      didHitAny = true;
+      applyFlashWhite();
+
+      const sparkX = bx - (dist > 0.01 ? (dx / dist) * 0.7 : 0);
+      const sparkZ = bz - (dist > 0.01 ? (dz / dist) * 0.7 : 0);
+      spawnSparks(sparkX, 1.85, sparkZ, 0xfbbf24, 16, 6.8, 0.36);
+      soundManager.playHit();
+
+      if (hp <= 0) {
+        phaseState = 'dying';
+        currentAttack = null;
+        deathTimer = 1.15;
+        hideAllTelegraphs();
+        spawnSparks(bx, 2.0, bz, 0xf59e0b, 38, 9.5, 0.72);
+        spawnShockwave(bx, bz, 0xfbbf24, 7.2);
+        spawnBossLootExplosion(bx, bz);
+        soundManager.playUnlockSkin();
+        killed = true;
+        break;
+      }
     }
 
-    lastAttackId = swordHitbox.attackId;
-    hp = Math.max(0, hp - swordHitbox.damage);
-    applyFlashWhite();
-
-    // 霸體重量感：只產生極微幅閃火花震顫，不會被輕易擊退
-    const sparkX = bx - (dist > 0.01 ? (dx / dist) * 0.7 : 0);
-    const sparkZ = bz - (dist > 0.01 ? (dz / dist) * 0.7 : 0);
-    spawnSparks(sparkX, 1.85, sparkZ, 0xfbbf24, 16, 6.8, 0.36);
-    soundManager.playHit();
-
-    if (hp <= 0) {
-      phaseState = 'dying';
-      currentAttack = null;
-      deathTimer = 1.15;
-      hideAllTelegraphs();
-      spawnSparks(bx, 2.0, bz, 0xf59e0b, 38, 9.5, 0.72);
-      spawnShockwave(bx, bz, 0xfbbf24, 7.2);
-      spawnBossLootExplosion(bx, bz);
-      soundManager.playUnlockSkin();
-      return { didHit: true, killed: true };
-    }
-
-    return { didHit: true, killed: false };
+    return { didHit: didHitAny, killed };
   }
 
   function updateVfxAndLoot(dt: number, playerPos: THREE.Vector3): number {
@@ -1123,7 +1142,7 @@ export function createBoss(
   function update(
     delta: number,
     playerPos: THREE.Vector3,
-    swordHitbox: SwordHitbox,
+    swordHitbox: SwordHitbox | readonly SwordHitbox[],
     playerInvulnerable = false
   ): BossUpdateResult {
     const dt = Math.min(Math.max(delta, 0), 0.05);

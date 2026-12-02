@@ -548,16 +548,17 @@
       #btn-switch-weapon {
         right: 176px;
         bottom: 32px;
-        width: 54px;
-        height: 54px;
-        border-color: rgba(148, 163, 184, 0.42);
-        background: rgba(15, 23, 42, 0.66);
+        width: 58px;
+        height: 58px;
+        border-color: rgba(148, 163, 184, 0.35);
+        background: rgba(15, 23, 42, 0.72);
+        --skill-color: #38bdf8;
       }
 
-      #btn-switch-weapon.twin-mode {
-        border-color: rgba(56, 189, 248, 0.78);
-        background: rgba(8, 47, 73, 0.72);
-        box-shadow: 0 0 14px rgba(56, 189, 248, 0.28);
+      #btn-switch-weapon.skill-ready {
+        border-color: var(--skill-color);
+        background: rgba(15, 23, 42, 0.84);
+        box-shadow: 0 0 16px color-mix(in srgb, var(--skill-color) 55%, transparent);
       }
 
       #btn-switch-weapon .switch-icon {
@@ -567,7 +568,8 @@
       }
 
       #btn-switch-weapon span {
-        font-size: 10px;
+        font-size: 9px;
+        letter-spacing: 0.01em;
       }
 
       .cooldown-mask {
@@ -953,9 +955,10 @@
         <span id="potion-label">藥水 (3)</span>
       </button>
 
-      <button type="button" class="action-btn" id="btn-switch-weapon" aria-label="切換武器">
-        <span class="switch-icon" aria-hidden="true">⚔️</span>
-        <span id="switch-weapon-label">大劍</span>
+      <button type="button" class="action-btn skill-ready" id="btn-switch-weapon" aria-label="施放專屬戰技">
+        <div class="cooldown-mask" id="skill-cooldown-mask"></div>
+        <span class="switch-icon" aria-hidden="true">✨</span>
+        <span id="switch-weapon-label">月牙天衝</span>
       </button>
 
       <button type="button" class="action-btn" id="btn-attack" aria-label="揮劍攻擊">

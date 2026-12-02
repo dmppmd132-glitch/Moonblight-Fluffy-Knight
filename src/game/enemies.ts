@@ -69,7 +69,7 @@ export interface EnemyManager {
   update: (
     delta: number,
     playerPos: THREE.Vector3,
-    swordHitbox: SwordHitbox,
+    swordHitbox: SwordHitbox | readonly SwordHitbox[],
     camera?: THREE.Camera,
     playerInvulnerable?: boolean
   ) => EnemyUpdateResult;
@@ -205,8 +205,7 @@ export function createEnemyManager(
   let activeCamera: THREE.Camera | null = options.camera ?? null;
   let worldObstacles: readonly EnemyObstacle[] = options.obstacles ?? [];
   let elapsed = 0;
-  let lastAttackId = -1;
-  const hitEnemiesThisSwing = new Set<EnemyEntity>();
+  const attackHitMap = new Map<number, Set<EnemyEntity>>();
 
   const enemyHudLayer =
     typeof document !== 'undefined' ? document.getElementById('enemy-hud-layer') : null;
@@ -663,7 +662,8 @@ export function createEnemyManager(
 
     const nx = dist > 0.01 ? dx / dist : hitbox.forward.x;
     const nz = dist > 0.01 ? dz / dist : hitbox.forward.z;
-    const knockPower = hitbox.comboStep === 3 ? 13.5 : 10.0;
+    const baseKnock = hitbox.comboStep === 3 ? 13.5 : 10.0;
+    const knockPower = baseKnock * (hitbox.knockbackScale ?? 1);
     en.vx = nx * knockPower;
     en.vz = nz * knockPower;
     en.telegraphTimer = 0;
@@ -717,48 +717,64 @@ export function createEnemyManager(
     return false;
   }
 
-  function checkSwordHits(swordHitbox: SwordHitbox): { didHit: boolean; killedCount: number } {
-    if (!swordHitbox.active) {
-      return { didHit: false, killedCount: 0 };
-    }
-
-    if (swordHitbox.attackId !== lastAttackId) {
-      lastAttackId = swordHitbox.attackId;
-      hitEnemiesThisSwing.clear();
-    }
+  function checkSwordHits(
+    swordHitbox: SwordHitbox | readonly SwordHitbox[]
+  ): { didHit: boolean; killedCount: number } {
+    const hitboxes: readonly SwordHitbox[] = Array.isArray(swordHitbox)
+      ? swordHitbox
+      : [swordHitbox];
 
     let didHit = false;
     let killedCount = 0;
 
-    for (let i = 0; i < enemies.length; i++) {
-      const en = enemies[i];
-      if (!en.alive || en.dying || hitEnemiesThisSwing.has(en)) continue;
+    for (let h = 0; h < hitboxes.length; h++) {
+      const hb = hitboxes[h];
+      if (!hb.active) continue;
 
-      const ex = en.root.position.x;
-      const ez = en.root.position.z;
-      const dx = ex - swordHitbox.origin.x;
-      const dz = ez - swordHitbox.origin.z;
-      const dist = Math.hypot(dx, dz);
+      let hitSet = attackHitMap.get(hb.attackId);
+      if (!hitSet) {
+        if (attackHitMap.size > 64) {
+          const oldestKey = attackHitMap.keys().next().value;
+          if (oldestKey !== undefined) {
+            attackHitMap.delete(oldestKey);
+          }
+        }
+        hitSet = new Set<EnemyEntity>();
+        attackHitMap.set(hb.attackId, hitSet);
+      }
 
-      const bladeDist = distanceToSegmentXZ(
-        ex,
-        ez,
-        swordHitbox.bladeBase.x,
-        swordHitbox.bladeBase.z,
-        swordHitbox.bladeTip.x,
-        swordHitbox.bladeTip.z
-      );
-      const dot =
-        dist > 0.01 ? (dx * swordHitbox.forward.x + dz * swordHitbox.forward.z) / dist : 1;
-      const hitByArc = dist < swordHitbox.reach && dot > -0.2;
-      const hitByBlade = bladeDist < swordHitbox.radius + 0.55;
+      for (let i = 0; i < enemies.length; i++) {
+        if (!hb.active) break;
+        const en = enemies[i];
+        if (!en.alive || en.dying || hitSet.has(en)) continue;
 
-      if (hitByArc || hitByBlade) {
-        hitEnemiesThisSwing.add(en);
-        didHit = true;
-        const killed = applyDamageToEnemy(en, swordHitbox, dx, dz, dist);
-        if (killed) {
-          killedCount += 1;
+        const ex = en.root.position.x;
+        const ez = en.root.position.z;
+        const dx = ex - hb.origin.x;
+        const dz = ez - hb.origin.z;
+        const dist = Math.hypot(dx, dz);
+
+        const bladeDist = distanceToSegmentXZ(
+          ex,
+          ez,
+          hb.bladeBase.x,
+          hb.bladeBase.z,
+          hb.bladeTip.x,
+          hb.bladeTip.z
+        );
+        const dot =
+          dist > 0.01 ? (dx * hb.forward.x + dz * hb.forward.z) / dist : 1;
+        const hitByArc = hb.reach > 0 && dist < hb.reach && (hb.isRadial ? true : dot > -0.2);
+        const hitByBlade = bladeDist < hb.radius + 0.55;
+
+        if (hitByArc || hitByBlade) {
+          hitSet.add(en);
+          didHit = true;
+          hb.onHit?.(ex, ez);
+          const killed = applyDamageToEnemy(en, hb, dx, dz, dist);
+          if (killed) {
+            killedCount += 1;
+          }
         }
       }
     }
@@ -769,7 +785,7 @@ export function createEnemyManager(
   function update(
     delta: number,
     playerPos: THREE.Vector3,
-    swordHitbox: SwordHitbox,
+    swordHitbox: SwordHitbox | readonly SwordHitbox[],
     camera?: THREE.Camera,
     playerInvulnerable = false
   ): EnemyUpdateResult {

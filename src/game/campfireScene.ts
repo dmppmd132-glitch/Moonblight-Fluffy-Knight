@@ -1665,11 +1665,21 @@ export function createCampfireScene(
 
   function syncLeaningWeapon(weapon: WeaponType): void {
     currentWeapon = weapon;
-    leaningGreatsword.visible = weapon === 'greatsword';
-    leaningTwinblades.visible = weapon === 'twinblades';
-    rabbit.swordGroup.visible = false;
-    rabbit.twinBladeR.visible = false;
-    rabbit.twinBladeL.visible = false;
+    const isWardrobe = cameraMode === 'wardrobe';
+    leaningWeaponRoot.visible = !isWardrobe;
+    leaningGreatsword.visible = !isWardrobe && weapon === 'greatsword';
+    leaningTwinblades.visible = !isWardrobe && weapon === 'twinblades';
+
+    if (isWardrobe) {
+      rabbit.setWeaponVisual(weapon);
+    } else {
+      rabbit.swordGroup.visible = false;
+      rabbit.twinBladeR.visible = false;
+      rabbit.twinBladeL.visible = false;
+      rabbit.staffGroup.visible = false;
+      rabbit.scytheGroup.visible = false;
+      rabbit.bowGroup.visible = false;
+    }
   }
 
   syncLeaningWeapon(currentWeapon);
@@ -1809,6 +1819,7 @@ export function createCampfireScene(
 
   function setCameraMode(mode: CampfireCameraMode): void {
     cameraMode = mode;
+    syncLeaningWeapon(currentWeapon);
   }
 
   function setSkin(skinId: SkinId): void {
@@ -1996,6 +2007,47 @@ export function createCampfireScene(
     rabbit.earL.rotation.z = -0.14 + Math.cos(elapsed * 1.2) * 0.022 - Math.abs(earFlopZ);
     rabbit.earR.rotation.z = 0.14 - Math.cos(elapsed * 1.2) * 0.022 + Math.abs(earFlopZ);
     rabbit.cape.rotation.x = 0.28 + Math.sin(elapsed * 2.1) * 0.022 + hopY * 0.55;
+
+    // 5.5 依主選單／衣櫃模式平滑切換雙手與武器展示姿態
+    const armBlend = 1 - Math.exp(-12 * dt);
+    const isWardrobePreview = cameraMode === 'wardrobe';
+    const isBowPreview = isWardrobePreview && currentWeapon === 'starlight_bow';
+
+    const targetRightX = isWardrobePreview ? (isBowPreview ? -0.18 : -0.34) : -0.24;
+    const targetRightY = isWardrobePreview ? (isBowPreview ? 0.56 : 0.62) : 0.45;
+    const targetRightZ = isWardrobePreview ? (isBowPreview ? 0.24 : 0.34) : 0.26;
+    const targetRightRotX = isWardrobePreview ? 0.28 : 0.18;
+    const targetRightRotY = isWardrobePreview ? -0.22 : -0.12;
+    const targetRightRotZ = isWardrobePreview ? 0.44 : 0.14;
+
+    rabbit.weaponPivot.position.x = THREE.MathUtils.lerp(rabbit.weaponPivot.position.x, targetRightX, armBlend);
+    rabbit.weaponPivot.position.y = THREE.MathUtils.lerp(rabbit.weaponPivot.position.y, targetRightY, armBlend);
+    rabbit.weaponPivot.position.z = THREE.MathUtils.lerp(rabbit.weaponPivot.position.z, targetRightZ, armBlend);
+    rabbit.weaponPivot.rotation.x = THREE.MathUtils.lerp(rabbit.weaponPivot.rotation.x, targetRightRotX, armBlend);
+    rabbit.weaponPivot.rotation.y = THREE.MathUtils.lerp(rabbit.weaponPivot.rotation.y, targetRightRotY, armBlend);
+    rabbit.weaponPivot.rotation.z = THREE.MathUtils.lerp(rabbit.weaponPivot.rotation.z, targetRightRotZ, armBlend);
+    alignLimbCylinder(rabbit.rightArmMesh, rabbit.rightShoulderLocal, rabbit.weaponPivot.position);
+
+    const targetLeftX = isWardrobePreview ? (isBowPreview ? 0.3 : 0.34) : 0.24;
+    const targetLeftY = isWardrobePreview ? (isBowPreview ? 0.64 : 0.6) : 0.45;
+    const targetLeftZ = isWardrobePreview ? (isBowPreview ? 0.4 : 0.32) : 0.26;
+    const targetLeftRotX = isWardrobePreview ? (isBowPreview ? 0.04 : 0.32) : 0.18;
+    const targetLeftRotY = isWardrobePreview ? (isBowPreview ? 0.28 : 0.22) : 0.12;
+    const targetLeftRotZ = isWardrobePreview ? (isBowPreview ? 0.05 : -0.38) : -0.14;
+
+    rabbit.leftHand.position.x = THREE.MathUtils.lerp(rabbit.leftHand.position.x, targetLeftX, armBlend);
+    rabbit.leftHand.position.y = THREE.MathUtils.lerp(rabbit.leftHand.position.y, targetLeftY, armBlend);
+    rabbit.leftHand.position.z = THREE.MathUtils.lerp(rabbit.leftHand.position.z, targetLeftZ, armBlend);
+    rabbit.leftHand.rotation.x = THREE.MathUtils.lerp(rabbit.leftHand.rotation.x, targetLeftRotX, armBlend);
+    rabbit.leftHand.rotation.y = THREE.MathUtils.lerp(rabbit.leftHand.rotation.y, targetLeftRotY, armBlend);
+    rabbit.leftHand.rotation.z = THREE.MathUtils.lerp(rabbit.leftHand.rotation.z, targetLeftRotZ, armBlend);
+    _vecB
+      .copy(rabbit.leftShoulderLocal)
+      .lerp(rabbit.leftHand.position, 0.45)
+      .lerp(rabbit.leftElbowHint, 0.65);
+    alignLimbCylinder(rabbit.leftUpperArm, rabbit.leftShoulderLocal, _vecB);
+    alignLimbCylinder(rabbit.leftForearm, _vecB, rabbit.leftHand.position);
+
     rabbit.updateVisuals(elapsed);
 
     // 6. 雙模式鏡頭平滑插值
