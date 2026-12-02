@@ -291,9 +291,9 @@ function updateBossHud(): void {
 function updatePlayerHud(): void {
   const pct = Math.max(0, Math.min(100, (combatState.playerHp / combatState.maxHp) * 100));
   playerHpFill.style.width = `${pct}%`;
-  playerHpText.textContent = `${Math.ceil(combatState.playerHp)} / ${combatState.maxHp}`;
-  killCounterEl.textContent = `討伐 ${combatState.sessionKills}`;
-  sessionShardCountEl.textContent = String(combatState.sessionShards);
+  playerHpText.textContent = `${Math.ceil(combatState.playerHp)}/${combatState.maxHp}`;
+  killCounterEl.textContent = `⚔️ ${combatState.sessionKills}`;
+  sessionShardCountEl.textContent = `+${combatState.sessionShards}`;
   potionLabelEl.textContent = `藥水 (${combatState.potions})`;
   btnPotion.classList.toggle('empty', combatState.potions <= 0);
 }
@@ -518,6 +518,7 @@ const audioMuteLine = document.getElementById('audio-mute-line') as HTMLElement;
 function syncAudioUi(): void {
   const muted = soundManager.isMuted();
   audioLabel.textContent = muted ? '靜音' : '音效';
+  btnAudio.setAttribute('aria-label', muted ? '開啟音效' : '靜音音效');
   audioWave.style.opacity = muted ? '0.18' : '1';
   audioMuteLine.style.display = muted ? 'block' : 'none';
 }

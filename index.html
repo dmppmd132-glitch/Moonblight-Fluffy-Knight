@@ -76,7 +76,11 @@
       body.phase-campfire #boss-hud,
       body.phase-campfire #camera-orbit-zone,
       body.phase-campfire #joystick-zone,
-      body.phase-campfire .action-cluster {
+      body.phase-campfire .action-cluster,
+      body.phase-combat #shard-counter,
+      body.phase-combat #btn-switch-skin,
+      body.phase-combat #btn-pwa-install,
+      body.phase-combat #btn-help {
         display: none !important;
       }
 
@@ -135,14 +139,15 @@
       /* Minimal Top-Left Souls-Like Status HUD */
       .hud-top-left {
         position: fixed;
-        top: max(14px, var(--safe-top));
-        left: max(18px, var(--safe-left));
+        top: max(12px, var(--safe-top));
+        left: max(14px, var(--safe-left));
+        max-width: 230px;
         z-index: 20;
         pointer-events: none;
         display: flex;
         flex-direction: column;
-        gap: 6px;
-        padding: 8px 12px;
+        gap: 5px;
+        padding: 8px;
         border-radius: 10px;
         background: rgba(9, 13, 23, 0.58);
         border: 1px solid rgba(148, 163, 184, 0.22);
@@ -153,18 +158,22 @@
       .hud-title-row {
         display: flex;
         align-items: center;
-        flex-wrap: wrap;
-        gap: 8px;
-        font-size: 12px;
-        letter-spacing: 0.04em;
+        flex-wrap: nowrap;
+        gap: 5px;
+        font-size: 11px;
+        line-height: 1.2;
+        letter-spacing: 0.02em;
+        white-space: nowrap;
         color: var(--text-primary);
         text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
       }
 
       .hud-game-name {
         font-weight: 700;
-        font-size: 13px;
+        font-size: 12px;
         color: #f3e8c8;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
 
       .hud-meta-sep {
@@ -173,14 +182,14 @@
 
       .hud-kill-count {
         font-variant-numeric: tabular-nums;
-        font-size: 12px;
+        font-size: 11px;
         color: #cbd5e1;
         font-weight: 600;
       }
 
       .hud-session-shards {
         font-variant-numeric: tabular-nums;
-        font-size: 12px;
+        font-size: 11px;
         color: #7dd3fc;
         font-weight: 700;
       }
@@ -188,15 +197,16 @@
       .player-hp-row {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 6px;
       }
 
       .player-hp-track {
-        width: 172px;
-        height: 10px;
+        flex: 1;
+        min-width: 116px;
+        height: 8px;
         background: rgba(15, 10, 14, 0.88);
         border: 1px solid rgba(248, 113, 113, 0.35);
-        border-radius: 5px;
+        border-radius: 4px;
         overflow: hidden;
         box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.75);
       }
@@ -211,7 +221,8 @@
 
       .player-hp-text {
         font-variant-numeric: tabular-nums;
-        font-size: 12px;
+        font-size: 11px;
+        line-height: 1;
         font-weight: 700;
         color: #fecaca;
         text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
@@ -220,7 +231,7 @@
       /* Top-Center Souls-Like Boss HP Bar */
       #boss-hud {
         position: fixed;
-        top: max(74px, calc(var(--safe-top) + 56px));
+        top: max(60px, calc(var(--safe-top) + 48px));
         left: 50%;
         transform: translateX(-50%);
         width: min(60vw, 560px);
@@ -280,18 +291,18 @@
 
       .hud-top-right {
         position: fixed;
-        top: max(14px, var(--safe-top));
-        right: max(18px, var(--safe-right));
+        top: max(12px, var(--safe-top));
+        right: max(14px, var(--safe-right));
         z-index: 25;
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 6px;
       }
 
       .hud-icon-btn {
-        height: 36px;
-        min-width: 36px;
-        padding: 0 12px;
+        height: 32px;
+        min-width: 32px;
+        padding: 6px 10px;
         border-radius: 8px;
         border: 1px solid var(--border-subtle);
         background: var(--surface-hud);
@@ -301,11 +312,20 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 6px;
+        gap: 5px;
         cursor: pointer;
         white-space: nowrap;
         touch-action: manipulation;
         transition: background-color 0.15s ease, transform 0.1s ease;
+      }
+
+      #btn-audio {
+        width: 32px;
+        padding: 8px;
+      }
+
+      #btn-audio #audio-label {
+        display: none;
       }
 
       .hud-icon-btn:active {
@@ -812,15 +832,15 @@
       <div class="hud-title-row">
         <span class="hud-game-name" id="combat-map-name">迷霧月光遺跡</span>
         <span class="hud-meta-sep">·</span>
-        <span class="hud-kill-count" id="kill-counter">討伐 0</span>
+        <span class="hud-kill-count" id="kill-counter">⚔️ 0</span>
         <span class="hud-meta-sep">·</span>
-        <span class="hud-session-shards">本趟獲得 💎 <span id="session-shard-count">0</span></span>
+        <span class="hud-session-shards">💎 <span id="session-shard-count">+0</span></span>
       </div>
       <div class="player-hp-row">
         <div class="player-hp-track">
           <div class="player-hp-fill" id="player-hp-fill"></div>
         </div>
-        <span class="player-hp-text" id="player-hp-text">100 / 100</span>
+        <span class="player-hp-text" id="player-hp-text">100/100</span>
       </div>
     </div>
 
@@ -864,9 +884,9 @@
         <span aria-hidden="true">🎭</span>
         <span id="skin-label">解鎖暗影黑兔 (💎30)</span>
       </button>
-      <button type="button" class="hud-icon-btn" id="btn-return-campfire" aria-label="返回篝火">
+      <button type="button" class="hud-icon-btn" id="btn-return-campfire" aria-label="撤離返回篝火">
         <span aria-hidden="true">🔥</span>
-        <span>返回篝火</span>
+        <span>撤離</span>
       </button>
       <button type="button" class="hud-icon-btn" id="btn-pwa-install" style="display: none;">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
