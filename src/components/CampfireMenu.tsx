@@ -133,7 +133,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
 
         <div className="pointer-events-auto flex items-center gap-2.5 shrink-0">
           <div
-            className="h-10 px-3.5 rounded-lg border border-sky-400/30 bg-slate-950/60 backdrop-blur-md flex items-center gap-2 text-xs sm:text-sm font-semibold text-sky-100 tabular-nums shadow-lg"
+            className="h-10 px-3.5 rounded-lg border border-sky-400/30 bg-slate-950/82 flex items-center gap-2 text-xs sm:text-sm font-semibold text-sky-100 tabular-nums shadow-lg"
             aria-label={`目前擁有微光碎片 ${saveData.shards} 顆`}
           >
             <span aria-hidden="true">💎</span>
@@ -144,7 +144,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
             type="button"
             onClick={onToggleMute}
             aria-label={isMuted ? '開啟音效' : '靜音音效'}
-            className="h-10 px-3 rounded-lg border border-slate-400/25 bg-slate-950/60 backdrop-blur-md text-slate-100 hover:border-sky-400/50 hover:bg-slate-900/75 active:scale-95 transition-all duration-150 flex items-center gap-1.5 text-xs sm:text-sm font-medium cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            className="h-10 px-3 rounded-lg border border-slate-400/25 bg-slate-950/82 text-slate-100 hover:border-sky-400/50 hover:bg-slate-900/90 active:scale-95 transition-all duration-150 flex items-center gap-1.5 text-xs sm:text-sm font-medium cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
             {isMuted ? (
               <VolumeX className="w-4 h-4 text-rose-400" aria-hidden="true" />
@@ -165,7 +165,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
           <button
             type="button"
             onClick={() => onChangeMode('map_select')}
-            className="group w-full px-4 py-2.5 rounded-xl border border-[#cfa95a]/45 bg-slate-950/65 backdrop-blur-md text-left hover:border-[#e7c87d]/85 hover:bg-slate-900/80 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.55)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+            className="group w-full px-4 py-2.5 rounded-xl border border-[#cfa95a]/45 bg-slate-950/84 text-left hover:border-[#e7c87d]/85 hover:bg-slate-900/90 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.55)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold tracking-wide text-amber-100 group-hover:text-white whitespace-nowrap">
@@ -183,7 +183,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
           <button
             type="button"
             onClick={() => onChangeMode('wardrobe')}
-            className="group w-full px-4 py-2.5 rounded-xl border border-slate-400/25 bg-slate-950/60 backdrop-blur-md text-left hover:border-sky-400/60 hover:bg-slate-900/75 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.45)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            className="group w-full px-4 py-2.5 rounded-xl border border-slate-400/25 bg-slate-950/82 text-left hover:border-sky-400/60 hover:bg-slate-900/90 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.45)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold tracking-wide text-slate-100 group-hover:text-sky-100 whitespace-nowrap">
@@ -201,7 +201,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
           <button
             type="button"
             onClick={() => onChangeMode('forge')}
-            className="group w-full px-4 py-2.5 rounded-xl border border-amber-400/35 bg-slate-950/60 backdrop-blur-md text-left hover:border-amber-300/75 hover:bg-slate-900/80 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.45)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+            className="group w-full px-4 py-2.5 rounded-xl border border-amber-400/35 bg-slate-950/82 text-left hover:border-amber-300/75 hover:bg-slate-900/90 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.45)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold tracking-wide text-amber-100 group-hover:text-amber-50 whitespace-nowrap">
@@ -222,8 +222,31 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
       {mode === 'wardrobe' && (
         <aside
           aria-label="騎士衣櫃面板"
-          className="pointer-events-auto fixed top-12 bottom-3 right-3 sm:right-4 z-20 w-[310px] sm:w-[328px] overflow-y-auto overscroll-contain p-3 rounded-2xl border border-slate-400/25 bg-slate-950/75 backdrop-blur-xl shadow-[0_20px_50px_rgba(0,0,0,0.7)] flex flex-col gap-3 transition-all duration-300"
+          className="pointer-events-auto fixed top-[58px] bottom-3 right-3 sm:right-4 z-20 w-[310px] sm:w-[328px] overflow-hidden rounded-2xl border border-slate-400/25 bg-slate-950/88 shadow-[0_20px_50px_rgba(0,0,0,0.7)] flex flex-col transition-all duration-300"
         >
+          {/* 頂部固定標題列 */}
+          <div className="shrink-0 px-3.5 py-2.5 border-b border-[#cfa95a]/25 bg-slate-950/95 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold tracking-wider text-[#f3d999] truncate">
+                🎭 騎士衣櫃
+              </h2>
+              <p className="text-[11px] text-slate-400 truncate">
+                造型與武器庫切換
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onChangeMode('menu')}
+              aria-label="返回篝火"
+              className="shrink-0 min-h-[40px] px-3 py-1.5 rounded-lg border border-[#cfa95a]/45 bg-slate-900/90 text-amber-100 hover:border-[#e7c87d]/80 hover:bg-slate-800/95 active:scale-95 transition-all duration-150 shadow-[0_2px_10px_rgba(0,0,0,0.45)] flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>返回</span>
+            </button>
+          </div>
+
+          {/* 中間獨立垂直捲動內容區 */}
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 flex flex-col gap-3">
             {/* 造型切換卡片區 */}
             <section className="flex flex-col gap-2">
               <div className="flex items-baseline justify-between">
@@ -461,17 +484,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
               </div>
             </section>
 
-            {/* 底部返回篝火按鈕 */}
-            <div className="pt-3 border-t border-slate-400/15">
-              <button
-                type="button"
-                onClick={() => onChangeMode('menu')}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-400/25 bg-slate-900/70 text-slate-200 hover:border-slate-300/50 hover:bg-slate-800/80 active:scale-[0.98] transition-all duration-150 text-xs sm:text-sm font-medium flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-              >
-                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-                <span>返回篝火</span>
-              </button>
-            </div>
+          </div>
         </aside>
       )}
 
@@ -479,18 +492,32 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
       {mode === 'forge' && (
         <aside
           aria-label="月光鍛造台面板"
-          className="pointer-events-auto fixed right-4 top-[56px] bottom-4 z-20 w-[308px] sm:w-[320px] overflow-y-auto overscroll-contain p-3.5 rounded-2xl border border-[#cfa95a]/45 bg-slate-950/78 backdrop-blur-xl shadow-[0_20px_50px_rgba(0,0,0,0.72)] flex flex-col gap-3 transition-all duration-300"
+          className="pointer-events-auto fixed right-3 sm:right-4 top-[58px] bottom-3 z-20 w-[308px] sm:w-[320px] overflow-hidden rounded-2xl border border-[#cfa95a]/45 bg-slate-950/88 shadow-[0_20px_50px_rgba(0,0,0,0.72)] flex flex-col transition-all duration-300"
         >
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#cfa95a]/25">
-            <h2 className="text-sm font-bold tracking-wider text-[#f3d999]">
-              ⚒️ 月光鍛造台
-            </h2>
-            <span className="text-[11px] font-medium text-amber-200/75">
-              永久屬性強化
-            </span>
+          {/* 頂部固定標題列 */}
+          <div className="shrink-0 px-3.5 py-2.5 border-b border-[#cfa95a]/25 bg-slate-950/95 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold tracking-wider text-[#f3d999] truncate">
+                ⚒️ 月光鍛造台
+              </h2>
+              <p className="text-[11px] font-medium text-amber-200/75 truncate">
+                永久屬性強化
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onChangeMode('menu')}
+              aria-label="返回篝火"
+              className="shrink-0 min-h-[40px] px-3 py-1.5 rounded-lg border border-[#cfa95a]/45 bg-slate-900/90 text-amber-100 hover:border-[#e7c87d]/80 hover:bg-slate-800/95 active:scale-95 transition-all duration-150 shadow-[0_2px_10px_rgba(0,0,0,0.45)] flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>返回</span>
+            </button>
           </div>
 
-          {/* 區塊一：生命上限強化卡 */}
+          {/* 中間獨立垂直捲動內容區 */}
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3.5 flex flex-col gap-3">
+            {/* 區塊一：生命上限強化卡 */}
           <section className="rounded-xl border border-rose-400/35 bg-slate-900/75 p-3 flex items-center justify-between gap-2.5">
             <div className="min-w-0">
               <div className="text-xs sm:text-sm font-semibold text-rose-100 truncate">
@@ -606,16 +633,6 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
             })}
           </section>
 
-          {/* 底部返回篝火按鈕 */}
-          <div className="pt-2 border-t border-slate-400/15 mt-auto">
-            <button
-              type="button"
-              onClick={() => onChangeMode('menu')}
-              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-400/25 bg-slate-900/70 text-slate-200 hover:border-slate-300/50 hover:bg-slate-800/80 active:scale-[0.98] transition-all duration-150 text-xs sm:text-sm font-medium flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-            >
-              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              <span>返回篝火</span>
-            </button>
           </div>
         </aside>
       )}
@@ -625,21 +642,34 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
         {mode === 'map_select' && (
           <aside
             aria-label="出征傳送地圖選擇"
-            className="pointer-events-auto w-full max-w-[348px] sm:max-w-[404px] max-h-[calc(100dvh-7.5rem)] overflow-y-auto rounded-2xl border border-slate-400/25 bg-slate-950/76 backdrop-blur-xl p-4 sm:p-5 shadow-[0_20px_50px_rgba(0,0,0,0.75)] flex flex-col gap-3.5 transition-all duration-300"
+            className="pointer-events-auto w-full max-w-[348px] sm:max-w-[404px] max-h-[calc(100dvh-6.5rem)] overflow-hidden rounded-2xl border border-slate-400/25 bg-slate-950/88 shadow-[0_20px_50px_rgba(0,0,0,0.75)] flex flex-col transition-all duration-300"
           >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Compass className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
-                <h2 className="text-sm sm:text-base font-semibold tracking-wider text-slate-100">
-                  選擇出征迷霧領域
-                </h2>
+            {/* 頂部固定標題列 */}
+            <div className="shrink-0 px-4 sm:px-5 py-3 border-b border-[#cfa95a]/20 bg-slate-950/95 flex items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <Compass className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
+                  <h2 className="text-sm sm:text-base font-semibold tracking-wider text-slate-100 truncate">
+                    選擇出征迷霧領域
+                  </h2>
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
+                  已開啟 {saveData.unlockedMaps.length} / {MAP_LIST.length}
+                </p>
               </div>
-              <span className="text-xs text-slate-400 tabular-nums">
-                已開啟 {saveData.unlockedMaps.length} / {MAP_LIST.length}
-              </span>
+              <button
+                type="button"
+                onClick={() => onChangeMode('menu')}
+                aria-label="返回篝火"
+                className="shrink-0 min-h-[40px] px-3 py-1.5 rounded-lg border border-[#cfa95a]/45 bg-slate-900/90 text-amber-100 hover:border-[#e7c87d]/80 hover:bg-slate-800/95 active:scale-95 transition-all duration-150 shadow-[0_2px_10px_rgba(0,0,0,0.45)] flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>返回</span>
+              </button>
             </div>
 
-            <div className="flex flex-col gap-3">
+            {/* 中間獨立垂直捲動內容區 */}
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 flex flex-col gap-3">
               {MAP_LIST.map((map) => {
                 const isUnlocked = saveData.unlockedMaps.includes(map.id);
                 const canAfford = saveData.shards >= map.unlockCost;
@@ -731,18 +761,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                   </article>
                 );
               })}
-            </div>
-
-            <div className="pt-2 border-t border-slate-400/15">
-              <button
-                type="button"
-                onClick={() => onChangeMode('menu')}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-400/25 bg-slate-900/70 text-slate-200 hover:border-slate-300/50 hover:bg-slate-800/80 active:scale-[0.98] transition-all duration-150 text-xs sm:text-sm font-medium flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-              >
-                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-                <span>返回篝火</span>
-              </button>
-            </div>
+              </div>
           </aside>
         )}
       </main>

@@ -151,10 +151,8 @@
         gap: 5px;
         padding: 8px;
         border-radius: 10px;
-        background: rgba(9, 13, 23, 0.58);
+        background: rgba(9, 13, 23, 0.8);
         border: 1px solid rgba(148, 163, 184, 0.22);
-        backdrop-filter: blur(8px);
-        -webkit-backdrop-filter: blur(8px);
       }
 
       .hud-title-row {
@@ -736,6 +734,7 @@
         font-size: 13px;
         font-weight: 600;
         cursor: pointer;
+        touch-action: manipulation;
       }
 
       /* Orientation Hint on Portrait Mobile */
@@ -993,7 +992,7 @@
       <button
         type="button"
         id="dismiss-portrait"
-        style="background:none;border:none;color:#7dd3fc;font-size:12px;font-weight:600;padding:0;cursor:pointer;"
+        style="background:none;border:none;color:#7dd3fc;font-size:12px;font-weight:600;padding:0;cursor:pointer;touch-action:manipulation;"
       >
         知道了
       </button>

@@ -124,11 +124,15 @@ renderer.domElement.addEventListener('webglcontextrestored', () => {
   loadingOverlay.classList.add('hidden');
 });
 
-renderer.domElement.addEventListener('pointerdown', (e) => {
-  if (gamePhase !== 'campfire' || !campfire) return;
-  soundManager.unlock();
-  campfire.handleTap(e.clientX, e.clientY, renderer.domElement);
-});
+renderer.domElement.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (gamePhase !== 'campfire' || !campfire) return;
+    soundManager.unlock();
+    campfire.handleTap(e.clientX, e.clientY, renderer.domElement);
+  },
+  { passive: true }
+);
 
 // =========================================================================
 // 4. 階段狀態管理（篝火營地主選單 vs 戰鬥關卡）與共用環境反射貼圖

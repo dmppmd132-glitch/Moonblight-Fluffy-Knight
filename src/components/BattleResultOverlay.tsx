@@ -27,7 +27,7 @@ export const BattleResultOverlay: React.FC<BattleResultOverlayProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={isVictory ? '凱旋結算' : '戰敗結算'}
-      className="fixed inset-0 z-40 pointer-events-auto flex items-center justify-center bg-slate-950/78 backdrop-blur-md px-4 py-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] select-none"
+      className="fixed inset-0 z-40 pointer-events-auto flex items-center justify-center bg-slate-950/88 px-4 py-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] select-none"
     >
       <div
         className={`w-full max-w-[440px] rounded-2xl border p-6 sm:p-8 shadow-[0_24px_70px_rgba(0,0,0,0.85)] flex flex-col items-center text-center gap-5 ${

@@ -7,6 +7,38 @@ interface WebkitWindow extends Window {
   webkitAudioContext?: typeof AudioContext;
 }
 
+// 模組層級單例快取白噪音與靜音解鎖緩衝區，避免每次觸發或點擊重複運算阻塞主執行緒
+const NOISE_DURATION_SEC = 1.0;
+let sharedNoiseBuffer: AudioBuffer | null = null;
+let sharedNoiseBufferCtx: AudioContext | null = null;
+let sharedSilentBuffer: AudioBuffer | null = null;
+let sharedSilentBufferCtx: AudioContext | null = null;
+
+function getSharedNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  if (sharedNoiseBuffer && sharedNoiseBufferCtx === ctx) {
+    return sharedNoiseBuffer;
+  }
+  const length = Math.max(1, Math.floor(ctx.sampleRate * NOISE_DURATION_SEC));
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const channelData = buffer.getChannelData(0);
+  for (let i = 0; i < length; i++) {
+    channelData[i] = Math.random() * 2 - 1;
+  }
+  sharedNoiseBuffer = buffer;
+  sharedNoiseBufferCtx = ctx;
+  return buffer;
+}
+
+function getSharedSilentBuffer(ctx: AudioContext): AudioBuffer {
+  if (sharedSilentBuffer && sharedSilentBufferCtx === ctx) {
+    return sharedSilentBuffer;
+  }
+  const buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+  sharedSilentBuffer = buffer;
+  sharedSilentBufferCtx = ctx;
+  return buffer;
+}
+
 class SoundManager {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -49,26 +81,19 @@ class SoundManager {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.setValueAtTime(this.muted ? 0 : 1, this.ctx.currentTime);
       this.masterGain.connect(this.ctx.destination);
-      this.noiseBuffer = this.createWhiteNoiseBuffer(this.ctx, 1.0);
+      this.noiseBuffer = getSharedNoiseBuffer(this.ctx);
+    } else if (!this.noiseBuffer) {
+      this.noiseBuffer = getSharedNoiseBuffer(this.ctx);
     }
 
     return this.ctx;
-  }
-
-  private createWhiteNoiseBuffer(ctx: AudioContext, durationSeconds: number): AudioBuffer {
-    const length = Math.max(1, Math.floor(ctx.sampleRate * durationSeconds));
-    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-    const channelData = buffer.getChannelData(0);
-    for (let i = 0; i < length; i++) {
-      channelData[i] = Math.random() * 2 - 1;
-    }
-    return buffer;
   }
 
   /**
    * 在玩家首次觸碰螢幕時喚醒 AudioContext，確保 iOS Safari (iPhone 15) 正常發聲。
    */
   public unlock(): void {
+    if (this.unlocked && this.ctx?.state === 'running') return;
     const ctx = this.ensureContext();
     if (!ctx) return;
 
@@ -80,9 +105,8 @@ class SoundManager {
 
     if (!this.unlocked) {
       try {
-        const silentBuffer = ctx.createBuffer(1, 1, ctx.sampleRate);
         const silentSource = ctx.createBufferSource();
-        silentSource.buffer = silentBuffer;
+        silentSource.buffer = getSharedSilentBuffer(ctx);
         silentSource.connect(ctx.destination);
         silentSource.start(0);
         this.unlocked = true;

@@ -860,6 +860,8 @@ export function createCampfireScene(
     hitProxyMat
   );
   lanternHitProxy.position.y = -0.48;
+  lanternHitProxy.userData.interactType = 'lantern' satisfies CampfireInteractType;
+  lanternHitProxy.userData.interactGroup = lanternPivot;
   lanternPivot.add(lanternHitProxy);
 
   const ropeHang = new THREE.Mesh(
@@ -923,6 +925,8 @@ export function createCampfireScene(
     hitProxyMat
   );
   fireHitProxy.position.y = 0.56;
+  fireHitProxy.userData.interactType = 'fire' satisfies CampfireInteractType;
+  fireHitProxy.userData.interactGroup = bonfireGroup;
   bonfireGroup.add(fireHitProxy);
 
   const stoneMat = trackMat(
@@ -1456,6 +1460,7 @@ export function createCampfireScene(
 
   const extraLights: THREE.PointLight[] = [];
   const mushroomClusters: MushroomClusterState[] = [];
+  const mushroomHitProxies: THREE.Mesh[] = [];
   const mushroomHitGeo = trackGeo(new THREE.SphereGeometry(0.42, 8, 8));
 
   function buildMushroomCluster(
@@ -1471,7 +1476,10 @@ export function createCampfireScene(
 
     const hitProxy = new THREE.Mesh(mushroomHitGeo, hitProxyMat);
     hitProxy.position.y = 0.22;
+    hitProxy.userData.interactType = 'mushroom' satisfies CampfireInteractType;
+    hitProxy.userData.interactGroup = grp;
     grp.add(hitProxy);
+    mushroomHitProxies.push(hitProxy);
 
     const specs: Array<{ dx: number; dz: number; h: number; capScale: number; tiltZ: number }> = [
       { dx: 0, dz: 0, h: 1.18, capScale: 1.15, tiltZ: 0.05 },
@@ -1532,6 +1540,8 @@ export function createCampfireScene(
     hitProxyMat
   );
   rabbitHitProxy.position.set(0, 0.52, 0.04);
+  rabbitHitProxy.userData.interactType = 'rabbit' satisfies CampfireInteractType;
+  rabbitHitProxy.userData.interactGroup = rabbit.root;
   rabbit.root.add(rabbitHitProxy);
 
   // 兔子安靜地坐在圓木上休息，面向火堆與鏡頭左前方
@@ -1852,6 +1862,8 @@ export function createCampfireScene(
     hitProxyMat
   );
   anvilHitProxy.position.set(0, 0.26, 0);
+  anvilHitProxy.userData.interactType = 'anvil' satisfies CampfireInteractType;
+  anvilHitProxy.userData.interactGroup = anvilMeshGroup;
   anvilMeshGroup.add(anvilHitProxy);
 
   const anvilFoot = new THREE.Mesh(
@@ -2175,12 +2187,13 @@ export function createCampfireScene(
   camera.position.copy(currentCamPos);
   camera.lookAt(currentLookAt);
 
-  const interactTargets: THREE.Object3D[] = [
-    rabbit.root,
-    lanternPivot,
-    bonfireGroup,
-    anvilMeshGroup,
-    ...mushroomClusters.map((c) => c.group),
+  // 僅針對明確可互動的低多邊形 Hit Proxy 陣列執行非遞迴 Raycast，消除觸控瞬間遍歷高模/粒子卡頓
+  const interactiveObjects: THREE.Object3D[] = [
+    rabbitHitProxy,
+    lanternHitProxy,
+    fireHitProxy,
+    anvilHitProxy,
+    ...mushroomHitProxies,
   ];
 
   // 五大營地彩蛋物理動畫狀態
@@ -2215,7 +2228,8 @@ export function createCampfireScene(
         tag === 'mushroom' ||
         tag === 'anvil'
       ) {
-        return { type: tag, group: cur };
+        const group = (cur.userData?.interactGroup as THREE.Object3D | undefined) ?? cur;
+        return { type: tag, group };
       }
       cur = cur.parent;
     }
@@ -2236,7 +2250,7 @@ export function createCampfireScene(
     camera.updateMatrixWorld();
     _raycaster.setFromCamera(_pointerNdc, camera);
 
-    const hits = _raycaster.intersectObjects(interactTargets, true);
+    const hits = _raycaster.intersectObjects(interactiveObjects, false);
     if (hits.length === 0) return null;
 
     let resolved: { type: CampfireInteractType; group: THREE.Object3D } | null = null;

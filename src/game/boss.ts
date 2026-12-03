@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { soundManager } from './sound';
 import type { SwordHitbox } from './player';
 
-export type BossType = 'direwolf' | 'warden';
+export type BossType = 'direwolf' | 'executioner' | 'warden';
 export type BossAttackType = 'slam' | 'cleave' | 'charge';
 
 export interface BossObstacle {
@@ -12,7 +12,7 @@ export interface BossObstacle {
 }
 
 export interface BossOptions {
-  /** 首領類型（預設 'warden'；第 1 關可傳入 'direwolf'） */
+  /** 首領類型（預設 'warden'；第 1 關 'direwolf'、第 2 關 'executioner'） */
   bossType?: BossType;
   /** 初始生成座標（預設位於競技場深處 x: 0, z: -10.5） */
   spawnPosition?: { x: number; y?: number; z: number };
@@ -136,6 +136,27 @@ const DIREWOLF_CHARGE_DAMAGE = 20;
 const DIREWOLF_SLAM_CHARGE_TIME = 1.0;
 const DIREWOLF_SLAM_RADIUS = 3.4;
 const DIREWOLF_SLAM_DAMAGE = 24;
+
+// 第 2 關「猩紅處刑者」數值
+const EXECUTIONER_NAME = '猩紅處刑者 · CRIMSON EXECUTIONER';
+const EXECUTIONER_MAX_HP = 480;
+const EXECUTIONER_SHARD_DROP_COUNT = 28;
+
+const EXECUTIONER_SLAM_CHARGE_TIME = 1.15;
+const EXECUTIONER_SLAM_RADIUS = 4.2;
+const EXECUTIONER_SLAM_DAMAGE = 28;
+
+const EXECUTIONER_CLEAVE_CHARGE_TIME = 0.85;
+const EXECUTIONER_CLEAVE_RADIUS = 4.9;
+const EXECUTIONER_CLEAVE_ARC_RAD = Math.PI * 0.82;
+const EXECUTIONER_CLEAVE_DAMAGE = 24;
+
+const EXECUTIONER_CHARGE_CHARGE_TIME = 0.95;
+const EXECUTIONER_CHARGE_LENGTH = 11.5;
+const EXECUTIONER_CHARGE_WIDTH = 2.4;
+const EXECUTIONER_CHARGE_DASH_DURATION = 0.52;
+const EXECUTIONER_CHARGE_DASH_SPEED = 21.0;
+const EXECUTIONER_CHARGE_DAMAGE = 25;
 
 function lerpAngle(a: number, b: number, t: number): number {
   let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -296,8 +317,249 @@ function createWolfPauldronPlateGeometry(): THREE.BufferGeometry {
 }
 
 /**
+ * 動態生成「猩紅處刑者」胸甲腐化岩漿裂紋貼圖（Albedo + EmissiveMap）
+ */
+function createExecutionerChestCrackTextures(): {
+  map: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+} {
+  const size = 256;
+  const albedo = document.createElement('canvas');
+  albedo.width = size;
+  albedo.height = size;
+  const aCtx = albedo.getContext('2d')!;
+
+  const emissive = document.createElement('canvas');
+  emissive.width = size;
+  emissive.height = size;
+  const eCtx = emissive.getContext('2d')!;
+
+  // 暗鐵黑重甲底色
+  aCtx.fillStyle = '#2a2628';
+  aCtx.fillRect(0, 0, size, size);
+  eCtx.fillStyle = '#000000';
+  eCtx.fillRect(0, 0, size, size);
+
+  // 裝甲刻痕與拼接縫線
+  aCtx.strokeStyle = 'rgba(18, 14, 16, 0.72)';
+  aCtx.lineWidth = 3;
+  for (let y = 44; y < size; y += 52) {
+    aCtx.beginPath();
+    aCtx.moveTo(0, y);
+    aCtx.lineTo(size, y);
+    aCtx.stroke();
+  }
+
+  // 腐化岩漿裂紋路徑（正面、側面胸腹分布）
+  const crackPaths: Array<Array<[number, number]>> = [
+    [
+      [112, 52],
+      [126, 78],
+      [118, 108],
+      [136, 134],
+      [124, 166],
+      [138, 198],
+    ],
+    [
+      [126, 78],
+      [154, 68],
+      [176, 84],
+      [194, 72],
+    ],
+    [
+      [118, 108],
+      [90, 96],
+      [68, 112],
+      [48, 102],
+    ],
+    [
+      [136, 134],
+      [164, 142],
+      [182, 162],
+    ],
+    [
+      [124, 166],
+      [96, 174],
+      [74, 192],
+    ],
+    [
+      [212, 92],
+      [228, 122],
+      [218, 152],
+    ],
+    [
+      [34, 132],
+      [20, 158],
+      [32, 184],
+    ],
+  ];
+
+  const drawCracks = (ctx: CanvasRenderingContext2D, color: string, width: number) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const pts of crackPaths) {
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i][0], pts[i][1]);
+      }
+      ctx.stroke();
+    }
+  };
+
+  drawCracks(aCtx, 'rgba(130, 18, 28, 0.9)', 8);
+  drawCracks(aCtx, '#ff2a3c', 3.5);
+
+  drawCracks(eCtx, 'rgba(180, 20, 34, 0.75)', 7);
+  drawCracks(eCtx, '#ff2a3c', 3.4);
+  drawCracks(eCtx, '#ff9aa4', 1.4);
+
+  const map = new THREE.CanvasTexture(albedo);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const emissiveMap = new THREE.CanvasTexture(emissive);
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  return { map, emissiveMap };
+}
+
+/**
+ * 建立「猩紅處刑者」短版鋸齒破敗戰裙甲片（頂邊在 y=0，鋸齒下擺在 -height）
+ */
+function createExecutionerSkirtTabardGeometry(
+  topHalfW: number,
+  botHalfW: number,
+  height: number,
+  depth = 0.032
+): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-topHalfW, 0);
+  shape.lineTo(topHalfW, 0);
+  shape.lineTo(botHalfW, -height * 0.72);
+  shape.lineTo(botHalfW * 0.62, -height * 0.98);
+  shape.lineTo(botHalfW * 0.34, -height * 0.68);
+  shape.lineTo(botHalfW * 0.08, -height);
+  shape.lineTo(-botHalfW * 0.2, -height * 0.66);
+  shape.lineTo(-botHalfW * 0.56, -height * 0.95);
+  shape.lineTo(-botHalfW, -height * 0.7);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.008,
+    bevelSegments: 1,
+  });
+  geo.translate(0, 0, -depth * 0.5);
+  return geo;
+}
+
+/**
+ * 建立微彎牛角狀頭盔側角幾何體（沿曲線漸縮至尖端）
+ */
+function createExecutionerBullHornGeometry(side: number): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(side * 0.14, 0.05, 0.01),
+    new THREE.Vector3(side * 0.24, 0.2, 0.04),
+    new THREE.Vector3(side * 0.2, 0.42, 0.08),
+  ]);
+
+  const segments = 10;
+  const radialSegs = 7;
+  const frames = curve.computeFrenetFrames(segments, false);
+  const positions: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segments; i++) {
+    const u = i / segments;
+    const pt = curve.getPointAt(u);
+    const radius = Math.max(0.008, 0.088 * (1 - Math.pow(u, 0.85)));
+    const N = frames.normals[i];
+    const B = frames.binormals[i];
+
+    for (let j = 0; j < radialSegs; j++) {
+      const a = (j / radialSegs) * Math.PI * 2;
+      const cosA = Math.cos(a);
+      const sinA = Math.sin(a);
+      positions.push(
+        pt.x + (N.x * cosA + B.x * sinA) * radius,
+        pt.y + (N.y * cosA + B.y * sinA) * radius,
+        pt.z + (N.z * cosA + B.z * sinA) * radius
+      );
+    }
+  }
+
+  for (let i = 0; i < segments; i++) {
+    for (let j = 0; j < radialSegs; j++) {
+      const nextJ = (j + 1) % radialSegs;
+      const a = i * radialSegs + j;
+      const b = (i + 1) * radialSegs + j;
+      const c = (i + 1) * radialSegs + nextJ;
+      const d = i * radialSegs + nextJ;
+      indices.push(a, b, d, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * 建立猩紅處刑巨斧の不對稱雙向新月形巨斧刃幾何體（含暗鐵本體與發光猩紅結晶刃緣）
+ */
+function createExecutionerGreataxeGeometries(): {
+  coreGeo: THREE.BufferGeometry;
+  edgeCrystalGeo: THREE.BufferGeometry;
+} {
+  // 暗鐵內核斧身
+  const coreShape = new THREE.Shape();
+  coreShape.moveTo(0.08, -0.2);
+  coreShape.quadraticCurveTo(0.42, -0.4, 0.68, -0.78);
+  coreShape.quadraticCurveTo(0.84, -0.22, 0.86, 0.14);
+  coreShape.quadraticCurveTo(0.76, 0.44, 0.56, 0.64);
+  coreShape.quadraticCurveTo(0.32, 0.36, 0.08, 0.2);
+  coreShape.closePath();
+
+  const coreGeo = new THREE.ExtrudeGeometry(coreShape, {
+    depth: 0.09,
+    bevelEnabled: true,
+    bevelThickness: 0.02,
+    bevelSize: 0.018,
+    bevelSegments: 2,
+  });
+  coreGeo.translate(0, 0, -0.045);
+
+  // 外側發光半透明猩紅結晶斧刃（覆蓋新月切刃與雙尖鉤）
+  const edgeShape = new THREE.Shape();
+  edgeShape.moveTo(0.56, -0.72);
+  edgeShape.quadraticCurveTo(0.72, -0.88, 0.82, -1.0);
+  edgeShape.quadraticCurveTo(1.18, -0.18, 0.94, 0.56);
+  edgeShape.quadraticCurveTo(0.76, 0.78, 0.52, 0.76);
+  edgeShape.quadraticCurveTo(0.68, 0.48, 0.76, 0.12);
+  edgeShape.quadraticCurveTo(0.76, -0.32, 0.56, -0.72);
+  edgeShape.closePath();
+
+  const edgeCrystalGeo = new THREE.ExtrudeGeometry(edgeShape, {
+    depth: 0.056,
+    bevelEnabled: true,
+    bevelThickness: 0.016,
+    bevelSize: 0.014,
+    bevelSegments: 1,
+  });
+  edgeCrystalGeo.translate(0, 0, -0.028);
+
+  return { coreGeo, edgeCrystalGeo };
+}
+
+/**
  * 建立關卡守關 Boss：
  * - `'direwolf'`: 第 1 關「月光腐化巨狼（Moonblight Direwolf）」
+ * - `'executioner'`: 第 2 關「猩紅處刑者（Crimson Executioner）」
  * - `'warden'`: 第 3 關「日蝕重裝巨像（Eclipse Colossal Warden）」
  */
 export function createBoss(
@@ -322,36 +584,80 @@ export function createBoss(
       : bossTypeOrOptions.bossType ?? 'warden';
 
   const isDirewolf = bossType === 'direwolf';
-  const BOSS_NAME = isDirewolf ? DIREWOLF_NAME : WARDEN_NAME;
-  const BOSS_MAX_HP = isDirewolf ? DIREWOLF_MAX_HP : WARDEN_MAX_HP;
+  const isExecutioner = bossType === 'executioner';
+  const BOSS_NAME = isDirewolf
+    ? DIREWOLF_NAME
+    : isExecutioner
+      ? EXECUTIONER_NAME
+      : WARDEN_NAME;
+  const BOSS_MAX_HP = isDirewolf
+    ? DIREWOLF_MAX_HP
+    : isExecutioner
+      ? EXECUTIONER_MAX_HP
+      : WARDEN_MAX_HP;
   const BOSS_SHARD_DROP_COUNT = isDirewolf
     ? DIREWOLF_SHARD_DROP_COUNT
-    : WARDEN_SHARD_DROP_COUNT;
+    : isExecutioner
+      ? EXECUTIONER_SHARD_DROP_COUNT
+      : WARDEN_SHARD_DROP_COUNT;
 
-  const SLAM_CHARGE_TIME = isDirewolf ? DIREWOLF_SLAM_CHARGE_TIME : WARDEN_SLAM_CHARGE_TIME;
-  const SLAM_RADIUS = isDirewolf ? DIREWOLF_SLAM_RADIUS : WARDEN_SLAM_RADIUS;
-  const SLAM_DAMAGE = isDirewolf ? DIREWOLF_SLAM_DAMAGE : WARDEN_SLAM_DAMAGE;
+  const SLAM_CHARGE_TIME = isDirewolf
+    ? DIREWOLF_SLAM_CHARGE_TIME
+    : isExecutioner
+      ? EXECUTIONER_SLAM_CHARGE_TIME
+      : WARDEN_SLAM_CHARGE_TIME;
+  const SLAM_RADIUS = isDirewolf
+    ? DIREWOLF_SLAM_RADIUS
+    : isExecutioner
+      ? EXECUTIONER_SLAM_RADIUS
+      : WARDEN_SLAM_RADIUS;
+  const SLAM_DAMAGE = isDirewolf
+    ? DIREWOLF_SLAM_DAMAGE
+    : isExecutioner
+      ? EXECUTIONER_SLAM_DAMAGE
+      : WARDEN_SLAM_DAMAGE;
 
-  const CLEAVE_CHARGE_TIME = WARDEN_CLEAVE_CHARGE_TIME;
-  const CLEAVE_RADIUS = WARDEN_CLEAVE_RADIUS;
-  const CLEAVE_ARC_RAD = WARDEN_CLEAVE_ARC_RAD;
-  const CLEAVE_DAMAGE = WARDEN_CLEAVE_DAMAGE;
+  const CLEAVE_CHARGE_TIME = isExecutioner
+    ? EXECUTIONER_CLEAVE_CHARGE_TIME
+    : WARDEN_CLEAVE_CHARGE_TIME;
+  const CLEAVE_RADIUS = isExecutioner ? EXECUTIONER_CLEAVE_RADIUS : WARDEN_CLEAVE_RADIUS;
+  const CLEAVE_ARC_RAD = isExecutioner ? EXECUTIONER_CLEAVE_ARC_RAD : WARDEN_CLEAVE_ARC_RAD;
+  const CLEAVE_DAMAGE = isExecutioner ? EXECUTIONER_CLEAVE_DAMAGE : WARDEN_CLEAVE_DAMAGE;
 
   const CHARGE_CHARGE_TIME = isDirewolf
     ? DIREWOLF_CHARGE_CHARGE_TIME
-    : WARDEN_CHARGE_CHARGE_TIME;
-  const CHARGE_LENGTH = isDirewolf ? DIREWOLF_CHARGE_LENGTH : WARDEN_CHARGE_LENGTH;
-  const CHARGE_WIDTH = isDirewolf ? DIREWOLF_CHARGE_WIDTH : WARDEN_CHARGE_WIDTH;
+    : isExecutioner
+      ? EXECUTIONER_CHARGE_CHARGE_TIME
+      : WARDEN_CHARGE_CHARGE_TIME;
+  const CHARGE_LENGTH = isDirewolf
+    ? DIREWOLF_CHARGE_LENGTH
+    : isExecutioner
+      ? EXECUTIONER_CHARGE_LENGTH
+      : WARDEN_CHARGE_LENGTH;
+  const CHARGE_WIDTH = isDirewolf
+    ? DIREWOLF_CHARGE_WIDTH
+    : isExecutioner
+      ? EXECUTIONER_CHARGE_WIDTH
+      : WARDEN_CHARGE_WIDTH;
   const CHARGE_DASH_DURATION = isDirewolf
     ? DIREWOLF_CHARGE_DASH_DURATION
-    : WARDEN_CHARGE_DASH_DURATION;
+    : isExecutioner
+      ? EXECUTIONER_CHARGE_DASH_DURATION
+      : WARDEN_CHARGE_DASH_DURATION;
   const CHARGE_DASH_SPEED = isDirewolf
     ? DIREWOLF_CHARGE_DASH_SPEED
-    : WARDEN_CHARGE_DASH_SPEED;
-  const CHARGE_DAMAGE = isDirewolf ? DIREWOLF_CHARGE_DAMAGE : WARDEN_CHARGE_DAMAGE;
+    : isExecutioner
+      ? EXECUTIONER_CHARGE_DASH_SPEED
+      : WARDEN_CHARGE_DASH_SPEED;
+  const CHARGE_DAMAGE = isDirewolf
+    ? DIREWOLF_CHARGE_DAMAGE
+    : isExecutioner
+      ? EXECUTIONER_CHARGE_DAMAGE
+      : WARDEN_CHARGE_DAMAGE;
 
   const disposableGeometries: THREE.BufferGeometry[] = [];
   const disposableMaterials: THREE.Material[] = [];
+  const disposableTextures: THREE.Texture[] = [];
   const sceneObjects: THREE.Object3D[] = [];
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
@@ -361,6 +667,10 @@ export function createBoss(
   const trackMat = <T extends THREE.Material>(m: T): T => {
     disposableMaterials.push(m);
     return m;
+  };
+  const trackTex = <T extends THREE.Texture>(t: T): T => {
+    disposableTextures.push(t);
+    return t;
   };
   const addObj = <T extends THREE.Object3D>(obj: T): T => {
     scene.add(obj);
@@ -379,7 +689,7 @@ export function createBoss(
   root.position.set(spawnX, spawnYBase, spawnZ);
 
   const contactShadow = new THREE.Mesh(
-    trackGeo(new THREE.CircleGeometry(isDirewolf ? 1.55 : 1.75, 28)),
+    trackGeo(new THREE.CircleGeometry(isDirewolf ? 1.55 : isExecutioner ? 1.48 : 1.75, 28)),
     trackMat(
       new THREE.MeshBasicMaterial({
         color: 0x030408,
@@ -400,21 +710,30 @@ export function createBoss(
   root.add(bodyRig);
 
   // =========================================================================
-  // 1A. 若為「日蝕重裝巨像 (warden)」：保留原本完整的重裝巨像幾何與材質
+  // 1A. 若為「日蝕重裝巨像 (warden)」或「猩紅處刑者 (executioner)」：人形重甲關節引用
   // =========================================================================
   let wardenParts: {
     obsidianMat: THREE.MeshStandardMaterial;
     goldTrimMat: THREE.MeshStandardMaterial;
+    chestArmorMat?: THREE.MeshStandardMaterial;
     eclipseCoreMat: THREE.MeshStandardMaterial;
+    axeEdgeCrystalMat?: THREE.MeshStandardMaterial;
     coreLight: THREE.PointLight;
     torsoPivot: THREE.Group;
+    headPivot: THREE.Group;
     legPivots: THREE.Group[];
     floatingPauldrons: THREE.Group[];
-    eclipseCoreMesh: THREE.Mesh;
-    coreOrbitRingA: THREE.Mesh;
-    coreOrbitRingB: THREE.Mesh;
+    eclipseCoreMesh?: THREE.Mesh;
+    coreOrbitRingA?: THREE.Mesh;
+    coreOrbitRingB?: THREE.Mesh;
     armPivotR: THREE.Group;
     armPivotL: THREE.Group;
+    weaponGroup: THREE.Group;
+    baseArmorEmissiveHex: number;
+    baseArmorEmissiveIntensity: number;
+    baseAccentEmissiveHex: number;
+    baseAccentEmissiveIntensity: number;
+    coreBaseIntensity: number;
   } | null = null;
 
   // =========================================================================
@@ -433,7 +752,7 @@ export function createBoss(
     spineCrystals: THREE.Mesh[];
   } | null = null;
 
-  if (!isDirewolf) {
+  if (!isDirewolf && !isExecutioner) {
     const obsidianMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x1b1f29,
@@ -840,6 +1159,7 @@ export function createBoss(
       eclipseCoreMat,
       coreLight,
       torsoPivot,
+      headPivot,
       legPivots,
       floatingPauldrons,
       eclipseCoreMesh,
@@ -847,6 +1167,564 @@ export function createBoss(
       coreOrbitRingB,
       armPivotR,
       armPivotL,
+      weaponGroup: weaponPivot,
+      baseArmorEmissiveHex: 0x000000,
+      baseArmorEmissiveIntensity: 0,
+      baseAccentEmissiveHex: 0x6d4206,
+      baseAccentEmissiveIntensity: 0.55,
+      coreBaseIntensity: 3.3,
+    };
+  } else if (isExecutioner) {
+    // =========================================================================
+    // 猩紅處刑者（Crimson Executioner）純 Three.js 程序化 3D 幾何模型（約玩家兔子 2.2 倍高）
+    // =========================================================================
+    const darkIronMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x2a2628,
+        metalness: 0.7,
+        roughness: 0.4,
+      })
+    );
+    const bloodArmorMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x7a1c24,
+        metalness: 0.5,
+        roughness: 0.44,
+        emissive: 0x1c0407,
+        emissiveIntensity: 0.22,
+      })
+    );
+    const chainmailMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b383c,
+        metalness: 0.82,
+        roughness: 0.52,
+        side: THREE.DoubleSide,
+      })
+    );
+    const beltLeatherMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x432824,
+        metalness: 0.22,
+        roughness: 0.76,
+      })
+    );
+    const tatteredSkirtMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x7a1c24,
+        metalness: 0.14,
+        roughness: 0.84,
+        emissive: 0x140305,
+        emissiveIntensity: 0.15,
+        side: THREE.DoubleSide,
+      })
+    );
+    const crimsonCoreMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xff5566,
+        emissive: 0xff2a3c,
+        emissiveIntensity: 2.35,
+        roughness: 0.16,
+        metalness: 0.18,
+      })
+    );
+    const axeEdgeCrystalMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xff2233,
+        emissive: 0xff2233,
+        emissiveIntensity: 1.95,
+        transparent: true,
+        opacity: 0.86,
+        roughness: 0.14,
+        metalness: 0.25,
+        side: THREE.DoubleSide,
+      })
+    );
+
+    const crackTextures = createExecutionerChestCrackTextures();
+    trackTex(crackTextures.map);
+    trackTex(crackTextures.emissiveMap);
+
+    const chestArmorMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: crackTextures.map,
+        emissiveMap: crackTextures.emissiveMap,
+        emissive: 0xff2a3c,
+        emissiveIntensity: 1.95,
+        metalness: 0.7,
+        roughness: 0.4,
+      })
+    );
+
+    // 1) 粗壯暗鐵重甲雙腿與戰靴（knee/greave 完整露出，底部嚴格貼齊 y=0）
+    const legPivots: THREE.Group[] = [];
+    const thighGeo = trackGeo(new THREE.CylinderGeometry(0.23, 0.2, 0.38, 8));
+    const kneeGeo = trackGeo(new THREE.OctahedronGeometry(0.16, 0));
+    const greaveGeo = trackGeo(new THREE.CylinderGeometry(0.19, 0.23, 0.44, 8));
+    const shinRidgeGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.38, 0.12));
+    const sabatonGeo = trackGeo(new THREE.BoxGeometry(0.34, 0.18, 0.54));
+
+    for (let side = -1; side <= 1; side += 2) {
+      const leg = new THREE.Group();
+      leg.position.set(side * 0.4, 0.9, 0);
+
+      const thigh = new THREE.Mesh(thighGeo, darkIronMat);
+      thigh.position.y = -0.19;
+      thigh.castShadow = true;
+      leg.add(thigh);
+
+      const knee = new THREE.Mesh(kneeGeo, darkIronMat);
+      knee.position.set(0, -0.4, 0.18);
+      knee.scale.set(1.08, 1.16, 0.72);
+      knee.castShadow = true;
+      leg.add(knee);
+
+      const greave = new THREE.Mesh(greaveGeo, darkIronMat);
+      greave.position.y = -0.62;
+      greave.castShadow = true;
+      leg.add(greave);
+
+      const shinRidge = new THREE.Mesh(shinRidgeGeo, bloodArmorMat);
+      shinRidge.position.set(0, -0.62, 0.17);
+      leg.add(shinRidge);
+
+      const sabaton = new THREE.Mesh(sabatonGeo, darkIronMat);
+      sabaton.position.set(0, -0.81, 0.08);
+      sabaton.castShadow = true;
+      leg.add(sabaton);
+
+      bodyRig.add(leg);
+      legPivots.push(leg);
+    }
+
+    // 2) 軀幹主體、腐化岩漿裂紋重甲與短版鋸齒破敗暗紅戰裙（不拖地防穿模）
+    const torsoPivot = new THREE.Group();
+    torsoPivot.position.set(0, 0.92, 0);
+    bodyRig.add(torsoPivot);
+
+    const waistBlock = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.5, 0.46, 0.28, 8)),
+      darkIronMat
+    );
+    waistBlock.position.y = 0.1;
+    waistBlock.castShadow = true;
+    torsoPivot.add(waistBlock);
+
+    const chainmailSkirt = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.51, 0.57, 0.24, 12, 1, true)),
+      chainmailMat
+    );
+    chainmailSkirt.position.y = -0.05;
+    torsoPivot.add(chainmailSkirt);
+
+    const waistBelt = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.51, 0.052, 8, 16)),
+      beltLeatherMat
+    );
+    waistBelt.rotation.x = Math.PI / 2;
+    waistBelt.scale.set(1.06, 0.88, 1);
+    waistBelt.position.y = 0.08;
+    torsoPivot.add(waistBelt);
+
+    const beltBuckle = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.13, 0.13, 0.075, 6)),
+      darkIronMat
+    );
+    beltBuckle.rotation.x = Math.PI / 2;
+    beltBuckle.position.set(0, 0.08, 0.46);
+    torsoPivot.add(beltBuckle);
+
+    // 短版鋸齒破敗暗紅戰裙（下緣止於 y_world ≈ 0.58，遠高於地面紅圈與膝關節）
+    const frontTabardGeo = trackGeo(createExecutionerSkirtTabardGeometry(0.24, 0.3, 0.36));
+    const frontTabard = new THREE.Mesh(frontTabardGeo, tatteredSkirtMat);
+    frontTabard.position.set(0, 0.04, 0.48);
+    frontTabard.rotation.x = -0.15;
+    frontTabard.castShadow = true;
+    torsoPivot.add(frontTabard);
+
+    const backTabardGeo = trackGeo(createExecutionerSkirtTabardGeometry(0.28, 0.36, 0.35));
+    const backTabard = new THREE.Mesh(backTabardGeo, tatteredSkirtMat);
+    backTabard.position.set(0, 0.04, -0.46);
+    backTabard.rotation.x = 0.16;
+    backTabard.castShadow = true;
+    torsoPivot.add(backTabard);
+
+    const sideSkirtGeo = trackGeo(createExecutionerSkirtTabardGeometry(0.2, 0.25, 0.3));
+    for (let side = -1; side <= 1; side += 2) {
+      const sideFlap = new THREE.Mesh(sideSkirtGeo, tatteredSkirtMat);
+      sideFlap.position.set(side * 0.52, 0.04, 0);
+      sideFlap.rotation.y = side * (Math.PI * 0.5);
+      sideFlap.rotation.x = -0.18;
+      sideFlap.castShadow = true;
+      torsoPivot.add(sideFlap);
+    }
+
+    // 寬厚腐化裂紋重甲胸廓 + 3D 發光猩紅岩漿裂紋立體紋理
+    const chestCore = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.7, 0.5, 0.86, 12)),
+      chestArmorMat
+    );
+    chestCore.position.y = 0.58;
+    chestCore.scale.set(1.12, 1, 0.84);
+    chestCore.castShadow = true;
+    chestCore.receiveShadow = true;
+    torsoPivot.add(chestCore);
+
+    for (let side = -1; side <= 1; side += 2) {
+      const pecPlate = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.42, 0.34, 0.14)),
+        darkIronMat
+      );
+      pecPlate.position.set(side * 0.26, 0.72, 0.49);
+      pecPlate.rotation.set(-0.16, side * 0.26, side * -0.1);
+      pecPlate.castShadow = true;
+      torsoPivot.add(pecPlate);
+
+      const magmaRib = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.28, 0.03, 0.036)),
+        crimsonCoreMat
+      );
+      magmaRib.position.set(side * 0.27, 0.62, 0.56);
+      magmaRib.rotation.set(-0.12, side * 0.26, side * 0.36);
+      torsoPivot.add(magmaRib);
+    }
+
+    const backPlate = new THREE.Mesh(
+      trackGeo(new THREE.DodecahedronGeometry(0.52, 0)),
+      darkIronMat
+    );
+    backPlate.position.set(0, 0.68, -0.26);
+    backPlate.scale.set(1.18, 0.92, 0.68);
+    backPlate.castShadow = true;
+    torsoPivot.add(backPlate);
+
+    const gorgetCollar = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.41, 0.075, 8, 14)),
+      darkIronMat
+    );
+    gorgetCollar.rotation.x = Math.PI / 2;
+    gorgetCollar.position.y = 1.02;
+    torsoPivot.add(gorgetCollar);
+
+    const coreLight = new THREE.PointLight(0xff2a3c, 1.9, 7.2, 1.8);
+    coreLight.position.set(0, 0.68, 0.82);
+    torsoPivot.add(coreLight);
+
+    // 3) 頭部：尖頂十字重盔（中央主尖刺 + 兩側微彎牛角狀尖刺 + 猩紅發光十字眼縫）
+    const headPivot = new THREE.Group();
+    headPivot.position.set(0, 1.05, 0.02);
+    torsoPivot.add(headPivot);
+
+    const helmBody = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.35, 0.39, 0.62, 12)),
+      darkIronMat
+    );
+    helmBody.position.y = 0.33;
+    helmBody.castShadow = true;
+    headPivot.add(helmBody);
+
+    const helmDomeCap = new THREE.Mesh(
+      trackGeo(new THREE.ConeGeometry(0.36, 0.22, 12)),
+      darkIronMat
+    );
+    helmDomeCap.position.y = 0.75;
+    helmDomeCap.castShadow = true;
+    headPivot.add(helmDomeCap);
+
+    const helmCenterSpike = new THREE.Mesh(
+      trackGeo(new THREE.ConeGeometry(0.082, 0.34, 6)),
+      darkIronMat
+    );
+    helmCenterSpike.position.y = 0.97;
+    helmCenterSpike.castShadow = true;
+    headPivot.add(helmCenterSpike);
+
+    for (let side = -1; side <= 1; side += 2) {
+      const hornGeo = trackGeo(createExecutionerBullHornGeometry(side));
+      const horn = new THREE.Mesh(hornGeo, darkIronMat);
+      horn.position.set(side * 0.32, 0.56, 0.0);
+      horn.castShadow = true;
+      headPivot.add(horn);
+    }
+
+    const helmFacePlate = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.46, 0.48, 0.12)),
+      darkIronMat
+    );
+    helmFacePlate.position.set(0, 0.32, 0.33);
+    helmFacePlate.castShadow = true;
+    headPivot.add(helmFacePlate);
+
+    const visorHBar = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.38, 0.056, 0.04)),
+      crimsonCoreMat
+    );
+    visorHBar.position.set(0, 0.38, 0.39);
+    headPivot.add(visorHBar);
+
+    const visorVBar = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.056, 0.34, 0.04)),
+      crimsonCoreMat
+    );
+    visorVBar.position.set(0, 0.31, 0.39);
+    headPivot.add(visorVBar);
+
+    // 4) 不對稱雙肩甲（核心視覺特徵）
+    const floatingPauldrons: THREE.Group[] = [];
+
+    // 左肩（+X，圖中畫面右側/角色左肩）：大型暗紅多層次弧形護肩 + 4 根明顯暗紅圓錐尖刺
+    const leftPauldronGroup = new THREE.Group();
+    leftPauldronGroup.position.set(0.82, 0.93, 0.02);
+    leftPauldronGroup.rotation.z = -0.22;
+    torsoPivot.add(leftPauldronGroup);
+
+    const leftPauldronUpper = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.43, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.56)),
+      bloodArmorMat
+    );
+    leftPauldronUpper.scale.set(1.08, 0.86, 1.06);
+    leftPauldronUpper.position.y = 0.02;
+    leftPauldronUpper.castShadow = true;
+    leftPauldronGroup.add(leftPauldronUpper);
+
+    const leftPauldronLower = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.42, 0.5, 0.2, 10)),
+      bloodArmorMat
+    );
+    leftPauldronLower.position.set(0.04, -0.1, 0);
+    leftPauldronLower.rotation.z = -0.18;
+    leftPauldronLower.castShadow = true;
+    leftPauldronGroup.add(leftPauldronLower);
+
+    const leftPauldronTrim = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.44, 0.036, 6, 14)),
+      darkIronMat
+    );
+    leftPauldronTrim.rotation.x = Math.PI / 2;
+    leftPauldronTrim.position.y = -0.02;
+    leftPauldronGroup.add(leftPauldronTrim);
+
+    const leftSpikeSpecs: Array<{
+      x: number;
+      y: number;
+      z: number;
+      rx: number;
+      rz: number;
+      r: number;
+      h: number;
+    }> = [
+      { x: 0.14, y: 0.44, z: 0.0, rx: 0, rz: -0.34, r: 0.09, h: 0.46 },
+      { x: 0.34, y: 0.24, z: 0.16, rx: 0.32, rz: -0.92, r: 0.075, h: 0.34 },
+      { x: 0.34, y: 0.22, z: -0.16, rx: -0.32, rz: -0.92, r: 0.075, h: 0.34 },
+      { x: 0.42, y: 0.04, z: 0.0, rx: 0, rz: -1.18, r: 0.068, h: 0.28 },
+    ];
+    for (const sp of leftSpikeSpecs) {
+      const spike = new THREE.Mesh(
+        trackGeo(new THREE.ConeGeometry(sp.r, sp.h, 6)),
+        bloodArmorMat
+      );
+      spike.position.set(sp.x, sp.y, sp.z);
+      spike.rotation.set(sp.rx, 0, sp.rz);
+      spike.castShadow = true;
+      leftPauldronGroup.add(spike);
+    }
+
+    // 右肩（-X，圖中畫面左側/角色右肩）：厚重暗鐵圓弧護肩 + 外側金屬圓環裝飾
+    const rightPauldronGroup = new THREE.Group();
+    rightPauldronGroup.position.set(-0.82, 0.93, 0.02);
+    rightPauldronGroup.rotation.z = 0.22;
+    torsoPivot.add(rightPauldronGroup);
+
+    const rightPauldronUpper = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.4, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.56)),
+      darkIronMat
+    );
+    rightPauldronUpper.scale.set(1.06, 0.84, 1.04);
+    rightPauldronUpper.position.y = 0.02;
+    rightPauldronUpper.castShadow = true;
+    rightPauldronGroup.add(rightPauldronUpper);
+
+    const rightPauldronRim = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.4, 0.044, 6, 14)),
+      darkIronMat
+    );
+    rightPauldronRim.rotation.x = Math.PI / 2;
+    rightPauldronRim.position.y = -0.02;
+    rightPauldronGroup.add(rightPauldronRim);
+
+    const rightPauldronStud = new THREE.Mesh(
+      trackGeo(new THREE.ConeGeometry(0.055, 0.14, 5)),
+      darkIronMat
+    );
+    rightPauldronStud.position.set(-0.14, 0.34, 0);
+    rightPauldronStud.rotation.z = 0.42;
+    rightPauldronGroup.add(rightPauldronStud);
+
+    const ringMount = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.08, 0.08, 0.08)),
+      darkIronMat
+    );
+    ringMount.position.set(-0.34, 0.1, 0.14);
+    rightPauldronGroup.add(ringMount);
+
+    const shoulderIronRing = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.11, 0.024, 8, 16)),
+      chainmailMat
+    );
+    shoulderIronRing.position.set(-0.4, 0.04, 0.16);
+    shoulderIronRing.rotation.set(0.24, Math.PI * 0.36, 0.15);
+    shoulderIronRing.castShadow = true;
+    rightPauldronGroup.add(shoulderIronRing);
+
+    // 5) 左右重甲雙臂與臂鎧（綁定 armPivotR / armPivotL）
+    const upperArmGeo = trackGeo(new THREE.CylinderGeometry(0.16, 0.15, 0.36, 8));
+    const vambraceGeo = trackGeo(new THREE.CylinderGeometry(0.19, 0.16, 0.42, 8));
+    const gauntletGeo = trackGeo(new THREE.BoxGeometry(0.28, 0.28, 0.3));
+    const cuffTrimGeo = trackGeo(new THREE.BoxGeometry(0.32, 0.075, 0.33));
+
+    const buildExecutionerArm = (side: -1 | 1): THREE.Group => {
+      const armPivot = new THREE.Group();
+      armPivot.position.set(side * 0.82, 0.86, 0.04);
+      torsoPivot.add(armPivot);
+
+      const upper = new THREE.Mesh(upperArmGeo, chainmailMat);
+      upper.position.y = -0.22;
+      upper.castShadow = true;
+      armPivot.add(upper);
+
+      const vambrace = new THREE.Mesh(vambraceGeo, darkIronMat);
+      vambrace.position.set(0, -0.58, 0.05);
+      vambrace.castShadow = true;
+      armPivot.add(vambrace);
+
+      const cuff = new THREE.Mesh(cuffTrimGeo, bloodArmorMat);
+      cuff.position.set(0, -0.44, 0.05);
+      armPivot.add(cuff);
+
+      const gauntlet = new THREE.Mesh(gauntletGeo, darkIronMat);
+      gauntlet.position.set(0, -0.86, 0.08);
+      gauntlet.castShadow = true;
+      armPivot.add(gauntlet);
+
+      return armPivot;
+    };
+
+    const armPivotR = buildExecutionerArm(-1);
+    const armPivotL = buildExecutionerArm(1);
+
+    // 6) 武器：猩紅雙刃處刑巨斧（Crimson Greataxe）
+    const weaponPivot = new THREE.Group();
+    weaponPivot.position.set(0, -0.92, 0.12);
+    weaponPivot.rotation.set(Math.PI * 0.38, 0.18, 0);
+    armPivotR.add(weaponPivot);
+
+    const axeHaft = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.05, 0.058, 2.38, 10)),
+      darkIronMat
+    );
+    axeHaft.position.y = 0.68;
+    axeHaft.castShadow = true;
+    weaponPivot.add(axeHaft);
+
+    // 斧桿猩紅能量條紋
+    for (let s = 0; s < 3; s++) {
+      const energyStripe = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.032, 0.36, 0.118)),
+        crimsonCoreMat
+      );
+      energyStripe.position.y = 0.42 + s * 0.42;
+      energyStripe.rotation.y = s * 0.45;
+      weaponPivot.add(energyStripe);
+    }
+
+    // 斧桿尾部尖刺配重
+    const pommelCollar = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.085, 0.07, 0.14, 6)),
+      darkIronMat
+    );
+    pommelCollar.position.y = -0.52;
+    weaponPivot.add(pommelCollar);
+
+    const pommelSpike = new THREE.Mesh(
+      trackGeo(new THREE.ConeGeometry(0.075, 0.24, 5)),
+      bloodArmorMat
+    );
+    pommelSpike.rotation.x = Math.PI;
+    pommelSpike.position.y = -0.7;
+    weaponPivot.add(pommelSpike);
+
+    // 斧頭主體與不對稱新月形猩紅結晶巨斧刃
+    const weaponHead = new THREE.Group();
+    weaponHead.position.y = 1.66;
+    weaponPivot.add(weaponHead);
+
+    const axeHub = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.24, 0.34, 0.28)),
+      darkIronMat
+    );
+    axeHub.castShadow = true;
+    weaponHead.add(axeHub);
+
+    const hubCoreGem = new THREE.Mesh(
+      trackGeo(new THREE.OctahedronGeometry(0.085, 0)),
+      crimsonCoreMat
+    );
+    hubCoreGem.scale.set(1.4, 0.8, 1.0);
+    hubCoreGem.position.set(0, 0, 0.04);
+    weaponHead.add(hubCoreGem);
+
+    const axeTopSpike = new THREE.Mesh(
+      trackGeo(new THREE.ConeGeometry(0.085, 0.38, 4)),
+      bloodArmorMat
+    );
+    axeTopSpike.position.y = 0.35;
+    axeTopSpike.castShadow = true;
+    weaponHead.add(axeTopSpike);
+
+    const axeRearSpike = new THREE.Mesh(
+      trackGeo(new THREE.ConeGeometry(0.065, 0.24, 4)),
+      bloodArmorMat
+    );
+    axeRearSpike.rotation.x = -Math.PI / 2;
+    axeRearSpike.position.set(0, 0.02, -0.24);
+    weaponHead.add(axeRearSpike);
+
+    const { coreGeo: exeBladeCoreGeo, edgeCrystalGeo: exeBladeCrystalGeo } =
+      createExecutionerGreataxeGeometries();
+    trackGeo(exeBladeCoreGeo);
+    trackGeo(exeBladeCrystalGeo);
+
+    const exeBladeCore = new THREE.Mesh(exeBladeCoreGeo, darkIronMat);
+    exeBladeCore.rotation.y = -Math.PI / 2;
+    exeBladeCore.position.z = 0.06;
+    exeBladeCore.castShadow = true;
+    weaponHead.add(exeBladeCore);
+
+    const exeBladeCrystal = new THREE.Mesh(exeBladeCrystalGeo, axeEdgeCrystalMat);
+    exeBladeCrystal.rotation.y = -Math.PI / 2;
+    exeBladeCrystal.position.z = 0.06;
+    weaponHead.add(exeBladeCrystal);
+
+    wardenParts = {
+      obsidianMat: darkIronMat,
+      goldTrimMat: bloodArmorMat,
+      chestArmorMat,
+      eclipseCoreMat: crimsonCoreMat,
+      axeEdgeCrystalMat,
+      coreLight,
+      torsoPivot,
+      headPivot,
+      legPivots,
+      floatingPauldrons,
+      armPivotR,
+      armPivotL,
+      weaponGroup: weaponPivot,
+      baseArmorEmissiveHex: 0x000000,
+      baseArmorEmissiveIntensity: 0,
+      baseAccentEmissiveHex: 0x1c0407,
+      baseAccentEmissiveIntensity: 0.22,
+      coreBaseIntensity: 2.35,
     };
   } else {
     // =========================================================================
@@ -1522,8 +2400,8 @@ export function createBoss(
   const sharedSpikeEruptGeo = trackGeo(createHexCrystalGeometry(0.14, 1.0));
   const lootShardMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: isDirewolf ? 0x7dd3fc : 0xfde68a,
-      emissive: isDirewolf ? 0x0ea5e9 : 0xf59e0b,
+      color: isDirewolf ? 0x7dd3fc : isExecutioner ? 0xfca5a5 : 0xfde68a,
+      emissive: isDirewolf ? 0x0ea5e9 : isExecutioner ? 0xff2a3c : 0xf59e0b,
       emissiveIntensity: 2.8,
       roughness: 0.14,
       metalness: 0.25,
@@ -1657,7 +2535,7 @@ export function createBoss(
   let currentAttack: BossAttackType | null = null;
   let stateTimer = 0;
   let stateDuration = 0;
-  let attackCooldown = isDirewolf ? 1.15 : 1.4;
+  let attackCooldown = isDirewolf ? 1.15 : isExecutioner ? 1.25 : 1.4;
   let deathTimer = 0;
 
   let lockedOriginX = spawnX;
@@ -1675,7 +2553,7 @@ export function createBoss(
   }
 
   function resolveBossCollisions(): void {
-    const bossRadius = isDirewolf ? 1.15 : 1.35;
+    const bossRadius = isDirewolf ? 1.15 : isExecutioner ? 1.25 : 1.35;
     if (resolveWorldCollision) {
       resolveWorldCollision(root.position, bossRadius);
     } else {
@@ -1758,6 +2636,10 @@ export function createBoss(
       wardenParts.obsidianMat.emissiveIntensity = 1.8;
       wardenParts.goldTrimMat.emissive.setHex(0xffffff);
       wardenParts.goldTrimMat.emissiveIntensity = 2.0;
+      if (wardenParts.chestArmorMat) {
+        wardenParts.chestArmorMat.emissive.setHex(0xffffff);
+        wardenParts.chestArmorMat.emissiveIntensity = 1.6;
+      }
     }
     if (wolfParts) {
       wolfParts.furMat.emissive.setHex(0xffffff);
@@ -1769,10 +2651,14 @@ export function createBoss(
 
   function restoreMaterials(): void {
     if (wardenParts) {
-      wardenParts.obsidianMat.emissive.setHex(0x000000);
-      wardenParts.obsidianMat.emissiveIntensity = 0;
-      wardenParts.goldTrimMat.emissive.setHex(0x6d4206);
-      wardenParts.goldTrimMat.emissiveIntensity = 0.55;
+      wardenParts.obsidianMat.emissive.setHex(wardenParts.baseArmorEmissiveHex);
+      wardenParts.obsidianMat.emissiveIntensity = wardenParts.baseArmorEmissiveIntensity;
+      wardenParts.goldTrimMat.emissive.setHex(wardenParts.baseAccentEmissiveHex);
+      wardenParts.goldTrimMat.emissiveIntensity = wardenParts.baseAccentEmissiveIntensity;
+      if (wardenParts.chestArmorMat) {
+        wardenParts.chestArmorMat.emissive.setHex(0xff2a3c);
+        wardenParts.chestArmorMat.emissiveIntensity = 1.95;
+      }
     }
     if (wolfParts) {
       wolfParts.furMat.emissive.setHex(0x000000);
@@ -1820,7 +2706,8 @@ export function createBoss(
         dist > 0.01 ? (dx * hb.forward.x + dz * hb.forward.z) / dist : 1;
       const hitByArc =
         hb.reach > 0 && dist < hb.reach + 0.9 && (hb.isRadial ? true : dot > -0.25);
-      const hitByBlade = bladeDist < hb.radius + (isDirewolf ? 1.18 : 1.3);
+      const hitByBlade =
+        bladeDist < hb.radius + (isDirewolf ? 1.18 : isExecutioner ? 1.24 : 1.3);
 
       if (!hitByArc && !hitByBlade) {
         continue;
@@ -1842,9 +2729,9 @@ export function createBoss(
       const sparkZ = bz - (dist > 0.01 ? (dz / dist) * 0.7 : 0);
       spawnSparks(
         sparkX,
-        root.position.y + (isDirewolf ? 1.35 : 1.85),
+        root.position.y + (isDirewolf ? 1.35 : isExecutioner ? 1.6 : 1.85),
         sparkZ,
-        isDirewolf ? 0x38bdf8 : 0xfbbf24,
+        isDirewolf ? 0x38bdf8 : isExecutioner ? 0xff2a3c : 0xfbbf24,
         16,
         6.8,
         0.36
@@ -1856,9 +2743,22 @@ export function createBoss(
         currentAttack = null;
         deathTimer = 1.15;
         hideAllTelegraphs();
-        const deathColor = isDirewolf ? 0x38bdf8 : 0xf59e0b;
-        spawnSparks(bx, root.position.y + (isDirewolf ? 1.45 : 2.0), bz, deathColor, 38, 9.5, 0.72);
-        spawnShockwave(bx, bz, isDirewolf ? 0x7dd3fc : 0xfbbf24, isDirewolf ? 5.6 : 7.2);
+        const deathColor = isDirewolf ? 0x38bdf8 : isExecutioner ? 0xff2a3c : 0xf59e0b;
+        spawnSparks(
+          bx,
+          root.position.y + (isDirewolf ? 1.45 : isExecutioner ? 1.7 : 2.0),
+          bz,
+          deathColor,
+          38,
+          9.5,
+          0.72
+        );
+        spawnShockwave(
+          bx,
+          bz,
+          isDirewolf ? 0x7dd3fc : isExecutioner ? 0xff4d6d : 0xfbbf24,
+          isDirewolf ? 5.6 : isExecutioner ? 6.4 : 7.2
+        );
         spawnBossLootExplosion(bx, bz);
         soundManager.playUnlockSkin();
         killed = true;
@@ -2265,15 +3165,34 @@ export function createBoss(
     let playerDamaged = 0;
     let attackerPos: THREE.Vector3 | null = null;
 
-    wp.eclipseCoreMesh.rotation.y += dt * 1.8;
-    wp.coreOrbitRingA.rotation.z += dt * 1.4;
-    wp.coreOrbitRingB.rotation.y -= dt * 2.1;
-    wp.eclipseCoreMat.emissiveIntensity = 3.1 + Math.sin(elapsed * 3.5) * 0.55;
-    wp.coreLight.intensity = 2.4 + Math.sin(elapsed * 3.5) * 0.4;
+    if (wp.eclipseCoreMesh) {
+      wp.eclipseCoreMesh.rotation.y += dt * 1.8;
+    }
+    if (wp.coreOrbitRingA) {
+      wp.coreOrbitRingA.rotation.z += dt * 1.4;
+    }
+    if (wp.coreOrbitRingB) {
+      wp.coreOrbitRingB.rotation.y -= dt * 2.1;
+    }
+    const coreWave = Math.sin(elapsed * 3.5);
+    wp.eclipseCoreMat.emissiveIntensity = wp.coreBaseIntensity + coreWave * 0.45;
+    if (wp.axeEdgeCrystalMat) {
+      wp.axeEdgeCrystalMat.emissiveIntensity = 1.85 + coreWave * 0.35;
+    }
+    if (wp.chestArmorMat && flashTimer <= 0) {
+      wp.chestArmorMat.emissiveIntensity = 1.85 + coreWave * 0.4;
+    }
+    wp.coreLight.intensity = (isExecutioner ? 1.85 : 2.4) + coreWave * 0.35;
 
     for (let i = 0; i < wp.floatingPauldrons.length; i++) {
       wp.floatingPauldrons[i].position.y = 1.54 + Math.sin(elapsed * 2.4 + i * 1.2) * 0.055;
     }
+
+    wp.headPivot.rotation.x = THREE.MathUtils.lerp(
+      wp.headPivot.rotation.x,
+      Math.sin(elapsed * 2.1) * 0.04,
+      6 * dt
+    );
 
     if (phaseState === 'dying') {
       deathTimer -= dt;
@@ -2369,8 +3288,21 @@ export function createBoss(
 
           const impactX = root.position.x + Math.sin(lockedYaw) * 1.4;
           const impactZ = root.position.z + Math.cos(lockedYaw) * 1.4;
-          spawnShockwave(root.position.x, root.position.z, 0xfbbf24, SLAM_RADIUS * 1.1);
-          spawnSparks(impactX, root.position.y + 0.25, impactZ, 0xf59e0b, 32, 9.5, 0.55);
+          spawnShockwave(
+            root.position.x,
+            root.position.z,
+            isExecutioner ? 0xff2a3c : 0xfbbf24,
+            SLAM_RADIUS * 1.1
+          );
+          spawnSparks(
+            impactX,
+            root.position.y + 0.25,
+            impactZ,
+            isExecutioner ? 0xff4d6d : 0xf59e0b,
+            32,
+            9.5,
+            0.55
+          );
           soundManager.playBossSlam();
 
           const distToCenter = Math.hypot(
@@ -2406,7 +3338,15 @@ export function createBoss(
           wp.armPivotR.rotation.set(-1.1, 1.15, -0.9);
           const sweepX = root.position.x + Math.sin(lockedYaw) * 2.4;
           const sweepZ = root.position.z + Math.cos(lockedYaw) * 2.4;
-          spawnSparks(sweepX, root.position.y + 1.1, sweepZ, 0xfcd34d, 22, 8.2, 0.42);
+          spawnSparks(
+            sweepX,
+            root.position.y + 1.1,
+            sweepZ,
+            isExecutioner ? 0xff4d6d : 0xfcd34d,
+            22,
+            8.2,
+            0.42
+          );
           soundManager.playSlash(3);
 
           const pdx = playerPos.x - lockedOriginX;
@@ -2461,7 +3401,7 @@ export function createBoss(
             root.position.x,
             root.position.y + 0.3,
             root.position.z,
-            0xf59e0b,
+            isExecutioner ? 0xff2a3c : 0xf59e0b,
             2,
             4.2,
             0.24
@@ -2601,6 +3541,11 @@ export function createBoss(
       disposableMaterials[i].dispose();
     }
     disposableMaterials.length = 0;
+
+    for (let i = 0; i < disposableTextures.length; i++) {
+      disposableTextures[i].dispose();
+    }
+    disposableTextures.length = 0;
 
     wardenParts?.coreLight.dispose();
     wolfParts?.backLight.dispose();
