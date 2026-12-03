@@ -85,7 +85,7 @@ export interface PlayerController {
   /** 套用月光鍛造台強化後的最大生命值（並補滿當前生命）與武器傷害倍率 */
   applyUpgrades: (upgradedMaxHp: number, damageMultiplier: number) => void;
   /** 受到傷害並觸發無敵保護與擊退 */
-  takeDamage: (amount: number, attackerPos?: THREE.Vector3) => boolean;
+  takeDamage: (amount: number, attackerPos?: THREE.Vector3, knockbackSpeed?: number) => boolean;
   /** 使用月光治療藥水恢復 35% 最大生命並進入 5 秒冷卻 */
   usePotion: () => boolean;
   /** 賦予短暫霸體／無敵保護（供無雙大招等技能呼叫） */
@@ -2254,7 +2254,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     return currentWeapon;
   }
 
-  function takeDamage(amount: number, attackerPos?: THREE.Vector3): boolean {
+  function takeDamage(
+    amount: number,
+    attackerPos?: THREE.Vector3,
+    knockbackSpeed = 9.5
+  ): boolean {
     if (state.invulnTimer > 0 || state.hurtInvulnTimer > 0 || state.hp <= 0) {
       return false;
     }
@@ -2272,8 +2276,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       const dist = Math.hypot(dx, dz);
       const nx = dist > 0.001 ? dx / dist : -Math.sin(state.facingYaw);
       const nz = dist > 0.001 ? dz / dist : -Math.cos(state.facingYaw);
-      state.lungeVx = nx * 9.5;
-      state.lungeVz = nz * 9.5;
+      state.lungeVx = nx * knockbackSpeed;
+      state.lungeVz = nz * knockbackSpeed;
       state.earPitchVel -= 14.0;
       state.earRollVel += 8.0;
     }

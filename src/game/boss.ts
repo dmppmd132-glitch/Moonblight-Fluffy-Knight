@@ -3,7 +3,7 @@ import { soundManager } from './sound';
 import type { SwordHitbox } from './player';
 
 export type BossType = 'direwolf' | 'executioner' | 'warden';
-export type BossAttackType = 'slam' | 'cleave' | 'charge';
+export type BossAttackType = 'slam' | 'cleave' | 'charge' | 'execution';
 
 export interface BossObstacle {
   x: number;
@@ -29,6 +29,8 @@ export interface BossUpdateResult {
   bossKilled: boolean;
   playerDamaged: number;
   attackerPos: THREE.Vector3 | null;
+  knockbackSpeed?: number;
+  cameraShake?: { duration: number; intensity: number };
   collectedShards: number;
   hp: number;
   maxHp: number;
@@ -157,6 +159,14 @@ const EXECUTIONER_CHARGE_WIDTH = 2.4;
 const EXECUTIONER_CHARGE_DASH_DURATION = 0.52;
 const EXECUTIONER_CHARGE_DASH_SPEED = 21.0;
 const EXECUTIONER_CHARGE_DAMAGE = 25;
+
+// 猩紅處刑者大招：猩紅斷頭處決（地面動態填充紅圈預警 + 巨斧重劈）
+const EXECUTIONER_ULT_CHARGE_TIME = 1.5;
+const EXECUTIONER_ULT_RADIUS = 6.0;
+const EXECUTIONER_ULT_DAMAGE = 42;
+const EXECUTIONER_ULT_KNOCKBACK = 14.5;
+const EXECUTIONER_ULT_COOLDOWN = 9.5;
+const EXECUTIONER_ULT_HP_THRESHOLD = 0.72;
 
 function lerpAngle(a: number, b: number, t: number): number {
   let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -2235,7 +2245,7 @@ export function createBoss(
   // 2. 動態填充地面紅圈／直線紅毯預警系統（隨 Boss 類型自動套用對應尺寸）
   // =========================================================================
   const telegraphRoot = addObj(new THREE.Group());
-  telegraphRoot.position.y = root.position.y + 0.04;
+  telegraphRoot.position.y = root.position.y + 0.06;
 
   const borderMat = trackMat(
     new THREE.MeshBasicMaterial({
@@ -2257,8 +2267,8 @@ export function createBoss(
       side: THREE.DoubleSide,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     })
   );
   const fillDangerMat = trackMat(
@@ -2269,12 +2279,12 @@ export function createBoss(
       side: THREE.DoubleSide,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -3,
-      polygonOffsetUnits: -3,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     })
   );
 
-  // --- 2A. 圓形紅圈預警（Warden 4.6 / Direwolf 3.4） ---
+  // --- 2A. 圓形紅圈預警（Warden 4.6 / Executioner 4.2 / Direwolf 3.4） ---
   const slamTelegraphGroup = new THREE.Group();
   slamTelegraphGroup.visible = false;
   telegraphRoot.add(slamTelegraphGroup);
@@ -2298,10 +2308,10 @@ export function createBoss(
     fillDangerMat
   );
   slamFillCircle.rotation.x = -Math.PI / 2;
-  slamFillCircle.position.y = 0.005;
+  slamFillCircle.position.y = 0.02;
   slamTelegraphGroup.add(slamFillCircle);
 
-  // --- 2B. 巨斧橫掃前方扇形紅區（僅 Warden 使用） ---
+  // --- 2B. 巨斧橫掃前方扇形紅區（Warden / Executioner） ---
   const cleaveTelegraphGroup = new THREE.Group();
   cleaveTelegraphGroup.visible = false;
   telegraphRoot.add(cleaveTelegraphGroup);
@@ -2335,7 +2345,7 @@ export function createBoss(
     fillDangerMat
   );
   cleaveFillSector.rotation.x = -Math.PI / 2;
-  cleaveFillSector.position.y = 0.005;
+  cleaveFillSector.position.y = 0.02;
   cleaveTelegraphGroup.add(cleaveFillSector);
 
   const sideEdgeGeo = trackGeo(new THREE.PlaneGeometry(0.14, CLEAVE_RADIUS));
@@ -2346,13 +2356,13 @@ export function createBoss(
     edge.rotation.z = angle;
     edge.position.set(
       Math.sin(angle) * (CLEAVE_RADIUS * 0.5),
-      0.006,
+      0.02,
       Math.cos(angle) * (CLEAVE_RADIUS * 0.5)
     );
     cleaveTelegraphGroup.add(edge);
   }
 
-  // --- 2C. 直線衝鋒／撲咬紅毯預警（Warden 2.8x14 / Direwolf 1.8x7.5） ---
+  // --- 2C. 直線衝鋒／撲咬紅毯預警 ---
   const chargeTelegraphGroup = new THREE.Group();
   chargeTelegraphGroup.visible = false;
   telegraphRoot.add(chargeTelegraphGroup);
@@ -2370,7 +2380,7 @@ export function createBoss(
     fillDangerMat
   );
   chargeFillRect.rotation.x = -Math.PI / 2;
-  chargeFillRect.position.set(0, 0.005, CHARGE_LENGTH * 0.5);
+  chargeFillRect.position.set(0, 0.02, CHARGE_LENGTH * 0.5);
   chargeTelegraphGroup.add(chargeFillRect);
 
   const chargeSideGeo = trackGeo(new THREE.PlaneGeometry(0.14, CHARGE_LENGTH));
@@ -2378,18 +2388,132 @@ export function createBoss(
   for (let side = -1; side <= 1; side += 2) {
     const borderSide = new THREE.Mesh(chargeSideGeo, borderMat);
     borderSide.rotation.x = -Math.PI / 2;
-    borderSide.position.set(side * (CHARGE_WIDTH * 0.5), 0.007, CHARGE_LENGTH * 0.5);
+    borderSide.position.set(side * (CHARGE_WIDTH * 0.5), 0.02, CHARGE_LENGTH * 0.5);
     chargeTelegraphGroup.add(borderSide);
   }
   const chargeFrontCap = new THREE.Mesh(chargeEndGeo, borderMat);
   chargeFrontCap.rotation.x = -Math.PI / 2;
-  chargeFrontCap.position.set(0, 0.007, CHARGE_LENGTH);
+  chargeFrontCap.position.set(0, 0.02, CHARGE_LENGTH);
   chargeTelegraphGroup.add(chargeFrontCap);
 
   const chargeBackCap = new THREE.Mesh(chargeEndGeo, borderMat);
   chargeBackCap.rotation.x = -Math.PI / 2;
-  chargeBackCap.position.set(0, 0.007, 0);
+  chargeBackCap.position.set(0, 0.02, 0);
   chargeTelegraphGroup.add(chargeBackCap);
+
+  // --- 2D. 猩紅處刑者專屬大招動態紅圈預警（y + 0.06 外框 / y + 0.08 動態填充，結束立即移除釋放） ---
+  interface ExecutionUltTelegraph {
+    group: THREE.Group;
+    outerRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+    baseCircle: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>;
+    fillCircle: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>;
+    innerRuneRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  }
+  let activeExecutionUltTelegraph: ExecutionUltTelegraph | null = null;
+
+  function clearExecutionTelegraph(): void {
+    if (!activeExecutionUltTelegraph) return;
+    const t = activeExecutionUltTelegraph;
+    scene.remove(t.group);
+    t.outerRing.geometry.dispose();
+    t.outerRing.material.dispose();
+    t.baseCircle.geometry.dispose();
+    t.baseCircle.material.dispose();
+    t.fillCircle.geometry.dispose();
+    t.fillCircle.material.dispose();
+    t.innerRuneRing.geometry.dispose();
+    t.innerRuneRing.material.dispose();
+    activeExecutionUltTelegraph = null;
+  }
+
+  function spawnExecutionTelegraph(cx: number, cy: number, cz: number): void {
+    clearExecutionTelegraph();
+
+    const group = new THREE.Group();
+    group.position.set(cx, cy, cz);
+
+    const outerRingMat = new THREE.MeshBasicMaterial({
+      color: 0xff1e38,
+      transparent: true,
+      opacity: 0.94,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const outerRing = new THREE.Mesh(
+      new THREE.RingGeometry(EXECUTIONER_ULT_RADIUS - 0.22, EXECUTIONER_ULT_RADIUS, 64),
+      outerRingMat
+    );
+    outerRing.rotation.x = -Math.PI / 2;
+    outerRing.position.y = 0.06;
+    group.add(outerRing);
+
+    const baseCircleMat = new THREE.MeshBasicMaterial({
+      color: 0x991b1b,
+      transparent: true,
+      opacity: 0.2,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const baseCircle = new THREE.Mesh(
+      new THREE.CircleGeometry(EXECUTIONER_ULT_RADIUS, 64),
+      baseCircleMat
+    );
+    baseCircle.rotation.x = -Math.PI / 2;
+    baseCircle.position.y = 0.06;
+    group.add(baseCircle);
+
+    const fillCircleMat = new THREE.MeshBasicMaterial({
+      color: 0xff2a3c,
+      transparent: true,
+      opacity: 0.44,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const fillCircle = new THREE.Mesh(
+      new THREE.CircleGeometry(EXECUTIONER_ULT_RADIUS, 64),
+      fillCircleMat
+    );
+    fillCircle.rotation.x = -Math.PI / 2;
+    fillCircle.position.y = 0.08;
+    fillCircle.scale.set(0.01, 0.01, 1);
+    group.add(fillCircle);
+
+    const innerRuneMat = new THREE.MeshBasicMaterial({
+      color: 0xff6b7a,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const innerRuneRing = new THREE.Mesh(
+      new THREE.RingGeometry(EXECUTIONER_ULT_RADIUS * 0.42, EXECUTIONER_ULT_RADIUS * 0.48, 8),
+      innerRuneMat
+    );
+    innerRuneRing.rotation.x = -Math.PI / 2;
+    innerRuneRing.position.y = 0.08;
+    group.add(innerRuneRing);
+
+    scene.add(group);
+    activeExecutionUltTelegraph = {
+      group,
+      outerRing,
+      baseCircle,
+      fillCircle,
+      innerRuneRing,
+    };
+  }
 
   // =========================================================================
   // 3. 特效粒子、衝擊波、晶刺噴發與死亡微光碎片掉落
@@ -2450,6 +2574,9 @@ export function createBoss(
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     const mesh = new THREE.Mesh(sharedShockGeo, mat);
     mesh.rotation.x = -Math.PI / 2;
@@ -2544,12 +2671,22 @@ export function createBoss(
   let chargeHitDealt = false;
   let swingPatternIndex = 0;
 
+  let executionUltCooldown = isExecutioner ? 6.0 : 999;
+  let executionPhaseTriggered = false;
+  let ultTargetX = spawnX;
+  let ultTargetZ = spawnZ;
+  let ultTargetY = spawnYBase;
+  const tmpUltPos = new THREE.Vector3();
+  let pendingCameraShake: { duration: number; intensity: number } | undefined;
+  let pendingKnockbackSpeed: number | undefined;
+
   soundManager.playBossRoar();
 
   function hideAllTelegraphs(): void {
     slamTelegraphGroup.visible = false;
     cleaveTelegraphGroup.visible = false;
     chargeTelegraphGroup.visible = false;
+    clearExecutionTelegraph();
   }
 
   function resolveBossCollisions(): void {
@@ -2581,18 +2718,19 @@ export function createBoss(
       }
     }
     root.position.y = sampleGroundY(root.position.x, root.position.z);
-    telegraphRoot.position.y = root.position.y + 0.04;
+    telegraphRoot.position.y = root.position.y + 0.06;
   }
 
   function beginAttackTelegraph(type: BossAttackType, playerPos: THREE.Vector3): void {
-    telegraphRoot.position.y = root.position.y + 0.04;
+    telegraphRoot.position.y = root.position.y + 0.06;
     currentAttack = type;
     phaseState = 'telegraph';
     stateTimer = 0;
 
     const dx = playerPos.x - root.position.x;
     const dz = playerPos.z - root.position.z;
-    if (Math.hypot(dx, dz) > 0.05) {
+    const dist = Math.hypot(dx, dz);
+    if (dist > 0.05) {
       lockedYaw = Math.atan2(dx, dz);
       root.rotation.y = lockedYaw;
     } else {
@@ -2617,6 +2755,23 @@ export function createBoss(
       cleaveTelegraphGroup.position.set(lockedOriginX, 0, lockedOriginZ);
       cleaveTelegraphGroup.rotation.y = lockedYaw;
       cleaveFillSector.scale.set(0.01, 0.01, 1);
+    } else if (type === 'execution') {
+      stateDuration = EXECUTIONER_ULT_CHARGE_TIME;
+      executionUltCooldown = EXECUTIONER_ULT_COOLDOWN;
+      const forwardReach = Math.min(Math.max(dist, 1.8), 4.6);
+      tmpUltPos.set(
+        lockedOriginX + Math.sin(lockedYaw) * forwardReach,
+        root.position.y,
+        lockedOriginZ + Math.cos(lockedYaw) * forwardReach
+      );
+      if (resolveWorldCollision) {
+        resolveWorldCollision(tmpUltPos, 1.2);
+      }
+      ultTargetX = tmpUltPos.x;
+      ultTargetZ = tmpUltPos.z;
+      ultTargetY = sampleGroundY(ultTargetX, ultTargetZ);
+      spawnExecutionTelegraph(ultTargetX, ultTargetY, ultTargetZ);
+      soundManager.playBossRoar();
     } else {
       stateDuration = CHARGE_CHARGE_TIME;
       chargeHitDealt = false;
@@ -3218,6 +3373,9 @@ export function createBoss(
 
     if (phaseState === 'idle_chase') {
       attackCooldown = Math.max(0, attackCooldown - dt);
+      if (isExecutioner) {
+        executionUltCooldown = Math.max(0, executionUltCooldown - dt);
+      }
 
       if (dist > 0.05) {
         const targetYaw = Math.atan2(dx, dz);
@@ -3251,9 +3409,14 @@ export function createBoss(
         THREE.MathUtils.lerp(wp.armPivotL.rotation.z, 0.16, 6 * dt)
       );
 
-      if (attackCooldown <= 0) {
+      if (isExecutioner && !executionPhaseTriggered && hp <= BOSS_MAX_HP * EXECUTIONER_ULT_HP_THRESHOLD) {
+        executionPhaseTriggered = true;
+        beginAttackTelegraph('execution', playerPos);
+      } else if (attackCooldown <= 0) {
         let chosen: BossAttackType;
-        if (dist >= 7.2) {
+        if (isExecutioner && executionUltCooldown <= 0 && dist <= 7.8) {
+          chosen = 'execution';
+        } else if (dist >= 7.2) {
           chosen = 'charge';
         } else if (dist <= 4.3) {
           chosen = swingPatternIndex % 2 === 0 ? 'slam' : 'cleave';
@@ -3268,7 +3431,74 @@ export function createBoss(
       stateTimer += dt;
       const progress = Math.min(1, stateTimer / Math.max(0.01, stateDuration));
 
-      if (currentAttack === 'slam') {
+      if (currentAttack === 'execution') {
+        if (activeExecutionUltTelegraph) {
+          const fillScale = Math.max(0.01, progress);
+          activeExecutionUltTelegraph.fillCircle.scale.set(fillScale, fillScale, 1);
+          activeExecutionUltTelegraph.fillCircle.material.opacity = 0.36 + progress * 0.26;
+          activeExecutionUltTelegraph.outerRing.material.opacity =
+            0.78 + Math.sin(progress * Math.PI * 10) * 0.16;
+          activeExecutionUltTelegraph.innerRuneRing.rotation.z += dt * (2.2 + progress * 4.5);
+        }
+
+        // 高舉猩紅雙刃處刑巨斧蓄力躍起姿勢
+        bodyRig.position.y = Math.sin(progress * Math.PI * 0.5) * 0.34;
+        wp.torsoPivot.rotation.x = THREE.MathUtils.lerp(0.05, -0.4, progress);
+        wp.armPivotR.rotation.set(
+          THREE.MathUtils.lerp(-0.35, -2.78, progress),
+          THREE.MathUtils.lerp(0, 0.14, progress),
+          THREE.MathUtils.lerp(-0.18, 0.22, progress)
+        );
+        wp.armPivotL.rotation.set(
+          THREE.MathUtils.lerp(-0.25, -2.65, progress),
+          THREE.MathUtils.lerp(0, -0.14, progress),
+          THREE.MathUtils.lerp(0.16, -0.22, progress)
+        );
+        wp.eclipseCoreMat.emissiveIntensity = wp.coreBaseIntensity + progress * 3.8;
+        if (wp.axeEdgeCrystalMat) {
+          wp.axeEdgeCrystalMat.emissiveIntensity = 2.0 + progress * 3.6;
+        }
+
+        if (stateTimer >= stateDuration) {
+          hideAllTelegraphs();
+          phaseState = 'execute';
+          stateTimer = 0;
+          stateDuration = 0.34;
+
+          root.position.x = THREE.MathUtils.lerp(lockedOriginX, ultTargetX, 0.48);
+          root.position.z = THREE.MathUtils.lerp(lockedOriginZ, ultTargetZ, 0.48);
+          bodyRig.position.y = 0;
+          wp.torsoPivot.rotation.x = 0.48;
+          wp.armPivotR.rotation.set(0.08, 0, -0.12);
+          wp.armPivotL.rotation.set(-0.04, 0, 0.12);
+
+          spawnShockwave(ultTargetX, ultTargetZ, 0xff1e38, EXECUTIONER_ULT_RADIUS * 1.12);
+          spawnShockwave(ultTargetX, ultTargetZ, 0xff8fa3, EXECUTIONER_ULT_RADIUS * 0.72);
+          spawnSparks(
+            ultTargetX,
+            ultTargetY + 0.35,
+            ultTargetZ,
+            0xff2a3c,
+            44,
+            11.5,
+            0.62
+          );
+          soundManager.playBossSlam();
+          soundManager.playBossRoar();
+          pendingCameraShake = { duration: 0.44, intensity: 0.52 };
+
+          const distToTarget = Math.hypot(playerPos.x - ultTargetX, playerPos.z - ultTargetZ);
+          if (
+            !playerInvulnerable &&
+            distToTarget <= EXECUTIONER_ULT_RADIUS &&
+            playerPos.y - ultTargetY < 1.35
+          ) {
+            playerDamaged += EXECUTIONER_ULT_DAMAGE;
+            attackerPos = new THREE.Vector3(ultTargetX, ultTargetY, ultTargetZ);
+            pendingKnockbackSpeed = EXECUTIONER_ULT_KNOCKBACK;
+          }
+        }
+      } else if (currentAttack === 'slam') {
         slamFillCircle.scale.set(progress, progress, 1);
         wp.torsoPivot.rotation.x = THREE.MathUtils.lerp(0.05, -0.26, progress);
         wp.armPivotR.rotation.x = THREE.MathUtils.lerp(-0.35, -2.55, progress);
@@ -3433,10 +3663,11 @@ export function createBoss(
       if (stateTimer >= stateDuration) {
         phaseState = 'recover';
         stateTimer = 0;
-        stateDuration = currentAttack === 'slam' ? 0.95 : 0.72;
+        stateDuration = currentAttack === 'execution' ? 0.95 : currentAttack === 'slam' ? 0.95 : 0.72;
       }
     } else if (phaseState === 'recover') {
       stateTimer += dt;
+      bodyRig.position.y = THREE.MathUtils.lerp(bodyRig.position.y, 0, 8 * dt);
       wp.torsoPivot.rotation.x = THREE.MathUtils.lerp(wp.torsoPivot.rotation.x, 0.08, 6 * dt);
       wp.torsoPivot.rotation.y = THREE.MathUtils.lerp(wp.torsoPivot.rotation.y, 0, 6 * dt);
       wp.armPivotR.rotation.x = THREE.MathUtils.lerp(wp.armPivotR.rotation.x, -0.35, 6 * dt);
@@ -3476,6 +3707,8 @@ export function createBoss(
     }
 
     elapsed += dt;
+    pendingCameraShake = undefined;
+    pendingKnockbackSpeed = undefined;
 
     if (flashTimer > 0) {
       flashTimer -= dt;
@@ -3496,6 +3729,8 @@ export function createBoss(
       bossKilled: hitRes.killed,
       playerDamaged: combatRes.playerDamaged,
       attackerPos: combatRes.attackerPos,
+      knockbackSpeed: pendingKnockbackSpeed,
+      cameraShake: pendingCameraShake,
       collectedShards,
       hp,
       maxHp: BOSS_MAX_HP,
@@ -3504,6 +3739,8 @@ export function createBoss(
   }
 
   function dispose(): void {
+    clearExecutionTelegraph();
+
     for (let i = 0; i < sceneObjects.length; i++) {
       scene.remove(sceneObjects[i]);
     }

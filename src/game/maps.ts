@@ -1,3 +1,5 @@
+import type { BossType } from './boss';
+
 export type MapId = 'moonlight_ruins' | 'crimson_mire' | 'abyssal_throne';
 
 export interface MapConfig {
@@ -15,6 +17,8 @@ export interface MapConfig {
   enemyCount: number;
   enemyHpMultiplier: number;
   shardDropMultiplier: number;
+  bossType: BossType;
+  bossSpawnPosition: { x: number; y: number; z: number };
 }
 
 export const MAP_CONFIGS: Record<MapId, MapConfig> = {
@@ -33,6 +37,8 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     enemyCount: 3,
     enemyHpMultiplier: 1.0,
     shardDropMultiplier: 1.0,
+    bossType: 'direwolf',
+    bossSpawnPosition: { x: 0, y: 9, z: -56 },
   },
   crimson_mire: {
     id: 'crimson_mire',
@@ -49,6 +55,8 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     enemyCount: 4,
     enemyHpMultiplier: 1.6,
     shardDropMultiplier: 2.0,
+    bossType: 'executioner',
+    bossSpawnPosition: { x: 0, y: 9, z: -56 },
   },
   abyssal_throne: {
     id: 'abyssal_throne',
@@ -65,6 +73,8 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     enemyCount: 5,
     enemyHpMultiplier: 2.5,
     shardDropMultiplier: 3.5,
+    bossType: 'warden',
+    bossSpawnPosition: { x: 0, y: 9, z: -56 },
   },
 };
 

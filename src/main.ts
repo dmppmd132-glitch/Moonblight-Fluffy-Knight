@@ -1642,9 +1642,9 @@ function tick(): void {
           !combatState.bossSpawned
         ) {
           combatState.bossSpawned = true;
-          const bossType = selectedMapId === 'abyssal_throne' ? 'warden' : 'direwolf';
-          session.boss = createBoss(session.scene, bossType, {
-            spawnPosition: { x: 0, y: 9, z: -56 },
+          const mapBossCfg = MAP_CONFIGS[selectedMapId];
+          session.boss = createBoss(session.scene, mapBossCfg.bossType, {
+            spawnPosition: mapBossCfg.bossSpawnPosition,
             obstacles: session.world.getObstacles(),
             getGroundHeight: (x, z) => session.world.getGroundHeight(x, z),
             resolveWorldCollision: (pos, r) => session.world.resolveCollisions(pos, r),
@@ -1716,18 +1716,25 @@ function tick(): void {
           updatePlayerHud();
         }
 
+        if (bossRes.cameraShake) {
+          cameraState.shakeDuration = Math.max(cameraState.shakeDuration, bossRes.cameraShake.duration);
+          cameraState.shakeTimer = Math.max(cameraState.shakeTimer, bossRes.cameraShake.duration);
+          cameraState.shakeIntensity = Math.max(cameraState.shakeIntensity, bossRes.cameraShake.intensity);
+        }
+
         if (bossRes.playerDamaged > 0) {
           const wasHit = session.player.takeDamage(
             bossRes.playerDamaged,
-            bossRes.attackerPos ?? undefined
+            bossRes.attackerPos ?? undefined,
+            bossRes.knockbackSpeed
           );
           if (wasHit) {
             const health = session.player.getHealthState();
             combatState.playerHp = health.hp;
             combatState.potions = health.potions;
-            cameraState.shakeDuration = 0.28;
-            cameraState.shakeTimer = 0.28;
-            cameraState.shakeIntensity = 0.38;
+            cameraState.shakeDuration = Math.max(cameraState.shakeDuration, 0.28);
+            cameraState.shakeTimer = Math.max(cameraState.shakeTimer, 0.28);
+            cameraState.shakeIntensity = Math.max(cameraState.shakeIntensity, 0.38);
             flashDamageVignette();
             updatePlayerHud();
 
