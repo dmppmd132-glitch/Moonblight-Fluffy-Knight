@@ -46,6 +46,7 @@ export interface EnemyEntity {
   phase: number;
   attackCooldown: number;
   telegraphTimer: number;
+  slowTimer: number;
   patrolAnchorX: number;
   patrolAnchorZ: number;
   patrolTargetX: number;
@@ -656,6 +657,7 @@ export function createEnemyManager(
       phase: Math.random() * Math.PI * 2,
       attackCooldown: 0.4 + Math.random() * 0.4,
       telegraphTimer: 0,
+      slowTimer: 0,
       patrolAnchorX: spawnX,
       patrolAnchorZ: spawnZ,
       patrolTargetX: spawnX,
@@ -746,6 +748,9 @@ export function createEnemyManager(
     en.vx = nx * knockPower;
     en.vz = nz * knockPower;
     en.telegraphTimer = 0;
+    if (hitbox.slowDuration && hitbox.slowDuration > 0) {
+      en.slowTimer = Math.max(en.slowTimer, hitbox.slowDuration);
+    }
     en.eyeMat.emissive.setHex(activeMapConfig.crystalColor);
     en.eyeMat.emissiveIntensity = 3.1;
     en.auraRing.material.color.setHex(activeMapConfig.crystalColor);
@@ -967,6 +972,7 @@ export function createEnemyManager(
           en.vz = 0;
           en.flashTimer = 0;
           en.telegraphTimer = 0;
+          en.slowTimer = 0;
           en.attackCooldown = 0.6;
           en.eyeMat.emissive.setHex(activeMapConfig.crystalColor);
           en.eyeMat.emissiveIntensity = 3.1;
@@ -1020,8 +1026,12 @@ export function createEnemyManager(
           en.root.rotation.y = lerpAngle(en.root.rotation.y, targetYaw, 1 - Math.exp(-6 * dt));
         }
 
+        if (en.slowTimer > 0) {
+          en.slowTimer = Math.max(0, en.slowTimer - dt);
+        }
+
         if (dist > 1.15) {
-          const chaseSpeed = 2.35;
+          const chaseSpeed = en.slowTimer > 0 ? 1.05 : 2.35;
           en.root.position.x += dirX * chaseSpeed * dt;
           en.root.position.z += dirZ * chaseSpeed * dt;
         }
@@ -1097,7 +1107,7 @@ export function createEnemyManager(
           } else {
             const patrolYaw = Math.atan2(pdx, pdz);
             en.root.rotation.y = lerpAngle(en.root.rotation.y, patrolYaw, 1 - Math.exp(-4 * dt));
-            const patrolSpeed = 1.25;
+            const patrolSpeed = en.slowTimer > 0 ? 0.56 : 1.25;
             en.root.position.x += (pdx / pDist) * patrolSpeed * dt;
             en.root.position.z += (pdz / pDist) * patrolSpeed * dt;
           }

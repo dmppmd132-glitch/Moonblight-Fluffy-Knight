@@ -456,15 +456,17 @@
         will-change: transform;
       }
 
-      /* Bottom-Right Thumb Action Buttons */
+      /* Bottom-Right Arena-of-Valor Style Radial Action Wheel */
       .action-cluster {
         position: fixed;
-        right: max(22px, var(--safe-right));
-        bottom: max(22px, var(--safe-bottom));
-        width: 248px;
-        height: 184px;
+        right: max(28px, calc(var(--safe-right) + 8px));
+        bottom: max(26px, calc(var(--safe-bottom) + 6px));
+        width: 224px;
+        height: 236px;
         z-index: 22;
         pointer-events: none;
+        user-select: none;
+        -webkit-user-select: none;
       }
 
       .action-btn {
@@ -480,9 +482,11 @@
         justify-content: center;
         gap: 2px;
         cursor: pointer;
-        touch-action: none;
+        touch-action: manipulation;
+        user-select: none;
+        -webkit-user-select: none;
         overflow: hidden;
-        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
         transition: transform 0.08s ease, background-color 0.12s ease, border-color 0.12s ease;
       }
 
@@ -491,11 +495,13 @@
       }
 
       .action-btn span {
-        font-size: 11px;
+        font-size: 10px;
         font-weight: 700;
         letter-spacing: 0.04em;
         pointer-events: none;
         line-height: 1;
+        user-select: none;
+        -webkit-user-select: none;
       }
 
       .action-btn.pressed,
@@ -505,87 +511,55 @@
         border-color: var(--border-cyan);
       }
 
+      /* 主圓心：弱攻 (72px) */
       #btn-attack {
         right: 4px;
-        bottom: 4px;
-        width: 82px;
-        height: 82px;
-        border-color: rgba(56, 189, 248, 0.5);
-        background: rgba(14, 30, 52, 0.62);
+        bottom: 24px;
+        width: 72px;
+        height: 72px;
+        border-color: rgba(56, 189, 248, 0.62);
+        background: radial-gradient(circle at 35% 30%, rgba(30, 64, 110, 0.78), rgba(11, 22, 40, 0.82));
+        box-shadow: 0 0 18px rgba(56, 189, 248, 0.25), 0 6px 18px rgba(0, 0, 0, 0.5);
       }
 
       #btn-attack svg {
-        width: 28px;
-        height: 28px;
+        width: 26px;
+        height: 26px;
         color: #7dd3fc;
       }
 
+      #btn-attack span {
+        font-size: 11px;
+      }
+
+      /* 外環 1（7 點鐘方向）：閃避 (52px) */
       #btn-dodge {
-        right: 102px;
-        bottom: 10px;
-        width: 62px;
-        height: 62px;
+        right: 96px;
+        bottom: 0px;
+        width: 52px;
+        height: 52px;
       }
 
       #btn-dodge svg {
-        width: 21px;
-        height: 21px;
+        width: 19px;
+        height: 19px;
         color: #cbd5e1;
       }
 
-      #btn-jump {
-        right: 18px;
-        bottom: 104px;
-        width: 62px;
-        height: 62px;
-      }
-
-      #btn-jump svg {
-        width: 21px;
-        height: 21px;
-        color: #cbd5e1;
-      }
-
-      #btn-potion {
-        right: 98px;
-        bottom: 86px;
-        width: 62px;
-        height: 62px;
-        border-color: rgba(52, 211, 153, 0.72);
-        background: rgba(6, 78, 59, 0.72);
-        color: #d1fae5;
-        box-shadow: 0 0 14px rgba(16, 185, 129, 0.25);
-      }
-
-      #btn-potion.empty {
-        opacity: 0.45;
-        filter: grayscale(0.7);
-      }
-
-      #btn-potion .potion-icon {
-        font-size: 16px;
-        line-height: 1;
-        pointer-events: none;
-      }
-
-      #btn-potion span {
-        font-size: 10px;
-        font-variant-numeric: tabular-nums;
-      }
-
+      /* 外環 2（8 點半方向）：重擊 (54px) */
       #btn-switch-weapon {
-        right: 176px;
-        bottom: 32px;
-        width: 58px;
-        height: 58px;
-        border-color: rgba(148, 163, 184, 0.35);
-        background: rgba(15, 23, 42, 0.72);
+        right: 107px;
+        bottom: 61px;
+        width: 54px;
+        height: 54px;
+        border-color: rgba(148, 163, 184, 0.38);
+        background: rgba(15, 23, 42, 0.78);
         --skill-color: #38bdf8;
       }
 
       #btn-switch-weapon.skill-ready {
         border-color: var(--skill-color);
-        background: rgba(15, 23, 42, 0.84);
+        background: rgba(15, 23, 42, 0.88);
         box-shadow: 0 0 16px color-mix(in srgb, var(--skill-color) 55%, transparent);
       }
 
@@ -600,37 +574,144 @@
         letter-spacing: 0.02em;
       }
 
-      #btn-lock {
-        right: 172px;
-        bottom: 104px;
+      /* 外環 3（10 點半方向）：無雙大招 (56px，紫金光暈) */
+      #btn-ultimate {
+        right: 74px;
+        bottom: 120px;
         width: 56px;
         height: 56px;
-        border-color: rgba(148, 163, 184, 0.35);
-        background: rgba(15, 23, 42, 0.72);
+        border-color: rgba(168, 85, 247, 0.45);
+        background: rgba(24, 16, 42, 0.8);
+        color: #e9d5ff;
       }
 
-      #btn-lock .lock-icon {
+      #btn-ultimate.ult-ready {
+        border-color: rgba(250, 204, 21, 0.9);
+        background: radial-gradient(circle at 35% 28%, rgba(126, 34, 206, 0.78), rgba(30, 18, 52, 0.9));
+        color: #fef08a;
+        box-shadow: 0 0 18px rgba(250, 204, 21, 0.45), 0 0 10px rgba(168, 85, 247, 0.5);
+      }
+
+      #btn-ultimate .ult-icon {
         font-size: 15px;
         line-height: 1;
         pointer-events: none;
       }
 
-      #btn-lock span:last-child {
+      #btn-ultimate span:last-child {
         font-size: 10px;
-        letter-spacing: 0.02em;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* 外環 4（12 點鐘正上方）：跳躍 (48px) */
+      #btn-jump {
+        right: 10px;
+        bottom: 134px;
+        width: 48px;
+        height: 48px;
+      }
+
+      #btn-jump svg {
+        width: 18px;
+        height: 18px;
+        color: #cbd5e1;
+      }
+
+      /* 獨立機能鈕 1（閃避左上方內側）：藥水 (46px，翠綠光暈 + 瓶數 Badge) */
+      #btn-potion {
+        right: 165px;
+        bottom: 29px;
+        width: 46px;
+        height: 46px;
+        overflow: visible;
+        border-color: rgba(52, 211, 153, 0.82);
+        background: radial-gradient(circle at 35% 30%, rgba(16, 185, 129, 0.42), rgba(6, 78, 59, 0.84));
+        color: #d1fae5;
+        box-shadow: 0 0 15px rgba(16, 185, 129, 0.36);
+      }
+
+      #btn-potion .potion-mask-clip {
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        overflow: hidden;
+        pointer-events: none;
+      }
+
+      #btn-potion.empty,
+      #btn-potion.cooling {
+        opacity: 0.58;
+      }
+
+      #btn-potion.empty {
+        opacity: 0.42;
+        filter: grayscale(0.75);
+      }
+
+      #btn-potion .potion-icon {
+        font-size: 14px;
+        line-height: 1;
+        pointer-events: none;
+      }
+
+      #btn-potion .potion-text {
+        font-size: 9px;
+        line-height: 1;
+      }
+
+      #btn-potion .potion-badge {
+        position: absolute;
+        top: -4px;
+        right: -4px;
+        min-width: 17px;
+        height: 17px;
+        padding: 0 4px;
+        border-radius: 999px;
+        background: #059669;
+        border: 1.5px solid #a7f3d0;
+        color: #ffffff;
+        font-size: 10px;
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+        pointer-events: none;
+      }
+
+      /* 獨立機能鈕 2（無雙大招右上方）：鎖定 (42px) */
+      #btn-lock {
+        right: 41px;
+        bottom: 187px;
+        width: 42px;
+        height: 42px;
+        border-color: rgba(148, 163, 184, 0.42);
+        background: rgba(15, 23, 42, 0.78);
+      }
+
+      #btn-lock .lock-icon {
+        font-size: 13px;
+        line-height: 1;
+        pointer-events: none;
+      }
+
+      #btn-lock span:last-child {
+        font-size: 9px;
+        letter-spacing: 0.01em;
       }
 
       #btn-lock.locked {
         border-color: #facc15;
-        background: rgba(113, 63, 18, 0.72);
+        background: rgba(113, 63, 18, 0.82);
         color: #fef08a;
-        box-shadow: 0 0 18px rgba(250, 204, 21, 0.52);
+        box-shadow: 0 0 18px rgba(250, 204, 21, 0.56);
       }
 
       #musou-combo-badge {
         position: fixed;
-        right: max(24px, var(--safe-right));
-        bottom: max(210px, calc(var(--safe-bottom) + 190px));
+        right: max(28px, calc(var(--safe-right) + 8px));
+        bottom: max(268px, calc(var(--safe-bottom) + 248px));
         z-index: 24;
         pointer-events: none;
         padding: 5px 12px;
@@ -1020,7 +1101,7 @@
       </div>
     </div>
 
-    <!-- Bottom-Right Thumb Combat Cluster -->
+    <!-- Bottom-Right Arena-of-Valor Radial Thumb Combat Cluster -->
     <div class="action-cluster">
       <button type="button" class="action-btn" id="btn-jump" aria-label="跳躍">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -1038,13 +1119,23 @@
       </button>
 
       <button type="button" class="action-btn" id="btn-potion" aria-label="使用月光治療藥水">
+        <div class="potion-mask-clip">
+          <div class="cooldown-mask" id="potion-cooldown-mask"></div>
+        </div>
         <span class="potion-icon" aria-hidden="true">🧪</span>
-        <span id="potion-label">藥水 (3)</span>
+        <span class="potion-text">藥水</span>
+        <span class="potion-badge" id="potion-label">3</span>
       </button>
 
       <button type="button" class="action-btn" id="btn-lock" aria-label="鎖定目標">
         <span class="lock-icon" aria-hidden="true">🎯</span>
         <span id="lock-label">鎖定</span>
+      </button>
+
+      <button type="button" class="action-btn ult-ready" id="btn-ultimate" aria-label="無雙大招">
+        <div class="cooldown-mask" id="ultimate-cooldown-mask"></div>
+        <span class="ult-icon" aria-hidden="true">⚡</span>
+        <span id="ultimate-label">無雙</span>
       </button>
 
       <button type="button" class="action-btn skill-ready" id="btn-switch-weapon" aria-label="強攻派生戰技">

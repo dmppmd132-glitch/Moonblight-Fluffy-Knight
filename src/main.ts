@@ -264,10 +264,13 @@ function updateParticles(dt: number): void {
 // =========================================================================
 // 8. HUD、戰鬥狀態、虛擬搖桿、攝影機環繞與按鈕綁定
 // =========================================================================
+const ULTIMATE_COOLDOWN_SEC = 15;
+
 const combatState = {
   playerHp: 100,
   maxHp: 100,
   potions: 3,
+  ultimateCooldownTimer: 0,
   sessionShards: 0,
   sessionKills: 0,
   bankedShards: 0,
@@ -300,7 +303,11 @@ const combatMapNameEl = document.getElementById('combat-map-name') as HTMLElemen
 const sessionShardCountEl = document.getElementById('session-shard-count') as HTMLElement;
 const btnPotion = document.getElementById('btn-potion') as HTMLElement;
 const potionLabelEl = document.getElementById('potion-label') as HTMLElement;
+const potionCooldownMask = document.getElementById('potion-cooldown-mask') as HTMLElement;
 const dodgeCooldownMask = document.getElementById('dodge-cooldown-mask') as HTMLElement;
+const btnUltimate = document.getElementById('btn-ultimate') as HTMLElement;
+const ultimateLabelEl = document.getElementById('ultimate-label') as HTMLElement;
+const ultimateCooldownMask = document.getElementById('ultimate-cooldown-mask') as HTMLElement;
 const damageVignette = document.getElementById('damage-vignette') as HTMLElement;
 const bossHudEl = document.getElementById('boss-hud') as HTMLElement;
 const bossHudName = document.getElementById('boss-hud-name') as HTMLElement;
@@ -517,11 +524,20 @@ function updatePlayerHud(): void {
   playerHpText.textContent = `${Math.ceil(combatState.playerHp)}/${combatState.maxHp}`;
   killCounterEl.textContent = `⚔️ ${combatState.sessionKills}`;
   sessionShardCountEl.textContent = `+${combatState.sessionShards}`;
-  potionLabelEl.textContent = `藥水 (${combatState.potions})`;
+  potionLabelEl.textContent = String(combatState.potions);
   btnPotion.classList.toggle('empty', combatState.potions <= 0);
+}
+
+function syncUltimateUi(): void {
+  const cd = combatState.ultimateCooldownTimer;
+  const ready = cd <= 0.001;
+  btnUltimate.classList.toggle('ult-ready', ready);
+  ultimateLabelEl.textContent = ready ? '無雙' : `${Math.ceil(cd)}s`;
+  ultimateCooldownMask.style.transform = `scaleY(${Math.min(1, cd / ULTIMATE_COOLDOWN_SEC).toFixed(3)})`;
 }
 updatePlayerHud();
 updateBossHud();
+syncUltimateUi();
 
 function flashDamageVignette(): void {
   damageVignette.style.opacity = '1';
@@ -788,6 +804,40 @@ function handleDodge(): void {
   }
 }
 
+const ultTargetsBuffer: THREE.Vector3[] = [];
+
+function triggerUltimate(): void {
+  if (gamePhase !== 'combat' || !combatSession || combatState.battleResult !== 'playing') return;
+  if (combatState.ultimateCooldownTimer > 0) return;
+  soundManager.unlock();
+
+  ultTargetsBuffer.length = 0;
+  if (combatSession.enemyManager) {
+    const enemies = combatSession.enemyManager.getEnemies();
+    for (let i = 0; i < enemies.length; i++) {
+      if (enemies[i].alive && !enemies[i].dying) {
+        ultTargetsBuffer.push(enemies[i].root.position);
+      }
+    }
+  }
+  if (combatSession.boss?.getState().alive) {
+    ultTargetsBuffer.push(combatSession.boss.root.position);
+  }
+
+  combatState.ultimateCooldownTimer = ULTIMATE_COOLDOWN_SEC;
+  combatSession.player.triggerUltimate(ultTargetsBuffer);
+
+  cameraState.shakeDuration = 0.42;
+  cameraState.shakeTimer = 0.42;
+  cameraState.shakeIntensity = 0.48;
+
+  const pos = combatSession.player.mesh.position;
+  const cfg = WEAPON_CONFIGS[combatSession.player.getCurrentWeapon()];
+  spawnBurst(pos.x, pos.y + 1.0, pos.z, 0xfacc15, 18, 6.0, 0.48);
+  spawnBurst(pos.x, pos.y + 0.85, pos.z, cfg.themeColor, 14, 5.2, 0.42);
+  syncUltimateUi();
+}
+
 function handlePotion(): void {
   if (gamePhase !== 'combat' || !combatSession || combatState.battleResult !== 'playing') return;
   soundManager.unlock();
@@ -824,6 +874,7 @@ bindActionBtn('btn-jump', handleJump);
 bindActionBtn('btn-dodge', handleDodge);
 bindActionBtn('btn-potion', handlePotion);
 bindActionBtn('btn-lock', toggleLockOn);
+bindActionBtn('btn-ultimate', triggerUltimate);
 bindActionBtn('btn-switch-weapon', handleHeavyPress, handleHeavyRelease);
 
 // 桌面鍵盤輔助操作
@@ -840,6 +891,8 @@ window.addEventListener('keydown', (e) => {
     if (!e.repeat) handleAttack();
   } else if (e.code === 'KeyH' || e.code === 'KeyR') {
     if (!e.repeat) handlePotion();
+  } else if (e.code === 'KeyU') {
+    if (!e.repeat) triggerUltimate();
   } else if (e.code === 'KeyQ' || e.code === 'KeyE') {
     e.preventDefault();
     if (!e.repeat) handleHeavyPress();
@@ -1293,6 +1346,7 @@ function enterCombatPhase(): void {
   combatState.playerHp = health.hp;
   combatState.maxHp = health.maxHp;
   combatState.potions = health.potions;
+  combatState.ultimateCooldownTimer = 0;
   combatState.sessionShards = 0;
   combatState.sessionKills = 0;
   combatState.bankedShards = 0;
@@ -1311,7 +1365,10 @@ function enterCombatPhase(): void {
   updatePlayerHud();
   updateBossHud();
   syncSaveHud();
+  syncUltimateUi();
   dodgeCooldownMask.style.transform = 'scaleY(0)';
+  potionCooldownMask.style.transform = 'scaleY(0)';
+  btnPotion.classList.remove('cooling');
 
   cameraState.yaw = 0;
   cameraState.pitch = 0.42;
@@ -1483,6 +1540,13 @@ function tick(): void {
       dodgeCooldownMask.style.transform = `scaleY(${session.player
         .getDodgeCooldownRatio()
         .toFixed(3)})`;
+      const potionCdRatio = session.player.getPotionCooldownRatio();
+      potionCooldownMask.style.transform = `scaleY(${potionCdRatio.toFixed(3)})`;
+      btnPotion.classList.toggle('cooling', potionCdRatio > 0.001);
+      if (combatState.ultimateCooldownTimer > 0) {
+        combatState.ultimateCooldownTimer = Math.max(0, combatState.ultimateCooldownTimer - rawDt);
+        syncUltimateUi();
+      }
       const skillCdRatio = session.player.getSkillCooldownRatio();
       btnSwitchWeapon.classList.toggle('skill-ready', skillCdRatio <= 0.001);
       if (skillCooldownMask) {
