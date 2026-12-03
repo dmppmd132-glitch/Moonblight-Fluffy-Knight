@@ -15,14 +15,39 @@ export interface SaveData {
   unlockedWeapons: WeaponId[];
   /** 目前裝備武器 */
   equippedWeapon: WeaponId;
+  /** 生命祝福等級（0~10 級，每級 +20 最大生命值） */
+  hpLevel: number;
+  /** 五把武器各自的鍛造強化等級（0~10 級，每級 +15% 傷害倍率） */
+  weaponLevels: Record<WeaponId, number>;
 }
+
+export const SKIN_ORDER: readonly SkinId[] = [
+  'moonlight_knight',
+  'shadow_assassin',
+  'astral_paladin',
+  'crimson_bloodhunter',
+  'inari_miko',
+];
 
 export const SKIN_PRICES: Record<SkinId, number> = {
   moonlight_knight: 0,
   shadow_assassin: 30,
+  astral_paladin: 80,
+  crimson_bloodhunter: 120,
+  inari_miko: 160,
 };
 
+export const MAX_UPGRADE_LEVEL = 10;
+
 const STORAGE_KEY = 'eclipse_blade_fluffy_knight_save_v1';
+
+const DEFAULT_WEAPON_LEVELS: Record<WeaponId, number> = {
+  greatsword: 0,
+  twinblades: 0,
+  moon_staff: 0,
+  blood_scythe: 0,
+  starlight_bow: 0,
+};
 
 const DEFAULT_SAVE_DATA: SaveData = {
   shards: 0,
@@ -31,6 +56,8 @@ const DEFAULT_SAVE_DATA: SaveData = {
   unlockedMaps: ['moonlight_ruins'],
   unlockedWeapons: ['greatsword', 'twinblades'],
   equippedWeapon: 'greatsword',
+  hpLevel: 0,
+  weaponLevels: { ...DEFAULT_WEAPON_LEVELS },
 };
 
 function isValidSkinId(value: unknown): value is SkinId {
@@ -45,6 +72,29 @@ function isValidWeaponId(value: unknown): value is WeaponId {
   return typeof value === 'string' && value in WEAPON_CONFIGS;
 }
 
+function normalizeUpgradeLevel(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.max(0, Math.min(MAX_UPGRADE_LEVEL, Math.floor(value)));
+}
+
+export function getMaxHp(data: SaveData): number {
+  return 100 + data.hpLevel * 20;
+}
+
+export function getWeaponDamageMultiplier(data: SaveData, weaponId: WeaponId): number {
+  return 1 + (data.weaponLevels[weaponId] || 0) * 0.15;
+}
+
+export function getHpUpgradeCost(level: number): number {
+  return 30 + level * 25;
+}
+
+export function getWeaponUpgradeCost(level: number): number {
+  return 25 + level * 20;
+}
+
 function cloneSaveData(data: SaveData): SaveData {
   return {
     shards: data.shards,
@@ -53,6 +103,8 @@ function cloneSaveData(data: SaveData): SaveData {
     unlockedMaps: [...data.unlockedMaps],
     unlockedWeapons: [...data.unlockedWeapons],
     equippedWeapon: data.equippedWeapon,
+    hpLevel: data.hpLevel,
+    weaponLevels: { ...data.weaponLevels },
   };
 }
 
@@ -108,6 +160,16 @@ function normalizeSaveData(raw: unknown): SaveData {
       ? record.equippedWeapon
       : 'greatsword';
 
+  const hpLevel = normalizeUpgradeLevel(record.hpLevel);
+
+  const weaponLevels: Record<WeaponId, number> = { ...DEFAULT_WEAPON_LEVELS };
+  if (record.weaponLevels && typeof record.weaponLevels === 'object') {
+    const rawLevels = record.weaponLevels as Partial<Record<WeaponId, unknown>>;
+    for (const weaponId of Object.keys(DEFAULT_WEAPON_LEVELS) as WeaponId[]) {
+      weaponLevels[weaponId] = normalizeUpgradeLevel(rawLevels[weaponId]);
+    }
+  }
+
   return {
     shards,
     unlockedSkins,
@@ -115,6 +177,8 @@ function normalizeSaveData(raw: unknown): SaveData {
     unlockedMaps,
     unlockedWeapons,
     equippedWeapon,
+    hpLevel,
+    weaponLevels,
   };
 }
 
@@ -241,6 +305,74 @@ class SaveManager {
       shards: current.shards - cost,
       unlockedWeapons: [...current.unlockedWeapons, weaponId],
       equippedWeapon: weaponId,
+    };
+    this.persist(updated);
+    return { success: true, data: cloneSaveData(updated) };
+  }
+
+  public getMaxHp(data: SaveData): number {
+    return getMaxHp(data);
+  }
+
+  public getWeaponDamageMultiplier(data: SaveData, weaponId: WeaponId): number {
+    return getWeaponDamageMultiplier(data, weaponId);
+  }
+
+  public getHpUpgradeCost(level: number): number {
+    return getHpUpgradeCost(level);
+  }
+
+  public getWeaponUpgradeCost(level: number): number {
+    return getWeaponUpgradeCost(level);
+  }
+
+  public upgradeMaxHp(): { success: boolean; data: SaveData } {
+    const current = this.load();
+    if (current.hpLevel >= MAX_UPGRADE_LEVEL) {
+      return { success: false, data: cloneSaveData(current) };
+    }
+
+    const cost = getHpUpgradeCost(current.hpLevel);
+    if (current.shards < cost) {
+      return { success: false, data: cloneSaveData(current) };
+    }
+
+    const updated: SaveData = {
+      ...current,
+      shards: current.shards - cost,
+      hpLevel: current.hpLevel + 1,
+    };
+    this.persist(updated);
+    return { success: true, data: cloneSaveData(updated) };
+  }
+
+  public upgradeWeapon(weaponId: WeaponId): { success: boolean; data: SaveData } {
+    if (!isValidWeaponId(weaponId)) {
+      return { success: false, data: this.load() };
+    }
+
+    const current = this.load();
+    if (!current.unlockedWeapons.includes(weaponId)) {
+      return { success: false, data: cloneSaveData(current) };
+    }
+
+    const currentLevel = current.weaponLevels[weaponId] || 0;
+    if (currentLevel >= MAX_UPGRADE_LEVEL) {
+      return { success: false, data: cloneSaveData(current) };
+    }
+
+    const cost = getWeaponUpgradeCost(currentLevel);
+    if (current.shards < cost) {
+      return { success: false, data: cloneSaveData(current) };
+    }
+
+    const updated: SaveData = {
+      ...current,
+      shards: current.shards - cost,
+      weaponLevels: {
+        ...current.weaponLevels,
+        [weaponId]: currentLevel + 1,
+      },
     };
     this.persist(updated);
     return { success: true, data: cloneSaveData(updated) };

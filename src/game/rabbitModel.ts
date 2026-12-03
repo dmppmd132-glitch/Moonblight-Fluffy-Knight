@@ -765,6 +765,358 @@ function createMoonCharmGeometry(outerR: number, depth: number): THREE.BufferGeo
   return geo;
 }
 
+/**
+ * 動態生成稻荷神域巫祝朱紅櫻花紋樣和服貼圖（sRGB 色彩空間）
+ */
+function createMikoSakuraTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(0, 0, size, size);
+
+  // 細微織布橫紋
+  ctx.fillStyle = 'rgba(127, 29, 29, 0.22)';
+  for (let y = 0; y < size; y += 4) {
+    ctx.fillRect(0, y, size, 1);
+  }
+
+  // 下擺白色滾邊線條
+  ctx.fillStyle = '#fff1f2';
+  ctx.fillRect(0, size - 14, size, 5);
+
+  const drawSakura = (cx: number, cy: number, r: number) => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = 'rgba(255, 241, 242, 0.88)';
+    for (let p = 0; p < 5; p++) {
+      ctx.save();
+      ctx.rotate((p * Math.PI * 2) / 5);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(-r * 0.45, -r * 0.65, -r * 0.18, -r);
+      ctx.lineTo(0, -r * 0.82);
+      ctx.lineTo(r * 0.18, -r);
+      ctx.quadraticCurveTo(r * 0.45, -r * 0.65, 0, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.18, 0, Math.PI * 2);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fill();
+    ctx.restore();
+  };
+
+  const blossoms: Array<[number, number, number]> = [
+    [34, 40, 14],
+    [108, 28, 10],
+    [186, 52, 15],
+    [232, 118, 12],
+    [68, 112, 13],
+    [146, 126, 11],
+    [28, 188, 15],
+    [104, 198, 14],
+    [194, 192, 16],
+    [236, 212, 11],
+  ];
+  for (const [bx, by, br] of blossoms) {
+    drawSakura(bx, by, br);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+/**
+ * 建立蒼穹星界聖騎 V 型寶藍金邊額冠幾何體（含前後雙峰，不遮擋雙耳與頭頂）
+ */
+function createAstralCircletGeometry(): THREE.BufferGeometry {
+  const phiSegs = 64;
+  const profileCount = 6;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const p = new THREE.Vector3();
+
+  for (let i = 0; i <= phiSegs; i++) {
+    const phi = -Math.PI + (i / phiSegs) * Math.PI * 2;
+    const absPhi = Math.abs(phi);
+
+    let latCenter = 0.22;
+    let halfLat = 0.062;
+
+    if (absPhi < 0.82) {
+      const u = absPhi / 0.82;
+      // 正面中央向上凸出額冠尖峰、下緣形成 V 字護額
+      latCenter = 0.22 + 0.045 * Math.pow(1 - u, 1.25) - 0.04 * Math.sin(u * Math.PI);
+      halfLat = 0.062 + 0.105 * Math.pow(1 - u, 1.35);
+    } else if (absPhi > 2.35) {
+      const u = (Math.PI - absPhi) / (Math.PI - 2.35);
+      halfLat = 0.062 + 0.052 * Math.pow(1 - u, 1.2);
+    }
+
+    const cross: Array<[number, number]> = [
+      [latCenter - halfLat * 0.9, -0.004],
+      [latCenter - halfLat, 0.018],
+      [latCenter, 0.03],
+      [latCenter + halfLat, 0.018],
+      [latCenter + halfLat * 0.9, -0.004],
+      [latCenter, -0.008],
+    ];
+
+    for (const [lat, pad] of cross) {
+      evalHeadEllipsoid(phi, lat, pad, p);
+      positions.push(p.x, p.y, p.z);
+    }
+  }
+
+  for (let i = 0; i < phiSegs; i++) {
+    const base = i * profileCount;
+    const next = (i + 1) * profileCount;
+    for (let k = 0; k < profileCount; k++) {
+      const kNext = (k + 1) % profileCount;
+      const a = base + k;
+      const b = base + kNext;
+      const c = next + k;
+      const d = next + kNext;
+      indices.push(a, c, b);
+      indices.push(b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * 建立尖角護裙甲片幾何體（用於蒼穹星界聖騎前後開衩分片護裙）
+ */
+function createTassetPlateGeometry(
+  topW: number,
+  midW: number,
+  height: number,
+  thickness: number
+): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-topW * 0.5, 0);
+  shape.lineTo(topW * 0.5, 0);
+  shape.lineTo(midW * 0.5, -height * 0.62);
+  shape.lineTo(0, -height);
+  shape.lineTo(-midW * 0.5, -height * 0.62);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness,
+    bevelEnabled: true,
+    bevelThickness: thickness * 0.35,
+    bevelSize: thickness * 0.25,
+    bevelSegments: 2,
+  });
+  geo.translate(0, 0, -thickness * 0.5);
+  return geo;
+}
+
+/**
+ * 建立緋紅血月獵人哥德三角寬簷帽幾何體（預留雙耳孔洞讓長耳完整穿出）
+ */
+function createHunterTricornBrimGeometry(): THREE.BufferGeometry {
+  const phiSegs = 48;
+  const rSegs = 5;
+  const innerR = 0.14;
+  const outerR = 0.52;
+  const positions: number[] = [];
+
+  const evalBrimPt = (phi: number, rFrac: number): THREE.Vector3 => {
+    const r = THREE.MathUtils.lerp(innerR, outerR, rFrac);
+    const x = Math.sin(phi) * r * 1.06;
+    const z = Math.cos(phi) * r * 0.98;
+    // 三角帽捲邊造型：左右兩側高翹、後方微翹、正前方微壓低形成經典三角輪廓
+    const sideLift = Math.pow(Math.abs(Math.sin(phi)), 1.45) * 0.125;
+    const backLift = Math.pow(Math.max(0, -Math.cos(phi)), 1.6) * 0.088;
+    const frontDip = Math.pow(Math.max(0, Math.cos(phi)), 2.0) * -0.025;
+    const y = (sideLift + backLift + frontDip) * Math.pow(rFrac, 1.35) - rFrac * 0.015;
+    return new THREE.Vector3(x, y, z);
+  };
+
+  const pushTri = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => {
+    const cx = (a.x + b.x + c.x) / 3;
+    const cz = (a.z + b.z + c.z) / 3;
+    // 挖空左右兔耳穿出通道（對應 earL / earR 在帽緣上的投影）
+    const ex = (Math.abs(cx) - 0.165) / 0.078;
+    const ez = (cz + 0.02) / 0.058;
+    if (ex * ex + ez * ez < 1.0) {
+      return;
+    }
+    positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  };
+
+  const grid: THREE.Vector3[][] = [];
+  for (let ir = 0; ir <= rSegs; ir++) {
+    const rFrac = ir / rSegs;
+    const row: THREE.Vector3[] = [];
+    for (let ip = 0; ip < phiSegs; ip++) {
+      const phi = (ip / phiSegs) * Math.PI * 2;
+      row.push(evalBrimPt(phi, rFrac));
+    }
+    grid.push(row);
+  }
+
+  for (let ir = 0; ir < rSegs; ir++) {
+    const rowA = grid[ir];
+    const rowB = grid[ir + 1];
+    for (let ip = 0; ip < phiSegs; ip++) {
+      const ipNext = (ip + 1) % phiSegs;
+      pushTri(rowA[ip], rowB[ip], rowA[ipNext]);
+      pushTri(rowA[ipNext], rowB[ip], rowB[ipNext]);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * 建立緋紅血月獵人「高立領鋸齒短披風」幾何體（正前方喉部敞開、兩側高領立起、下擺微鋸齒）
+ */
+function createHunterMantleGeometry(): THREE.BufferGeometry {
+  const phiSegs = 28;
+  const vSegs = 8;
+  const positions: number[] = [];
+  const indices: number[] = [];
+
+  const minPhi = 0.52;
+  const maxPhi = Math.PI * 2 - 0.52;
+
+  for (let iv = 0; iv <= vSegs; iv++) {
+    const v = iv / vSegs; // 0 = 立領頂端, 1 = 披風下擺
+    for (let ip = 0; ip <= phiSegs; ip++) {
+      const u = ip / phiSegs;
+      const phi = THREE.MathUtils.lerp(minPhi, maxPhi, u);
+      const backFactor = 0.5 - 0.5 * Math.cos(phi); // 0 = 前領口, 1 = 正後方
+      const jag = Math.sin(u * Math.PI * 7.0) * 0.022 * Math.pow(v, 2.2);
+
+      const yTop = 0.695 + backFactor * 0.035;
+      const yBot = 0.43 - backFactor * 0.05 + jag;
+      const y = THREE.MathUtils.lerp(yTop, yBot, v);
+
+      const rTop = 0.285 + backFactor * 0.055;
+      const rMid = 0.245;
+      const rBot = 0.34 + backFactor * 0.055;
+      const r = v < 0.38
+        ? THREE.MathUtils.lerp(rTop, rMid, v / 0.38)
+        : THREE.MathUtils.lerp(rMid, rBot, (v - 0.38) / 0.62);
+
+      positions.push(Math.sin(phi) * r * 1.08, y, Math.cos(phi) * r * 0.96 - 0.018);
+    }
+  }
+
+  const stride = phiSegs + 1;
+  for (let iv = 0; iv < vSegs; iv++) {
+    for (let ip = 0; ip < phiSegs; ip++) {
+      const a = iv * stride + ip;
+      const b = a + 1;
+      const c = (iv + 1) * stride + ip;
+      const d = c + 1;
+      indices.push(a, c, b);
+      indices.push(b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * 建立緋紅血月獵人「後方中央分叉長風衣下擺」（Split Coat，中央留寬缺口完整露出白尾巴）
+ */
+function createHunterSplitCoatSkirtGeometry(): THREE.BufferGeometry {
+  const phiSegs = 26;
+  const vSegs = 6;
+  const positions: number[] = [];
+  const indices: number[] = [];
+
+  // 涵蓋從左前襟繞過側面到左後擺（及鏡像右半側，中央正後方保留缺口讓圓尾巴完全露出）
+  const buildHalf = (sideSign: number) => {
+    const baseVertex = positions.length / 3;
+    const phiStart = 0.24; // 正前方開襟
+    const phiEnd = Math.PI - 0.44; // 後方中央分叉缺口（約 ±25° 留空）
+
+    for (let iv = 0; iv <= vSegs; iv++) {
+      const v = iv / vSegs;
+      for (let ip = 0; ip <= phiSegs; ip++) {
+        const u = ip / phiSegs;
+        const phi = sideSign * THREE.MathUtils.lerp(phiStart, phiEnd, u);
+        const y = THREE.MathUtils.lerp(0.355, 0.115 - Math.sin(u * Math.PI) * 0.025, v);
+        const r = THREE.MathUtils.lerp(0.285, 0.345, Math.pow(v, 0.85));
+        positions.push(Math.sin(phi) * r * 1.07, y, Math.cos(phi) * r * 0.95);
+      }
+    }
+
+    const stride = phiSegs + 1;
+    for (let iv = 0; iv < vSegs; iv++) {
+      for (let ip = 0; ip < phiSegs; ip++) {
+        const a = baseVertex + iv * stride + ip;
+        const b = a + 1;
+        const c = baseVertex + (iv + 1) * stride + ip;
+        const d = c + 1;
+        if (sideSign > 0) {
+          indices.push(a, c, b);
+          indices.push(b, c, d);
+        } else {
+          indices.push(a, b, c);
+          indices.push(b, d, c);
+        }
+      }
+    }
+  };
+
+  buildHalf(1);
+  buildHalf(-1);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * 建立稻荷神域巫祝「背對稱立體大紅蝴蝶結」雙環與飄帶幾何體
+ */
+function createRibbonLoopGeometry(width: number, height: number, depth: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, -height * 0.18);
+  shape.quadraticCurveTo(width * 0.48, -height * 0.62, width, -height * 0.36);
+  shape.quadraticCurveTo(width * 1.12, 0, width, height * 0.38);
+  shape.quadraticCurveTo(width * 0.48, height * 0.64, 0, height * 0.2);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: depth * 0.35,
+    bevelSize: depth * 0.25,
+    bevelSegments: 2,
+  });
+  geo.translate(0, 0, -depth * 0.5);
+  return geo;
+}
+
 interface OrbitingRuneConfig {
   baseY: number;
   radius: number;
@@ -776,7 +1128,12 @@ interface OrbitingRuneConfig {
 
 export type WeaponType = WeaponId;
 
-export type SkinId = 'moonlight_knight' | 'shadow_assassin';
+export type SkinId =
+  | 'moonlight_knight'
+  | 'shadow_assassin'
+  | 'astral_paladin'
+  | 'crimson_bloodhunter'
+  | 'inari_miko';
 
 export interface SkinConfig {
   id: SkinId;
@@ -788,7 +1145,12 @@ export interface SkinConfig {
   cloakColor: number;
   trimColor: number;
   armorColor: number;
-  headgear: 'valkyrie_circlet' | 'crusader_helm';
+  headgear:
+    | 'valkyrie_circlet'
+    | 'crusader_helm'
+    | 'astral_crown'
+    | 'hunter_tricorn'
+    | 'kitsune_mask';
 }
 
 export const SKIN_CONFIGS: Record<SkinId, SkinConfig> = {
@@ -815,6 +1177,42 @@ export const SKIN_CONFIGS: Record<SkinId, SkinConfig> = {
     trimColor: 0xfacc15,
     armorColor: 0x262936,
     headgear: 'crusader_helm',
+  },
+  astral_paladin: {
+    id: 'astral_paladin',
+    name: '蒼穹星界聖騎',
+    furColor: 0xf8fafc,
+    innerEarColor: 0xf4aec2,
+    eyeColor: 0x0f172a,
+    eyeEmissive: 0x000000,
+    cloakColor: 0x1d4ed8,
+    trimColor: 0xfacc15,
+    armorColor: 0x1d4ed8,
+    headgear: 'astral_crown',
+  },
+  crimson_bloodhunter: {
+    id: 'crimson_bloodhunter',
+    name: '緋紅血月獵人',
+    furColor: 0xd1d5db,
+    innerEarColor: 0x9ca3af,
+    eyeColor: 0xef4444,
+    eyeEmissive: 0xdc2626,
+    cloakColor: 0x7f1d1d,
+    trimColor: 0x9ca3af,
+    armorColor: 0x1f242d,
+    headgear: 'hunter_tricorn',
+  },
+  inari_miko: {
+    id: 'inari_miko',
+    name: '稻荷神域巫祝',
+    furColor: 0xfff1f2,
+    innerEarColor: 0xf9a8d4,
+    eyeColor: 0xf59e0b,
+    eyeEmissive: 0xd97706,
+    cloakColor: 0xdc2626,
+    trimColor: 0xfbbf24,
+    armorColor: 0xdc2626,
+    headgear: 'kitsune_mask',
   },
 };
 
@@ -1375,6 +1773,600 @@ export function buildRabbitModel(
   capeRuneSigil.rotation.y = Math.PI;
   cape.add(capeRuneSigil);
 
+  // =========================================================================
+  // 1.5 三套專屬高訂服裝軀幹、披風與背飾（掛載於 backSocket，與基礎鎧甲互斥切換）
+  // =========================================================================
+  // --- 材質準備 ---
+  const astralBlueArmorMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1d4ed8,
+      metalness: 0.82,
+      roughness: 0.28,
+      bumpMap: metalBumpTex,
+      bumpScale: 0.005,
+      side: THREE.DoubleSide,
+    })
+  );
+  const astralGoldMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      metalness: 0.9,
+      roughness: 0.22,
+      side: THREE.DoubleSide,
+    })
+  );
+  const astralEmeraldMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x10b981,
+      emissive: 0x059669,
+      emissiveIntensity: 1.15,
+      roughness: 0.14,
+      metalness: 0.18,
+    })
+  );
+  const astralLightWingMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 1.65,
+      transparent: true,
+      opacity: 0.85,
+      roughness: 0.2,
+      metalness: 0.1,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+
+  const hunterCoatMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x1f242d,
+      roughness: 0.78,
+      metalness: 0.12,
+      sheen: 0.4,
+      sheenColor: new THREE.Color(0x4b5563),
+      side: THREE.DoubleSide,
+    })
+  );
+  const hunterCrimsonMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x7f1d1d,
+      roughness: 0.82,
+      metalness: 0.05,
+      sheen: 0.75,
+      sheenColor: new THREE.Color(0xef4444),
+      side: THREE.DoubleSide,
+    })
+  );
+  const hunterFeatherMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0x991b1b,
+      emissiveIntensity: 0.35,
+      roughness: 0.48,
+      metalness: 0.05,
+      side: THREE.DoubleSide,
+    })
+  );
+  const hunterStrapMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x5c3a21,
+      roughness: 0.68,
+      metalness: 0.08,
+    })
+  );
+  const hunterSilverMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x9ca3af,
+      metalness: 0.88,
+      roughness: 0.25,
+    })
+  );
+
+  const mikoSakuraTex = trackTex(createMikoSakuraTexture());
+  const mikoKimonoMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      map: mikoSakuraTex,
+      roughness: 0.82,
+      metalness: 0.04,
+      sheen: 0.55,
+      sheenColor: new THREE.Color(0xfda4af),
+      side: THREE.DoubleSide,
+    })
+  );
+  const mikoVermilionMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xdc2626,
+      roughness: 0.76,
+      metalness: 0.05,
+      sheen: 0.6,
+      sheenColor: new THREE.Color(0xfca5a5),
+      side: THREE.DoubleSide,
+    })
+  );
+  const mikoWhiteMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfff1f2,
+      roughness: 0.85,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    })
+  );
+  const mikoGoldMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfbbf24,
+      metalness: 0.86,
+      roughness: 0.24,
+    })
+  );
+  const foxPorcelainMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      roughness: 0.3,
+      metalness: 0.04,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.2,
+      side: THREE.DoubleSide,
+    })
+  );
+
+  // -------------------------------------------------------------------------
+  // ① 蒼穹星界聖騎（astral_paladin）身體護甲、開衩護裙與發光光翼
+  // -------------------------------------------------------------------------
+  const astralBodyGroup = new THREE.Group();
+  astralBodyGroup.visible = false;
+  backSocket.add(astralBodyGroup);
+
+  const astralCuirass = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.292, 28, 18, 0, Math.PI * 2, Math.PI * 0.2, Math.PI * 0.42)),
+    astralBlueArmorMat
+  );
+  astralCuirass.position.set(0, 0.382, 0.004);
+  astralCuirass.scale.set(1.07, 0.95, 0.94);
+  astralCuirass.castShadow = true;
+  astralBodyGroup.add(astralCuirass);
+
+  const astralCollarRim = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.19, 0.016, 10, 28)),
+    astralGoldMat
+  );
+  astralCollarRim.rotation.x = Math.PI * 0.5;
+  astralCollarRim.position.set(0, 0.585, 0.004);
+  astralCollarRim.scale.set(1.05, 0.94, 1);
+  astralBodyGroup.add(astralCollarRim);
+
+  // 胸前金邊 V 護板與菱形翡翠寶石
+  const astralChestBezel = new THREE.Mesh(
+    trackGeo(new THREE.OctahedronGeometry(0.056, 0)),
+    astralGoldMat
+  );
+  astralChestBezel.scale.set(0.88, 1.25, 0.35);
+  astralChestBezel.position.set(0, 0.485, 0.275);
+  astralChestBezel.rotation.x = -0.3;
+  astralBodyGroup.add(astralChestBezel);
+
+  const astralChestGem = new THREE.Mesh(
+    trackGeo(new THREE.OctahedronGeometry(0.04, 0)),
+    astralEmeraldMat
+  );
+  astralChestGem.scale.set(0.84, 1.22, 0.48);
+  astralChestGem.position.set(0, 0.485, 0.284);
+  astralChestGem.rotation.x = -0.3;
+  astralBodyGroup.add(astralChestGem);
+
+  // 雙側寶藍金邊肩甲
+  for (const side of [-1, 1]) {
+    const aPauldron = new THREE.Group();
+    aPauldron.position.set(side * 0.255, 0.555, 0.04);
+    aPauldron.rotation.set(0.06, 0, side * -0.58);
+    const plate = new THREE.Mesh(pauldronGeo, astralBlueArmorMat);
+    plate.scale.set(1.12, 0.88, 1.15);
+    plate.castShadow = true;
+    aPauldron.add(plate);
+    const rim = new THREE.Mesh(pauldronTrimGeo, astralGoldMat);
+    rim.rotation.x = Math.PI * 0.5;
+    rim.scale.set(1.12, 1.15, 1);
+    aPauldron.add(rim);
+    astralBodyGroup.add(aPauldron);
+  }
+
+  // 腰帶與「前後開衩寶藍金邊分片護裙（Tassets）」（背面中央留出空隙完整露出白色尾巴）
+  const astralBelt = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.284, 0.022, 10, 32)),
+    astralBlueArmorMat
+  );
+  astralBelt.rotation.x = Math.PI * 0.5;
+  astralBelt.position.set(0, 0.338, 0);
+  astralBelt.scale.set(1.07, 0.94, 1.15);
+  astralBodyGroup.add(astralBelt);
+
+  const astralBeltGoldTrim = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.288, 0.008, 8, 32)),
+    astralGoldMat
+  );
+  astralBeltGoldTrim.rotation.x = Math.PI * 0.5;
+  astralBeltGoldTrim.position.set(0, 0.352, 0);
+  astralBeltGoldTrim.scale.set(1.07, 0.94, 1);
+  astralBodyGroup.add(astralBeltGoldTrim);
+
+  const astralBeltBuckle = new THREE.Mesh(
+    trackGeo(new THREE.OctahedronGeometry(0.044, 0)),
+    astralGoldMat
+  );
+  astralBeltBuckle.scale.set(0.95, 1.15, 0.42);
+  astralBeltBuckle.position.set(0, 0.338, 0.276);
+  astralBodyGroup.add(astralBeltBuckle);
+
+  const tassetBaseGeo = trackGeo(createTassetPlateGeometry(0.145, 0.175, 0.185, 0.016));
+  const tassetTrimGeo = trackGeo(createTassetPlateGeometry(0.158, 0.19, 0.198, 0.01));
+  const tassetGemGeo = trackGeo(new THREE.OctahedronGeometry(0.018, 0));
+
+  // 7 片環狀護裙：正面 1 片 + 左右前側 2 片 + 左右正側 2 片 + 左右後側 2 片（正後方 phi = ±π 留空）
+  const tassetAngles = [0, 0.62, -0.62, 1.32, -1.32, 2.08, -2.08];
+  for (let i = 0; i < tassetAngles.length; i++) {
+    const phi = tassetAngles[i];
+    const tasset = new THREE.Group();
+    const r = 0.292;
+    tasset.position.set(Math.sin(phi) * r * 1.06, 0.335, Math.cos(phi) * r * 0.94);
+    tasset.rotation.order = 'YXZ';
+    tasset.rotation.y = phi;
+    tasset.rotation.x = -0.26;
+
+    const rimPlate = new THREE.Mesh(tassetTrimGeo, astralGoldMat);
+    rimPlate.position.z = -0.002;
+    tasset.add(rimPlate);
+
+    const bluePlate = new THREE.Mesh(tassetBaseGeo, astralBlueArmorMat);
+    bluePlate.position.z = 0.004;
+    bluePlate.castShadow = true;
+    tasset.add(bluePlate);
+
+    const studGem = new THREE.Mesh(tassetGemGeo, astralEmeraldMat);
+    studGem.scale.set(0.85, 1.2, 0.55);
+    studGem.position.set(0, -0.125, 0.016);
+    tasset.add(studGem);
+
+    astralBodyGroup.add(tasset);
+  }
+
+  // 上背部一對半透明發光青白色光之小翅膀（animated in updateVisuals）
+  const astralWingSpecs = [
+    { length: 0.38, width: 0.088, angle: 0.72, y: 0.055, z: -0.018 },
+    { length: 0.34, width: 0.082, angle: 0.48, y: 0.032, z: -0.012 },
+    { length: 0.29, width: 0.074, angle: 0.24, y: 0.008, z: -0.006 },
+    { length: 0.23, width: 0.066, angle: 0.0, y: -0.016, z: 0.0 },
+    { length: 0.17, width: 0.056, angle: -0.22, y: -0.038, z: 0.005 },
+  ];
+  const astralWingFeathers = astralWingSpecs.map((s) =>
+    trackGeo(createFeatherGeometry(s.length, s.width, 0.012))
+  );
+
+  function createAstralLightWing(side: number): THREE.Group {
+    const wingPivot = new THREE.Group();
+    wingPivot.position.set(side * 0.115, 0.535, -0.22);
+    wingPivot.rotation.order = 'YXZ';
+    if (side > 0) {
+      wingPivot.rotation.set(0.14, -0.45, 0.12);
+    } else {
+      wingPivot.rotation.set(0.14, Math.PI + 0.45, -0.12);
+    }
+
+    const wingCore = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.032, 10, 8)),
+      astralLightWingMat
+    );
+    wingPivot.add(wingCore);
+
+    astralWingSpecs.forEach((spec, idx) => {
+      const blade = new THREE.Mesh(astralWingFeathers[idx], astralLightWingMat);
+      blade.position.set(0.02, spec.y, spec.z);
+      blade.rotation.z = spec.angle;
+      wingPivot.add(blade);
+    });
+
+    astralBodyGroup.add(wingPivot);
+    return wingPivot;
+  }
+
+  const astralWingL = createAstralLightWing(1);
+  const astralWingR = createAstralLightWing(-1);
+
+  // -------------------------------------------------------------------------
+  // ② 緋紅血月獵人（crimson_bloodhunter）高立領紅披風 + 交叉皮帶與中央分叉風衣
+  // -------------------------------------------------------------------------
+  const hunterBodyGroup = new THREE.Group();
+  hunterBodyGroup.visible = false;
+  backSocket.add(hunterBodyGroup);
+
+  // 高立領暗酒紅色鋸齒短披風
+  const hunterMantle = new THREE.Mesh(
+    trackGeo(createHunterMantleGeometry()),
+    hunterCrimsonMat
+  );
+  hunterMantle.castShadow = true;
+  hunterBodyGroup.add(hunterMantle);
+
+  // 深炭黑獵人風衣上身包覆
+  const hunterCoatTorso = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.292, 26, 18, 0, Math.PI * 2, Math.PI * 0.18, Math.PI * 0.44)),
+    hunterCoatMat
+  );
+  hunterCoatTorso.position.set(0, 0.382, 0.002);
+  hunterCoatTorso.scale.set(1.07, 0.95, 0.94);
+  hunterCoatTorso.castShadow = true;
+  hunterBodyGroup.add(hunterCoatTorso);
+
+  // 後擺中央分叉長風衣下擺（Split Coat，讓白色圓球尾巴完整露出）
+  const hunterCoatSkirt = new THREE.Mesh(
+    trackGeo(createHunterSplitCoatSkirtGeometry()),
+    hunterCoatMat
+  );
+  hunterCoatSkirt.castShadow = true;
+  hunterBodyGroup.add(hunterCoatSkirt);
+
+  // 前胸雙排銀扣與交叉棕色皮革肩帶 + 銀色獵人徽章
+  for (const side of [-1, 1]) {
+    for (const rowY of [0.47, 0.415]) {
+      const coatBtn = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.011, 0.011, 0.012, 10)),
+        hunterSilverMat
+      );
+      coatBtn.rotation.x = Math.PI * 0.5;
+      coatBtn.position.set(side * 0.048, rowY, 0.275);
+      hunterBodyGroup.add(coatBtn);
+    }
+  }
+
+  for (const strapSide of [-1, 1]) {
+    const strapPts = [
+      new THREE.Vector3(strapSide * 0.18, 0.585, -0.14),
+      new THREE.Vector3(strapSide * 0.15, 0.605, 0.12),
+      new THREE.Vector3(0, 0.47, 0.278),
+      new THREE.Vector3(-strapSide * 0.24, 0.34, 0.14),
+      new THREE.Vector3(-strapSide * 0.25, 0.335, -0.16),
+    ];
+    const strapMesh = new THREE.Mesh(
+      trackGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(strapPts), 24, 0.014, 6, false)),
+      hunterStrapMat
+    );
+    strapMesh.castShadow = true;
+    hunterBodyGroup.add(strapMesh);
+  }
+
+  // 左胸銀色菱形獵人徽章
+  const hunterBrooch = new THREE.Mesh(
+    trackGeo(new THREE.OctahedronGeometry(0.036, 0)),
+    hunterSilverMat
+  );
+  hunterBrooch.scale.set(0.85, 1.3, 0.35);
+  hunterBrooch.position.set(0.125, 0.515, 0.25);
+  hunterBrooch.rotation.set(-0.28, 0.42, 0);
+  hunterBodyGroup.add(hunterBrooch);
+
+  // 雙層棕色皮革腰帶與銀色方扣 + 雙側小皮包
+  for (const beltOffY of [0.355, 0.312]) {
+    const hBelt = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.288, 0.015, 8, 32)),
+      hunterStrapMat
+    );
+    hBelt.rotation.x = Math.PI * 0.5;
+    hBelt.position.set(0, beltOffY, 0);
+    hBelt.scale.set(1.07, 0.94, 1.1);
+    hunterBodyGroup.add(hBelt);
+  }
+
+  const hunterBuckle = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.068, 0.052, 0.022)),
+    hunterSilverMat
+  );
+  hunterBuckle.position.set(0, 0.335, 0.284);
+  hunterBodyGroup.add(hunterBuckle);
+
+  for (const pouchSide of [-1, 1]) {
+    const hPouch = new THREE.Mesh(pouchBodyGeo, hunterStrapMat);
+    hPouch.position.set(pouchSide * 0.305, 0.29, 0.04);
+    hPouch.rotation.set(0, pouchSide * Math.PI * 0.5, pouchSide * -0.15);
+    hPouch.scale.setScalar(0.95);
+    hPouch.castShadow = true;
+    hunterBodyGroup.add(hPouch);
+  }
+
+  // -------------------------------------------------------------------------
+  // ③ 稻荷神域巫祝（inari_miko）紅白交領和服、注連繩金鈴與背後大紅蝴蝶結
+  // -------------------------------------------------------------------------
+  const mikoBodyGroup = new THREE.Group();
+  mikoBodyGroup.visible = false;
+  backSocket.add(mikoBodyGroup);
+
+  // 朱紅櫻花和服主體
+  const mikoTorsoKimono = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.292, 26, 18, 0, Math.PI * 2, Math.PI * 0.16, Math.PI * 0.48)),
+    mikoKimonoMat
+  );
+  mikoTorsoKimono.position.set(0, 0.382, 0.002);
+  mikoTorsoKimono.scale.set(1.07, 0.95, 0.94);
+  mikoTorsoKimono.castShadow = true;
+  mikoBodyGroup.add(mikoTorsoKimono);
+
+  // 紅白交領 V 字和服領口（白色半衿 + 朱紅外領）
+  for (const side of [-1, 1]) {
+    const whiteCollarPts = [
+      new THREE.Vector3(side * 0.15, 0.59, -0.11),
+      new THREE.Vector3(side * 0.165, 0.595, 0.11),
+      new THREE.Vector3(side * 0.02, 0.46, 0.278),
+    ];
+    const whiteCollar = new THREE.Mesh(
+      trackGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(whiteCollarPts), 14, 0.021, 8, false)),
+      mikoWhiteMat
+    );
+    mikoBodyGroup.add(whiteCollar);
+
+    const redLapelPts = [
+      new THREE.Vector3(side * 0.175, 0.578, -0.11),
+      new THREE.Vector3(side * 0.19, 0.578, 0.11),
+      new THREE.Vector3(-side * 0.015, 0.435, 0.284),
+    ];
+    const redLapel = new THREE.Mesh(
+      trackGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(redLapelPts), 14, 0.02, 8, false)),
+      mikoVermilionMat
+    );
+    mikoBodyGroup.add(redLapel);
+
+    // 寬鬆振袖肩袖罩（懸於雙肩不卡手臂動作）
+    const furisodeSleeve = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.088, 0.125, 0.18, 12, 1, true)),
+      mikoKimonoMat
+    );
+    furisodeSleeve.position.set(side * 0.275, 0.495, 0.045);
+    furisodeSleeve.rotation.z = side * 0.48;
+    furisodeSleeve.castShadow = true;
+    mikoBodyGroup.add(furisodeSleeve);
+
+    const sleeveCuffTrim = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.122, 0.01, 6, 18)),
+      mikoWhiteMat
+    );
+    sleeveCuffTrim.rotation.x = Math.PI * 0.5;
+    sleeveCuffTrim.position.set(0, -0.088, 0);
+    furisodeSleeve.add(sleeveCuffTrim);
+  }
+
+  // 和服裙擺（後中央同樣開衩讓圓尾巴完整探出）+ 白色花邊襯裙
+  const mikoSkirt = new THREE.Mesh(
+    trackGeo(createHunterSplitCoatSkirtGeometry()),
+    mikoKimonoMat
+  );
+  mikoSkirt.scale.set(1.02, 0.92, 1.02);
+  mikoSkirt.position.y = 0.042;
+  mikoSkirt.castShadow = true;
+  mikoBodyGroup.add(mikoSkirt);
+
+  const mikoPetticoat = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.282, 0.325, 0.055, 22, 1, false, -Math.PI * 0.72, Math.PI * 1.44)),
+    mikoWhiteMat
+  );
+  mikoPetticoat.position.set(0, 0.155, 0.02);
+  mikoBodyGroup.add(mikoPetticoat);
+
+  // 腰間粗編織「金色注連繩」+ 兩枚白色紙垂（Shide）
+  const shimenawaGroup = new THREE.Group();
+  shimenawaGroup.position.set(0, 0.348, 0);
+  mikoBodyGroup.add(shimenawaGroup);
+
+  const shimenawaCore = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.292, 0.024, 10, 32)),
+    mikoGoldMat
+  );
+  shimenawaCore.rotation.x = Math.PI * 0.5;
+  shimenawaCore.scale.set(1.07, 0.95, 1.05);
+  shimenawaCore.castShadow = true;
+  shimenawaGroup.add(shimenawaCore);
+
+  // 沿注連繩斜向絞織凸節呈現麻繩編織質感
+  const ropeTwistGeo = trackGeo(new THREE.SphereGeometry(0.027, 8, 8));
+  for (let i = 0; i < 18; i++) {
+    const ang = (i / 18) * Math.PI * 2;
+    const node = new THREE.Mesh(ropeTwistGeo, mikoGoldMat);
+    node.position.set(Math.sin(ang) * 0.312, 0, Math.cos(ang) * 0.278);
+    node.scale.set(0.95, 1.08, 0.95);
+    shimenawaGroup.add(node);
+  }
+
+  // 正前兩道白色曲折紙垂
+  for (const shideSide of [-1, 1]) {
+    const shide = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.032, 0.095, 0.012)),
+      mikoWhiteMat
+    );
+    shide.position.set(shideSide * 0.115, -0.055, 0.278);
+    shide.rotation.set(-0.22, shideSide * 0.28, shideSide * -0.18);
+    shimenawaGroup.add(shide);
+  }
+
+  // 正面正中央朱紅繩結 + 立體金色大鈴鐺（animated in updateVisuals）
+  const bellKnot = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.026, 10, 8)),
+    mikoVermilionMat
+  );
+  bellKnot.position.set(0, 0.01, 0.285);
+  shimenawaGroup.add(bellKnot);
+
+  const inariBellGroup = new THREE.Group();
+  inariBellGroup.position.set(0, -0.005, 0.292);
+  shimenawaGroup.add(inariBellGroup);
+
+  const bellSphere = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.058, 18, 14)),
+    mikoGoldMat
+  );
+  bellSphere.position.set(0, -0.058, 0.01);
+  bellSphere.castShadow = true;
+  inariBellGroup.add(bellSphere);
+
+  const bellEquator = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.058, 0.007, 6, 20)),
+    mikoGoldMat
+  );
+  bellEquator.rotation.x = Math.PI * 0.5;
+  bellEquator.position.set(0, -0.058, 0.01);
+  inariBellGroup.add(bellEquator);
+
+  const bellSlit = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.058, 0.012, 0.02)),
+    darkMetalMat
+  );
+  bellSlit.position.set(0, -0.088, 0.052);
+  inariBellGroup.add(bellSlit);
+
+  // 上背部「立體朱紅色大蝴蝶結」與兩條飄帶（位於尾巴上方 y = 0.49，不遮擋白尾巴）
+  const mikoBackBowGroup = new THREE.Group();
+  mikoBackBowGroup.position.set(0, 0.485, -0.245);
+  mikoBodyGroup.add(mikoBackBowGroup);
+
+  const bowCenterKnot = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.072, 0.078, 0.068)),
+    mikoVermilionMat
+  );
+  bowCenterKnot.castShadow = true;
+  mikoBackBowGroup.add(bowCenterKnot);
+
+  const bowLoopGeo = trackGeo(createRibbonLoopGeometry(0.185, 0.145, 0.048));
+  for (const bSide of [-1, 1]) {
+    const loop = new THREE.Mesh(bowLoopGeo, mikoVermilionMat);
+    if (bSide < 0) loop.scale.x = -1;
+    loop.rotation.y = bSide * -0.24;
+    loop.rotation.z = bSide * 0.14;
+    loop.castShadow = true;
+    mikoBackBowGroup.add(loop);
+  }
+
+  const streamerGeo = trackGeo(new THREE.BoxGeometry(0.072, 0.25, 0.014));
+  const miniBellGeo = trackGeo(new THREE.SphereGeometry(0.022, 10, 8));
+  const inariStreamerL = new THREE.Group();
+  inariStreamerL.position.set(0.06, -0.03, -0.01);
+  inariStreamerL.rotation.set(0.18, 0, 0.44);
+  const sMeshL = new THREE.Mesh(streamerGeo, mikoVermilionMat);
+  sMeshL.position.y = -0.125;
+  sMeshL.castShadow = true;
+  inariStreamerL.add(sMeshL);
+  const sBellL = new THREE.Mesh(miniBellGeo, mikoGoldMat);
+  sBellL.position.set(0, -0.255, 0);
+  inariStreamerL.add(sBellL);
+  mikoBackBowGroup.add(inariStreamerL);
+
+  const inariStreamerR = new THREE.Group();
+  inariStreamerR.position.set(-0.06, -0.03, -0.01);
+  inariStreamerR.rotation.set(0.18, 0, -0.44);
+  const sMeshR = new THREE.Mesh(streamerGeo, mikoVermilionMat);
+  sMeshR.position.y = -0.125;
+  sMeshR.castShadow = true;
+  inariStreamerR.add(sMeshR);
+  const sBellR = new THREE.Mesh(miniBellGeo, mikoGoldMat);
+  sBellR.position.set(0, -0.255, 0);
+  inariStreamerR.add(sBellR);
+  mikoBackBowGroup.add(inariStreamerR);
+
   // 2. 蓬鬆白色圓球小尾巴（雲朵球簇造型，完整露在短披風與腰帶下方）
   const tail = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.09, 16, 14)), furMat);
   tail.position.set(0, 0.228, -0.296);
@@ -1412,39 +2404,127 @@ export function buildRabbitModel(
   const bootSoleGeo = trackGeo(new THREE.CylinderGeometry(0.095, 0.098, 0.022, 16));
   const bootTongueGeo = trackGeo(new THREE.BoxGeometry(0.042, 0.095, 0.024));
 
-  function attachKnightBoot(footMesh: THREE.Mesh): void {
+  function attachKnightBoot(footMesh: THREE.Mesh): {
+    baseBoot: THREE.Group;
+    astralBoot: THREE.Group;
+    hunterBoot: THREE.Group;
+    mikoSandal: THREE.Group;
+  } {
     // 抵消 footL/footR 的 (0.92, 0.62, 1.32) 非均勻縮放，保持短靴精準比例
     const bootRoot = new THREE.Group();
     bootRoot.scale.set(1 / 0.92, 1 / 0.62, 1 / 1.32);
     footMesh.add(bootRoot);
 
+    // 1. 基礎騎士鐵靴
+    const baseBoot = new THREE.Group();
+    bootRoot.add(baseBoot);
+
     const toeCap = new THREE.Mesh(bootToeGeo, knightHelmMat);
     toeCap.scale.set(0.95, 0.72, 1.36);
     toeCap.position.set(0, -0.01, 0.008);
     toeCap.castShadow = true;
-    bootRoot.add(toeCap);
+    baseBoot.add(toeCap);
 
     const sole = new THREE.Mesh(bootSoleGeo, darkMetalMat);
     sole.scale.set(0.94, 1, 1.34);
     sole.position.set(0, -0.046, 0.004);
-    bootRoot.add(sole);
+    baseBoot.add(sole);
 
     const shaft = new THREE.Mesh(bootShaftGeo, knightHelmMat);
     shaft.scale.set(0.96, 1, 1.02);
     shaft.position.set(0, 0.068, -0.024);
     shaft.castShadow = true;
-    bootRoot.add(shaft);
+    baseBoot.add(shaft);
 
     const cuff = new THREE.Mesh(bootCuffGeo, knightSilverMat);
     cuff.rotation.x = Math.PI * 0.5;
     cuff.scale.set(0.98, 1.04, 1);
     cuff.position.set(0, 0.122, -0.024);
-    bootRoot.add(cuff);
+    baseBoot.add(cuff);
 
     const shinGuard = new THREE.Mesh(bootTongueGeo, knightSilverMat);
     shinGuard.position.set(0, 0.068, 0.064);
     shinGuard.rotation.x = -0.12;
-    bootRoot.add(shinGuard);
+    baseBoot.add(shinGuard);
+
+    // 2. 蒼穹星界聖騎（寶藍金邊護脛戰靴）
+    const astralBoot = new THREE.Group();
+    astralBoot.visible = false;
+    bootRoot.add(astralBoot);
+
+    const aSole = new THREE.Mesh(bootSoleGeo, astralGoldMat);
+    aSole.scale.set(0.94, 1, 1.34);
+    aSole.position.set(0, -0.046, 0.004);
+    astralBoot.add(aSole);
+
+    const aShaft = new THREE.Mesh(bootShaftGeo, astralBlueArmorMat);
+    aShaft.scale.set(0.96, 1, 1.02);
+    aShaft.position.set(0, 0.068, -0.024);
+    astralBoot.add(aShaft);
+
+    const aCuff = new THREE.Mesh(bootCuffGeo, astralGoldMat);
+    aCuff.rotation.x = Math.PI * 0.5;
+    aCuff.scale.set(0.98, 1.04, 1);
+    aCuff.position.set(0, 0.122, -0.024);
+    astralBoot.add(aCuff);
+
+    const aGem = new THREE.Mesh(tassetGemGeo, astralEmeraldMat);
+    aGem.position.set(0, 0.095, 0.066);
+    astralBoot.add(aGem);
+
+    // 3. 緋紅血月獵人（深棕皮靴）
+    const hunterBoot = new THREE.Group();
+    hunterBoot.visible = false;
+    bootRoot.add(hunterBoot);
+
+    const hToe = new THREE.Mesh(bootToeGeo, hunterStrapMat);
+    hToe.scale.set(0.95, 0.72, 1.36);
+    hToe.position.set(0, -0.01, 0.008);
+    hunterBoot.add(hToe);
+
+    const hShaft = new THREE.Mesh(bootShaftGeo, hunterStrapMat);
+    hShaft.scale.set(0.96, 1, 1.02);
+    hShaft.position.set(0, 0.068, -0.024);
+    hunterBoot.add(hShaft);
+
+    const hCuff = new THREE.Mesh(bootCuffGeo, hunterCoatMat);
+    hCuff.rotation.x = Math.PI * 0.5;
+    hCuff.scale.set(0.98, 1.04, 1);
+    hCuff.position.set(0, 0.122, -0.024);
+    hunterBoot.add(hCuff);
+
+    // 4. 稻荷神域巫祝（白足袋與朱紅草履）
+    const mikoSandal = new THREE.Group();
+    mikoSandal.visible = false;
+    bootRoot.add(mikoSandal);
+
+    const zoriBase = new THREE.Mesh(bootSoleGeo, mikoVermilionMat);
+    zoriBase.scale.set(0.96, 1.2, 1.38);
+    zoriBase.position.set(0, -0.048, 0.006);
+    mikoSandal.add(zoriBase);
+
+    const zoriStrapL = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.022, 0.014, 0.11)),
+      mikoVermilionMat
+    );
+    zoriStrapL.position.set(0.036, 0.01, 0.015);
+    zoriStrapL.rotation.set(0.28, -0.32, 0);
+    mikoSandal.add(zoriStrapL);
+
+    const zoriStrapR = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.022, 0.014, 0.11)),
+      mikoVermilionMat
+    );
+    zoriStrapR.position.set(-0.036, 0.01, 0.015);
+    zoriStrapR.rotation.set(0.28, 0.32, 0);
+    mikoSandal.add(zoriStrapR);
+
+    const tabiAnkle = new THREE.Mesh(bootShaftGeo, mikoWhiteMat);
+    tabiAnkle.scale.set(0.9, 0.85, 0.95);
+    tabiAnkle.position.set(0, 0.06, -0.024);
+    mikoSandal.add(tabiAnkle);
+
+    return { baseBoot, astralBoot, hunterBoot, mikoSandal };
   }
 
   const footL = new THREE.Mesh(footGeo, furMat);
@@ -1455,7 +2535,7 @@ export function buildRabbitModel(
   footLPad.scale.set(1, 0.35, 0.9);
   footLPad.position.set(0, -0.042, 0.055);
   footL.add(footLPad);
-  attachKnightBoot(footL);
+  const footLBoots = attachKnightBoot(footL);
   bodyPivot.add(footL);
 
   const footR = new THREE.Mesh(footGeo, furMat);
@@ -1466,7 +2546,7 @@ export function buildRabbitModel(
   footRPad.scale.set(1, 0.35, 0.9);
   footRPad.position.set(0, -0.042, 0.055);
   footR.add(footRPad);
-  attachKnightBoot(footR);
+  const footRBoots = attachKnightBoot(footR);
   bodyPivot.add(footR);
 
   // =========================================================================
@@ -1755,6 +2835,267 @@ export function buildRabbitModel(
 
     crusaderHelmGroup.add(studGroup);
   }
+
+  // [款式 C] 蒼穹星界聖騎「雙翼金龍王冠」（astral_crown：寶藍金邊 V 型額冠 + 翡翠寶石 + 雙側金色展翅羽翼）
+  const astralCrownGroup = new THREE.Group();
+  astralCrownGroup.visible = false;
+  headSocket.add(astralCrownGroup);
+
+  const astralCircletBand = new THREE.Mesh(
+    trackGeo(createAstralCircletGeometry()),
+    astralBlueArmorMat
+  );
+  astralCircletBand.castShadow = true;
+  astralCrownGroup.add(astralCircletBand);
+
+  // 額冠上緣亮金立體滾邊條
+  const astralRimPts: THREE.Vector3[] = [];
+  for (let i = 0; i <= 36; i++) {
+    const phi = THREE.MathUtils.lerp(-Math.PI, Math.PI, i / 36);
+    const absPhi = Math.abs(phi);
+    const peak = absPhi < 0.8 ? 0.145 * Math.pow(1 - absPhi / 0.8, 1.3) : 0;
+    astralRimPts.push(evalHeadEllipsoid(phi, 0.275 + peak, 0.025));
+  }
+  const astralGoldRim = new THREE.Mesh(
+    trackGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(astralRimPts), 44, 0.012, 6, true)),
+    astralGoldMat
+  );
+  astralCrownGroup.add(astralGoldRim);
+
+  // 正面 V 型額冠中央鑲嵌「菱形翡翠寶石」
+  const astralForeheadBezel = new THREE.Mesh(
+    trackGeo(new THREE.OctahedronGeometry(0.056, 0)),
+    astralGoldMat
+  );
+  astralForeheadBezel.scale.set(0.84, 1.32, 0.38);
+  astralForeheadBezel.position.set(0, 0.095, 0.402);
+  astralForeheadBezel.rotation.x = -0.26;
+  astralCrownGroup.add(astralForeheadBezel);
+
+  const astralForeheadGem = new THREE.Mesh(
+    trackGeo(new THREE.OctahedronGeometry(0.042, 0)),
+    astralEmeraldMat
+  );
+  astralForeheadGem.scale.set(0.8, 1.28, 0.5);
+  astralForeheadGem.position.set(0, 0.095, 0.411);
+  astralForeheadGem.rotation.x = -0.26;
+  astralCrownGroup.add(astralForeheadGem);
+
+  // 頭部左右兩側向後上方展翅的金色羽翼側飾（不遮擋頭頂與雙耳）
+  const astralHeadFeatherSpecs = [
+    { length: 0.32, width: 0.068, angle: 0.78, y: 0.048, z: -0.026 },
+    { length: 0.27, width: 0.064, angle: 0.56, y: 0.028, z: -0.018 },
+    { length: 0.21, width: 0.058, angle: 0.34, y: 0.008, z: -0.01 },
+    { length: 0.16, width: 0.052, angle: 0.12, y: -0.012, z: -0.002 },
+  ];
+  const astralHeadFeatherGeos = astralHeadFeatherSpecs.map((s) =>
+    trackGeo(createFeatherGeometry(s.length, s.width, 0.014))
+  );
+
+  for (const side of [-1, 1]) {
+    const crestWing = new THREE.Group();
+    crestWing.position.set(side * 0.432, 0.078, 0.032);
+    crestWing.rotation.order = 'YXZ';
+    if (side > 0) {
+      crestWing.rotation.set(0.05, 0.46, 0.14);
+    } else {
+      crestWing.rotation.set(-0.05, Math.PI - 0.46, 0.14);
+    }
+
+    const zSign = side > 0 ? 1 : -1;
+    const rootPlate = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.036, 12, 10)),
+      astralGoldMat
+    );
+    rootPlate.scale.set(0.75, 1.25, 1.0);
+    crestWing.add(rootPlate);
+
+    const sidePearl = new THREE.Mesh(
+      trackGeo(new THREE.OctahedronGeometry(0.018, 0)),
+      astralEmeraldMat
+    );
+    sidePearl.position.set(0.005, -0.018, zSign * 0.022);
+    crestWing.add(sidePearl);
+
+    astralHeadFeatherSpecs.forEach((spec, idx) => {
+      const feather = new THREE.Mesh(astralHeadFeatherGeos[idx], astralGoldMat);
+      feather.position.set(0.016, spec.y, zSign * spec.z);
+      feather.rotation.z = spec.angle;
+      feather.rotation.y = zSign * -0.14;
+      feather.castShadow = true;
+      crestWing.add(feather);
+    });
+
+    astralCrownGroup.add(crestWing);
+  }
+
+  // [款式 D] 緋紅血月獵人「哥德三角獵人帽」（hunter_tricorn：雙耳孔洞設計 + 左側鮮紅羽毛飾品）
+  const hunterHatGroup = new THREE.Group();
+  hunterHatGroup.visible = false;
+  hunterHatGroup.position.set(0, 0.265, 0.012);
+  hunterHatGroup.rotation.set(0.08, 0, -0.03);
+  headSocket.add(hunterHatGroup);
+
+  const hunterBrim = new THREE.Mesh(
+    trackGeo(createHunterTricornBrimGeometry()),
+    hunterCoatMat
+  );
+  hunterBrim.castShadow = true;
+  hunterHatGroup.add(hunterBrim);
+
+  // 帽頂主體（位於雙耳前方略微傾後，不阻擋左右長耳根部）
+  const hunterCrown = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.145, 0.182, 0.19, 18)),
+    hunterCoatMat
+  );
+  hunterCrown.position.set(0, 0.092, 0.055);
+  hunterCrown.scale.set(1.06, 1, 1.18);
+  hunterCrown.castShadow = true;
+  hunterHatGroup.add(hunterCrown);
+
+  const hunterHatBand = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.178, 0.018, 8, 28)),
+    hunterStrapMat
+  );
+  hunterHatBand.rotation.x = Math.PI * 0.5;
+  hunterHatBand.position.set(0, 0.028, 0.055);
+  hunterHatBand.scale.set(1.06, 1.18, 1);
+  hunterHatGroup.add(hunterHatBand);
+
+  const hunterHatClasp = new THREE.Mesh(
+    trackGeo(new THREE.OctahedronGeometry(0.026, 0)),
+    hunterSilverMat
+  );
+  hunterHatClasp.scale.set(0.7, 1.15, 0.45);
+  hunterHatClasp.position.set(0.165, 0.042, 0.115);
+  hunterHatClasp.rotation.y = 0.85;
+  hunterHatGroup.add(hunterHatClasp);
+
+  // 左側帽簷鮮紅色羽毛飾品（0xef4444）
+  const hunterRedFeather = new THREE.Mesh(
+    trackGeo(createFeatherGeometry(0.36, 0.082, 0.014)),
+    hunterFeatherMat
+  );
+  hunterRedFeather.position.set(0.168, 0.055, 0.085);
+  hunterRedFeather.rotation.set(-0.22, -0.34, 0.42);
+  hunterRedFeather.castShadow = true;
+  hunterHatGroup.add(hunterRedFeather);
+
+  // [款式 E] 稻荷神域巫祝「側戴紅紋白狐面具」（kitsune_mask：右側太陽穴斜戴 + 紅色流蘇結 + 繞後細紅繩）
+  const kitsuneMaskGroup = new THREE.Group();
+  kitsuneMaskGroup.visible = false;
+  headSocket.add(kitsuneMaskGroup);
+
+  // 繞過後腦勺的細紅繩（連接面具兩側）
+  const maskCordPts = [
+    new THREE.Vector3(-0.34, 0.21, 0.18),
+    new THREE.Vector3(-0.39, 0.22, 0.0),
+    new THREE.Vector3(-0.24, 0.19, -0.31),
+    new THREE.Vector3(0.0, 0.18, -0.37),
+    new THREE.Vector3(0.24, 0.19, -0.31),
+    new THREE.Vector3(0.35, 0.21, -0.08),
+  ];
+  const maskCord = new THREE.Mesh(
+    trackGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(maskCordPts), 28, 0.009, 6, false)),
+    mikoVermilionMat
+  );
+  kitsuneMaskGroup.add(maskCord);
+
+  // 斜戴於兔子右側太陽穴／耳根旁的立體狐狸面具
+  const foxMaskPivot = new THREE.Group();
+  foxMaskPivot.position.set(-0.318, 0.245, 0.185);
+  foxMaskPivot.rotation.set(-0.46, -0.68, 0.28);
+  kitsuneMaskGroup.add(foxMaskPivot);
+
+  const foxFaceDome = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.135, 20, 16, 0, Math.PI * 2, 0, Math.PI * 0.56)),
+    foxPorcelainMat
+  );
+  foxFaceDome.rotation.x = Math.PI * 0.5;
+  foxFaceDome.scale.set(0.88, 1.08, 0.52);
+  foxFaceDome.castShadow = true;
+  foxMaskPivot.add(foxFaceDome);
+
+  // 狐狸尖吻與黑鼻尖
+  const foxSnout = new THREE.Mesh(
+    trackGeo(new THREE.ConeGeometry(0.048, 0.095, 12)),
+    foxPorcelainMat
+  );
+  foxSnout.rotation.x = Math.PI * 0.44;
+  foxSnout.position.set(0, -0.048, 0.068);
+  foxMaskPivot.add(foxSnout);
+
+  const foxNoseDot = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.015, 10, 8)),
+    darkMetalMat
+  );
+  foxNoseDot.position.set(0, -0.056, 0.114);
+  foxMaskPivot.add(foxNoseDot);
+
+  // 狐面具頂端雙尖耳 + 朱紅內耳與紅眼紋
+  for (const eSide of [-1, 1]) {
+    const foxEarOuter = new THREE.Mesh(
+      trackGeo(new THREE.ConeGeometry(0.044, 0.11, 8)),
+      foxPorcelainMat
+    );
+    foxEarOuter.position.set(eSide * 0.068, 0.145, 0.008);
+    foxEarOuter.rotation.z = eSide * -0.22;
+    foxMaskPivot.add(foxEarOuter);
+
+    const foxEarInner = new THREE.Mesh(
+      trackGeo(new THREE.ConeGeometry(0.025, 0.072, 6)),
+      mikoVermilionMat
+    );
+    foxEarInner.position.set(eSide * 0.068, 0.138, 0.025);
+    foxEarInner.rotation.z = eSide * -0.22;
+    foxMaskPivot.add(foxEarInner);
+
+    // 狐狸眼紋（斜挑紅色歌舞伎眼線）
+    const eyeSlit = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.052, 0.013, 0.014)),
+      mikoVermilionMat
+    );
+    eyeSlit.position.set(eSide * 0.048, 0.022, 0.062);
+    eyeSlit.rotation.set(0, eSide * 0.35, eSide * 0.34);
+    foxMaskPivot.add(eyeSlit);
+
+    // 頰紋朱紅筆觸
+    const cheekMark = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.042, 0.01, 0.012)),
+      mikoVermilionMat
+    );
+    cheekMark.position.set(eSide * 0.064, -0.032, 0.054);
+    cheekMark.rotation.set(0, eSide * 0.48, eSide * -0.18);
+    foxMaskPivot.add(cheekMark);
+  }
+
+  // 額頭朱紅菱紋
+  const maskForeheadMark = new THREE.Mesh(
+    trackGeo(new THREE.OctahedronGeometry(0.02, 0)),
+    mikoVermilionMat
+  );
+  maskForeheadMark.scale.set(0.65, 1.35, 0.35);
+  maskForeheadMark.position.set(0, 0.078, 0.058);
+  foxMaskPivot.add(maskForeheadMark);
+
+  // 面具下方垂掛金色珠與紅色流蘇結
+  const tasselGroup = new THREE.Group();
+  tasselGroup.position.set(-0.38, 0.125, 0.155);
+  tasselGroup.rotation.z = -0.12;
+  kitsuneMaskGroup.add(tasselGroup);
+
+  const tasselBead = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.018, 10, 8)),
+    mikoGoldMat
+  );
+  tasselGroup.add(tasselBead);
+
+  const tasselFringe = new THREE.Mesh(
+    trackGeo(new THREE.ConeGeometry(0.028, 0.095, 10)),
+    mikoVermilionMat
+  );
+  tasselFringe.position.set(0, -0.052, 0);
+  tasselGroup.add(tasselFringe);
 
   // 小巧粉嫩兔鼻（保留原本可愛表情）
   const nose = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.028, 14, 12)), noseMat);
@@ -2893,6 +4234,19 @@ export function buildRabbitModel(
       bowRuneMat.opacity = 0.78 + Math.sin(elapsed * 4.6) * 0.2;
       bowArrowMat.emissiveIntensity = 2.5 + Math.sin(elapsed * 4.0) * 0.38;
     }
+    if (astralBodyGroup.visible) {
+      const wingFlap = Math.sin(elapsed * 3.4) * 0.14;
+      astralWingL.rotation.y = -0.45 + wingFlap;
+      astralWingR.rotation.y = Math.PI + 0.45 - wingFlap;
+      astralLightWingMat.emissiveIntensity = 1.55 + Math.sin(elapsed * 2.6) * 0.25;
+    }
+    if (mikoBodyGroup.visible) {
+      inariBellGroup.rotation.z = Math.sin(elapsed * 4.6) * 0.11;
+      inariBellGroup.rotation.x = Math.cos(elapsed * 3.2) * 0.06;
+      const bowSway = Math.sin(elapsed * 2.6) * 0.06;
+      inariStreamerL.rotation.z = 0.44 + bowSway;
+      inariStreamerR.rotation.z = -0.44 - bowSway;
+    }
     moonCoreGlowMat.emissiveIntensity = 2.15 + Math.sin(elapsed * 2.8) * 0.35;
     valkyrieGemMat.emissiveIntensity = 2.15 + Math.sin(elapsed * 2.8) * 0.35;
   }
@@ -3002,7 +4356,7 @@ export function buildRabbitModel(
   let currentSkin: SkinId = initialSkin;
 
   function applySkin(skinId: SkinId): void {
-    const cfg = SKIN_CONFIGS[skinId];
+    const cfg = SKIN_CONFIGS[skinId] ?? SKIN_CONFIGS.moonlight_knight;
     currentSkin = cfg.id;
 
     furMat.color.setHex(cfg.furColor);
@@ -3018,22 +4372,71 @@ export function buildRabbitModel(
     knightHelmMat.color.setHex(cfg.armorColor).multiplyScalar(0.72);
 
     const isShadow = cfg.id === 'shadow_assassin';
-    furMat.sheenColor.setHex(isShadow ? 0x6b21a8 : 0xcffafe);
-    furRimColorUniform.value.setRGB(
-      isShadow ? 0.68 : 0.56,
-      isShadow ? 0.34 : 0.86,
-      isShadow ? 0.96 : 1.0
-    );
+    const isAstral = cfg.id === 'astral_paladin';
+    const isHunter = cfg.id === 'crimson_bloodhunter';
+    const isMiko = cfg.id === 'inari_miko';
+    const useBaseKnightArmor = cfg.id === 'moonlight_knight' || isShadow;
+
+    if (isShadow) {
+      furMat.sheenColor.setHex(0x6b21a8);
+      furRimColorUniform.value.setRGB(0.68, 0.34, 0.96);
+      blushMat.color.setHex(0x881337);
+      noseMat.color.setHex(0xbe123c);
+    } else if (isAstral) {
+      furMat.sheenColor.setHex(0xe0f2fe);
+      furRimColorUniform.value.setRGB(0.42, 0.8, 1.0);
+      blushMat.color.setHex(0xf89fb7);
+      noseMat.color.setHex(0xf472b6);
+    } else if (isHunter) {
+      furMat.sheenColor.setHex(0x9ca3af);
+      furRimColorUniform.value.setRGB(0.75, 0.28, 0.32);
+      blushMat.color.setHex(0x9f1239);
+      noseMat.color.setHex(0xf472b6);
+    } else if (isMiko) {
+      furMat.sheenColor.setHex(0xfecdd3);
+      furRimColorUniform.value.setRGB(1.0, 0.72, 0.62);
+      blushMat.color.setHex(0xfda4af);
+      noseMat.color.setHex(0xf472b6);
+    } else {
+      furMat.sheenColor.setHex(0xcffafe);
+      furRimColorUniform.value.setRGB(0.56, 0.86, 1.0);
+      blushMat.color.setHex(0xf89fb7);
+      noseMat.color.setHex(0xf472b6);
+    }
+
     cloakVelvetMat.sheenColor.setHex(isShadow ? 0xfacc15 : 0xa855f7);
-    blushMat.color.setHex(isShadow ? 0x881337 : 0xf89fb7);
-    noseMat.color.setHex(isShadow ? 0xbe123c : 0xf472b6);
     leatherBeltMat.color.setHex(isShadow ? 0x1c1715 : 0x472a1c);
     moonCoreGlowMat.color.setHex(isShadow ? 0xfca5a5 : 0x7dd3fc);
     moonCoreGlowMat.emissive.setHex(isShadow ? 0xef4444 : 0x0ea5e9);
 
-    const useValkyrie = cfg.headgear === 'valkyrie_circlet';
-    valkyrieCircletGroup.visible = useValkyrie;
-    crusaderHelmGroup.visible = !useValkyrie;
+    // 互斥切換 5 套服裝的頭飾（headSocket）
+    valkyrieCircletGroup.visible = cfg.headgear === 'valkyrie_circlet';
+    crusaderHelmGroup.visible = cfg.headgear === 'crusader_helm';
+    astralCrownGroup.visible = cfg.headgear === 'astral_crown';
+    hunterHatGroup.visible = cfg.headgear === 'hunter_tricorn';
+    kitsuneMaskGroup.visible = cfg.headgear === 'kitsune_mask';
+
+    // 互斥切換 5 套服裝的身甲、披風、耳環與靴子
+    cuirassGroup.visible = useBaseKnightArmor;
+    pauldronL.visible = useBaseKnightArmor;
+    pauldronR.visible = useBaseKnightArmor;
+    beltGroup.visible = useBaseKnightArmor;
+    cloakLeatherYoke.visible = useBaseKnightArmor;
+    cape.visible = useBaseKnightArmor;
+    earCuffRing.visible = useBaseKnightArmor;
+
+    astralBodyGroup.visible = isAstral;
+    hunterBodyGroup.visible = isHunter;
+    mikoBodyGroup.visible = isMiko;
+
+    footLBoots.baseBoot.visible = useBaseKnightArmor;
+    footRBoots.baseBoot.visible = useBaseKnightArmor;
+    footLBoots.astralBoot.visible = isAstral;
+    footRBoots.astralBoot.visible = isAstral;
+    footLBoots.hunterBoot.visible = isHunter;
+    footRBoots.hunterBoot.visible = isHunter;
+    footLBoots.mikoSandal.visible = isMiko;
+    footRBoots.mikoSandal.visible = isMiko;
   }
 
   applySkin(initialSkin);

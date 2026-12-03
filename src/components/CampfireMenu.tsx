@@ -10,12 +10,20 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { MAP_LIST, type MapId } from '../game/maps';
-import { SKIN_PRICES, type SaveData } from '../game/saveData';
+import {
+  getHpUpgradeCost,
+  getMaxHp,
+  getWeaponUpgradeCost,
+  MAX_UPGRADE_LEVEL,
+  SKIN_ORDER,
+  SKIN_PRICES,
+  type SaveData,
+} from '../game/saveData';
 import type { CampfireCameraMode } from '../game/campfireScene';
-import type { SkinId, WeaponType } from '../game/rabbitModel';
+import { SKIN_CONFIGS, type SkinId, type WeaponType } from '../game/rabbitModel';
 import { WEAPON_CONFIGS, WEAPON_LIST, type WeaponId } from '../game/weapons';
 
-export type CampfireMenuMode = CampfireCameraMode | 'map_select';
+export type CampfireMenuMode = CampfireCameraMode | 'map_select' | 'forge';
 
 export interface CampfireMenuProps {
   /** 目前場景鏡頭與介面模式：主選單、衣櫃預覽或關卡選擇 */
@@ -38,6 +46,10 @@ export interface CampfireMenuProps {
   onUnlockOrEquipWeapon: (weaponId: WeaponId) => void;
   /** 點擊解鎖指定關卡 */
   onUnlockMap?: (mapId: MapId) => void;
+  /** 點擊強化生命上限祝福 */
+  onUpgradeMaxHp?: () => void;
+  /** 點擊強化指定武器鍛造等級 */
+  onUpgradeWeapon?: (weaponId: WeaponId) => void;
   /** 切換預覽武器（向下相容） */
   onSelectWeapon?: (weapon: WeaponType) => void;
   /** 切換音效靜音狀態 */
@@ -47,6 +59,37 @@ export interface CampfireMenuProps {
 function toHexColor(colorNum: number): string {
   return `#${colorNum.toString(16).padStart(6, '0')}`;
 }
+
+const SKIN_DESCRIPTIONS: Record<
+  SkinId,
+  { subtitle: string; summary: string; accent: string }
+> = {
+  moonlight_knight: {
+    subtitle: 'Moonlight Knight',
+    summary: '象牙白絨毛 · 女武神銀翼冠 · 深紫短披風',
+    accent: '#38bdf8',
+  },
+  shadow_assassin: {
+    subtitle: 'Shadow Assassin',
+    summary: '深炭黑絨毛 · 緋紅雙瞳 · 暗金十字半盔',
+    accent: '#facc15',
+  },
+  astral_paladin: {
+    subtitle: 'Astral Paladin',
+    summary: '雪白絨毛 · 雙翼金龍王冠 · 寶藍金甲光翼',
+    accent: '#60a5fa',
+  },
+  crimson_bloodhunter: {
+    subtitle: 'Crimson Bloodhunter',
+    summary: '銀灰絨毛 · 哥德三角帽 · 猩紅高領風衣',
+    accent: '#f87171',
+  },
+  inari_miko: {
+    subtitle: 'Inari Miko',
+    summary: '櫻白絨毛 · 側戴白狐面具 · 注連繩金鈴巫服',
+    accent: '#fb7185',
+  },
+};
 
 export const CampfireMenu: React.FC<CampfireMenuProps> = ({
   mode,
@@ -58,15 +101,18 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
   onUnlockOrEquipSkin,
   onUnlockOrEquipWeapon,
   onUnlockMap,
+  onUpgradeMaxHp,
+  onUpgradeWeapon,
   onToggleMute,
 }) => {
-  const isShadowUnlocked = saveData.unlockedSkins.includes('shadow_assassin');
-  const shadowPrice = SKIN_PRICES.shadow_assassin;
-  const canAffordShadow = saveData.shards >= shadowPrice;
-  const isMoonlightEquipped = saveData.equippedSkin === 'moonlight_knight';
-  const isShadowEquipped = saveData.equippedSkin === 'shadow_assassin';
   const equippedWeaponConfig = WEAPON_CONFIGS[saveData.equippedWeapon] ?? WEAPON_CONFIGS.greatsword;
   const equippedWeaponAccent = toHexColor(equippedWeaponConfig.themeColor);
+  const currentMaxHp = getMaxHp(saveData);
+  const hpLevel = saveData.hpLevel;
+  const isHpMaxed = hpLevel >= MAX_UPGRADE_LEVEL;
+  const nextMaxHp = isHpMaxed ? currentMaxHp : currentMaxHp + 20;
+  const hpUpgradeCost = getHpUpgradeCost(hpLevel);
+  const canAffordHp = !isHpMaxed && saveData.shards >= hpUpgradeCost;
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between px-4 py-4 sm:px-8 sm:py-6 pt-[max(1rem,env(safe-area-inset-top))] pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] select-none">
@@ -151,6 +197,24 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
               </span>
             </div>
           </button>
+
+          <button
+            type="button"
+            onClick={() => onChangeMode('forge')}
+            className="group w-full px-4 py-2.5 rounded-xl border border-amber-400/35 bg-slate-950/60 backdrop-blur-md text-left hover:border-amber-300/75 hover:bg-slate-900/80 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.45)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-semibold tracking-wide text-amber-100 group-hover:text-amber-50 whitespace-nowrap">
+                ⚒️ 月光鍛造
+              </span>
+              <span
+                aria-hidden="true"
+                className="text-amber-300/70 group-hover:text-amber-200 group-hover:translate-x-0.5 transition-all duration-200 text-sm"
+              >
+                →
+              </span>
+            </div>
+          </button>
         </nav>
       )}
 
@@ -161,93 +225,104 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
           className="pointer-events-auto fixed top-12 bottom-3 right-3 sm:right-4 z-20 w-[310px] sm:w-[328px] overflow-y-auto overscroll-contain p-3 rounded-2xl border border-slate-400/25 bg-slate-950/75 backdrop-blur-xl shadow-[0_20px_50px_rgba(0,0,0,0.7)] flex flex-col gap-3 transition-all duration-300"
         >
             {/* 造型切換卡片區 */}
-            <section className="flex flex-col gap-2.5">
+            <section className="flex flex-col gap-2">
               <div className="flex items-baseline justify-between">
                 <h2 className="text-sm font-semibold tracking-wider text-slate-200">
                   騎士造型
                 </h2>
                 <span className="text-xs text-slate-400 tabular-nums">
-                  已解鎖 {saveData.unlockedSkins.length} / 2
+                  已解鎖 {saveData.unlockedSkins.length} / {SKIN_ORDER.length}
                 </span>
               </div>
 
-              <button
-                type="button"
-                onClick={() => onUnlockOrEquipSkin('moonlight_knight')}
-                className={`w-full p-3.5 rounded-xl border text-left transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                  isMoonlightEquipped
-                    ? 'border-sky-400/75 bg-sky-950/45 shadow-[0_0_20px_rgba(56,189,248,0.16)]'
-                    : 'border-slate-500/25 bg-slate-900/55 hover:border-slate-400/50 hover:bg-slate-900/75'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-slate-100 truncate">
-                      月光騎士（Moonlight Knight）
-                    </div>
-                    <div className="mt-1 text-xs text-slate-400">
-                      象牙白絨毛 · 女武神銀翼冠 · 深紫短披風
-                    </div>
-                  </div>
-                  <span
-                    className={`shrink-0 text-xs font-medium whitespace-nowrap flex items-center gap-1 ${
-                      isMoonlightEquipped ? 'text-sky-300' : 'text-slate-300'
+              {SKIN_ORDER.map((skinId) => {
+                const skinCfg = SKIN_CONFIGS[skinId];
+                const skinMeta = SKIN_DESCRIPTIONS[skinId];
+                const price = SKIN_PRICES[skinId];
+                const isUnlocked = saveData.unlockedSkins.includes(skinId);
+                const isEquipped = saveData.equippedSkin === skinId;
+                const canAfford = saveData.shards >= price;
+
+                return (
+                  <button
+                    key={skinId}
+                    type="button"
+                    onClick={() => onUnlockOrEquipSkin(skinId)}
+                    style={
+                      isEquipped
+                        ? {
+                            borderColor: skinMeta.accent,
+                            boxShadow: `0 0 18px ${skinMeta.accent}2b`,
+                          }
+                        : undefined
+                    }
+                    className={`w-full p-2.5 rounded-xl border text-left transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                      isEquipped
+                        ? 'bg-slate-900/85'
+                        : isUnlocked
+                          ? 'border-slate-500/25 bg-slate-900/55 hover:border-slate-400/60 hover:bg-slate-900/80'
+                          : canAfford
+                            ? 'border-sky-400/50 bg-slate-900/65 hover:border-sky-300/80 hover:bg-slate-900/85'
+                            : 'border-slate-700/60 bg-slate-900/45 opacity-85 hover:border-slate-600'
                     }`}
                   >
-                    {isMoonlightEquipped && <Check className="w-3.5 h-3.5" aria-hidden="true" />}
-                    {isMoonlightEquipped ? '已擁有 / 穿戴中' : '已擁有 · 點擊穿戴'}
-                  </span>
-                </div>
-              </button>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="inline-block w-2 h-2 rounded-full shrink-0"
+                            style={{
+                              backgroundColor: skinMeta.accent,
+                              boxShadow: `0 0 8px ${skinMeta.accent}`,
+                            }}
+                            aria-hidden="true"
+                          />
+                          <span className="text-xs sm:text-sm font-semibold text-slate-100 truncate">
+                            {skinCfg.name}（{skinMeta.subtitle}）
+                          </span>
+                        </div>
+                        <div className="mt-1 text-[11px] text-slate-400 truncate">
+                          {skinMeta.summary}
+                        </div>
+                      </div>
 
-              <button
-                type="button"
-                onClick={() => onUnlockOrEquipSkin('shadow_assassin')}
-                className={`w-full p-3.5 rounded-xl border text-left transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
-                  isShadowEquipped
-                    ? 'border-amber-400/80 bg-amber-950/35 shadow-[0_0_20px_rgba(250,204,21,0.16)]'
-                    : isShadowUnlocked
-                      ? 'border-slate-500/25 bg-slate-900/55 hover:border-amber-400/50 hover:bg-slate-900/75'
-                      : canAffordShadow
-                        ? 'border-sky-400/55 bg-slate-900/65 hover:border-amber-300/75 hover:bg-slate-900/85'
-                        : 'border-slate-700/60 bg-slate-900/45 hover:border-slate-600'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-slate-100 truncate">
-                      暗影黑兔（Shadow Assassin）
+                      {isEquipped ? (
+                        <span
+                          className="shrink-0 px-2.5 py-1 rounded-lg border text-[11px] font-semibold whitespace-nowrap flex items-center gap-1"
+                          style={{
+                            color: skinMeta.accent,
+                            borderColor: `${skinMeta.accent}80`,
+                            backgroundColor: `${skinMeta.accent}1f`,
+                          }}
+                        >
+                          <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>穿戴中</span>
+                        </span>
+                      ) : isUnlocked ? (
+                        <span className="shrink-0 px-2.5 py-1 rounded-lg border border-slate-400/35 bg-slate-800/75 text-[11px] font-medium text-slate-100 whitespace-nowrap">
+                          點擊穿戴
+                        </span>
+                      ) : (
+                        <span
+                          className={`shrink-0 px-2.5 py-1 rounded-lg border text-[11px] font-semibold tabular-nums whitespace-nowrap flex items-center gap-1 ${
+                            canAfford
+                              ? 'border-sky-400/70 bg-sky-500/20 text-sky-100'
+                              : 'border-slate-700 bg-slate-900/70 text-slate-400'
+                          }`}
+                        >
+                          <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          <span>💎 {price} 解鎖</span>
+                        </span>
+                      )}
                     </div>
-                    <div className="mt-1 text-xs text-slate-400">
-                      深炭黑絨毛 · 緋紅雙瞳 · 暗金十字半盔
-                    </div>
-                  </div>
-                  {isShadowUnlocked ? (
-                    <span
-                      className={`shrink-0 text-xs font-medium whitespace-nowrap flex items-center gap-1 ${
-                        isShadowEquipped ? 'text-amber-300' : 'text-slate-200'
-                      }`}
-                    >
-                      {isShadowEquipped && <Check className="w-3.5 h-3.5" aria-hidden="true" />}
-                      {isShadowEquipped ? '已擁有 / 穿戴中' : '點擊穿戴'}
-                    </span>
-                  ) : (
-                    <span
-                      className={`shrink-0 text-xs font-semibold tabular-nums whitespace-nowrap flex items-center gap-1 ${
-                        canAffordShadow ? 'text-sky-300' : 'text-slate-400'
-                      }`}
-                    >
-                      <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                      💎 {shadowPrice} 碎片解鎖
-                    </span>
-                  )}
-                </div>
-                {!isShadowUnlocked && !canAffordShadow && (
-                  <p className="mt-2 text-[11px] text-rose-300/85 tabular-nums">
-                    微光碎片不足，擊敗迷霧怪物可再收集 {shadowPrice - saveData.shards} 顆
-                  </p>
-                )}
-              </button>
+                    {!isUnlocked && !canAfford && (
+                      <p className="mt-1.5 text-[11px] text-rose-300/85 tabular-nums">
+                        微光碎片不足，還差 {price - saveData.shards} 顆
+                      </p>
+                    )}
+                  </button>
+                );
+              })}
             </section>
 
             {/* 武器庫：五把武器解鎖、裝備與即時 3D 預覽 */}
@@ -397,6 +472,151 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                 <span>返回篝火</span>
               </button>
             </div>
+        </aside>
+      )}
+
+      {/* 右側可捲動「月光鍛造台」面板 */}
+      {mode === 'forge' && (
+        <aside
+          aria-label="月光鍛造台面板"
+          className="pointer-events-auto fixed right-4 top-[56px] bottom-4 z-20 w-[308px] sm:w-[320px] overflow-y-auto overscroll-contain p-3.5 rounded-2xl border border-[#cfa95a]/45 bg-slate-950/78 backdrop-blur-xl shadow-[0_20px_50px_rgba(0,0,0,0.72)] flex flex-col gap-3 transition-all duration-300"
+        >
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#cfa95a]/25">
+            <h2 className="text-sm font-bold tracking-wider text-[#f3d999]">
+              ⚒️ 月光鍛造台
+            </h2>
+            <span className="text-[11px] font-medium text-amber-200/75">
+              永久屬性強化
+            </span>
+          </div>
+
+          {/* 區塊一：生命上限強化卡 */}
+          <section className="rounded-xl border border-rose-400/35 bg-slate-900/75 p-3 flex items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <div className="text-xs sm:text-sm font-semibold text-rose-100 truncate">
+                ❤️ 月光生命祝福（Lv.{hpLevel}/{MAX_UPGRADE_LEVEL}）
+              </div>
+              <div className="mt-1 text-[11px] font-medium text-slate-300 tabular-nums">
+                {isHpMaxed ? (
+                  <span className="text-emerald-300">最大生命值 {currentMaxHp} HP（已達上限）</span>
+                ) : (
+                  <span>
+                    血量上限 <strong className="text-slate-100">{currentMaxHp}</strong> →{' '}
+                    <strong className="text-emerald-300">{nextMaxHp}</strong>
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {isHpMaxed ? (
+              <span className="shrink-0 px-2.5 py-1.5 rounded-lg border border-amber-400/55 bg-amber-500/15 text-[11px] font-bold text-amber-300 whitespace-nowrap">
+                MAX
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={!canAffordHp}
+                onClick={() => onUpgradeMaxHp?.()}
+                className={`shrink-0 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold tabular-nums whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                  canAffordHp
+                    ? 'border-amber-300/75 bg-amber-500/20 text-amber-100 hover:bg-amber-500/35 active:scale-95 cursor-pointer'
+                    : 'border-slate-700 bg-slate-900/75 text-slate-500 cursor-not-allowed'
+                }`}
+              >
+                💎 {hpUpgradeCost} 強化
+              </button>
+            )}
+          </section>
+
+          {/* 區塊二：五把武器鍛造列表 */}
+          <section className="flex flex-col gap-2">
+            <div className="flex items-baseline justify-between">
+              <h3 className="text-xs font-semibold tracking-wider text-slate-200">
+                武器鍛造強化
+              </h3>
+              <span className="text-[11px] text-slate-400">每級 +15% 傷害</span>
+            </div>
+
+            {WEAPON_LIST.map((weapon) => {
+              const isUnlocked = saveData.unlockedWeapons.includes(weapon.id);
+              const lv = saveData.weaponLevels[weapon.id] || 0;
+              const isMaxed = lv >= MAX_UPGRADE_LEVEL;
+              const cost = getWeaponUpgradeCost(lv);
+              const canAfford = isUnlocked && !isMaxed && saveData.shards >= cost;
+              const accentHex = toHexColor(weapon.themeColor);
+
+              return (
+                <div
+                  key={`forge-${weapon.id}`}
+                  className={`rounded-xl border p-2.5 flex items-center justify-between gap-2 transition-all duration-150 ${
+                    isUnlocked
+                      ? 'border-slate-500/30 bg-slate-900/65'
+                      : 'border-slate-700/60 bg-slate-900/40 opacity-80'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="inline-block w-2 h-2 rounded-full shrink-0"
+                        style={{
+                          backgroundColor: accentHex,
+                          boxShadow: `0 0 8px ${accentHex}`,
+                        }}
+                        aria-hidden="true"
+                      />
+                      <span className="text-xs sm:text-sm font-semibold text-slate-100 truncate">
+                        {weapon.name}
+                      </span>
+                      <span
+                        className="shrink-0 text-[11px] font-bold tabular-nums px-1.5 py-0.5 rounded bg-slate-800/90"
+                        style={{ color: accentHex }}
+                      >
+                        +{lv}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-[11px] text-slate-300 tabular-nums">
+                      攻擊加成 <span className="text-amber-200 font-semibold">+{lv * 15}%</span>
+                    </div>
+                  </div>
+
+                  {!isUnlocked ? (
+                    <span className="shrink-0 text-[11px] font-medium text-slate-400 whitespace-nowrap">
+                      需先於衣櫃解鎖
+                    </span>
+                  ) : isMaxed ? (
+                    <span className="shrink-0 px-2.5 py-1.5 rounded-lg border border-amber-400/55 bg-amber-500/15 text-[11px] font-bold text-amber-300 whitespace-nowrap">
+                      MAX
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!canAfford}
+                      onClick={() => onUpgradeWeapon?.(weapon.id)}
+                      className={`shrink-0 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold tabular-nums whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                        canAfford
+                          ? 'border-sky-400/70 bg-sky-500/20 text-sky-100 hover:bg-sky-500/35 active:scale-95 cursor-pointer'
+                          : 'border-slate-700 bg-slate-900/75 text-slate-500 cursor-not-allowed'
+                      }`}
+                    >
+                      💎 {cost} 鍛造
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </section>
+
+          {/* 底部返回篝火按鈕 */}
+          <div className="pt-2 border-t border-slate-400/15 mt-auto">
+            <button
+              type="button"
+              onClick={() => onChangeMode('menu')}
+              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-400/25 bg-slate-900/70 text-slate-200 hover:border-slate-300/50 hover:bg-slate-800/80 active:scale-[0.98] transition-all duration-150 text-xs sm:text-sm font-medium flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            >
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+              <span>返回篝火</span>
+            </button>
+          </div>
         </aside>
       )}
 

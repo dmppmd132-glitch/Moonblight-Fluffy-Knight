@@ -19,8 +19,9 @@ import {
 } from './game/enemies';
 import { MAP_CONFIGS, type MapId } from './game/maps';
 import { createPlayer, type PlayerController, type SkinId, type WeaponType } from './game/player';
+import { SKIN_CONFIGS } from './game/rabbitModel';
 import { WEAPON_CONFIGS } from './game/weapons';
-import { saveManager, SKIN_PRICES } from './game/saveData';
+import { saveManager, SKIN_ORDER, SKIN_PRICES } from './game/saveData';
 import { soundManager } from './game/sound';
 import { createWorld, type WorldController } from './game/world';
 import './index.css';
@@ -103,6 +104,7 @@ const container = document.getElementById('game-container') as HTMLElement;
 const renderer = new THREE.WebGLRenderer({
   antialias: !isSoftwareGl,
   powerPreference: 'high-performance',
+  logarithmicDepthBuffer: true,
 });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -882,9 +884,9 @@ const btnReturnCampfire = document.getElementById('btn-return-campfire') as HTML
 
 function syncSaveHud(): void {
   shardCountEl.textContent = String(saveData.shards);
-  const shadowUnlocked = saveData.unlockedSkins.includes('shadow_assassin');
+  const unlockedOrdered = SKIN_ORDER.filter((id) => saveData.unlockedSkins.includes(id));
 
-  if (!shadowUnlocked) {
+  if (unlockedOrdered.length <= 1) {
     btnSwitchSkin.classList.remove('shadow-mode');
     btnSwitchSkin.classList.toggle('unlock-ready', saveData.shards >= SKIN_PRICES.shadow_assassin);
     skinLabel.textContent = `解鎖暗影黑兔 (💎${SKIN_PRICES.shadow_assassin})`;
@@ -892,7 +894,7 @@ function syncSaveHud(): void {
     btnSwitchSkin.classList.remove('unlock-ready');
     const isShadow = saveData.equippedSkin === 'shadow_assassin';
     btnSwitchSkin.classList.toggle('shadow-mode', isShadow);
-    skinLabel.textContent = isShadow ? '暗影黑兔' : '月光騎士';
+    skinLabel.textContent = SKIN_CONFIGS[saveData.equippedSkin]?.name ?? '月光騎士';
   }
 }
 syncSaveHud();
@@ -903,8 +905,8 @@ btnSwitchSkin.addEventListener('pointerdown', (e) => {
   if (!combatSession) return;
   soundManager.unlock();
 
-  const shadowUnlocked = saveData.unlockedSkins.includes('shadow_assassin');
-  if (!shadowUnlocked) {
+  const unlockedOrdered = SKIN_ORDER.filter((id) => saveData.unlockedSkins.includes(id));
+  if (unlockedOrdered.length <= 1) {
     const result = saveManager.unlockAndEquipSkin('shadow_assassin');
     saveData = result.data;
     if (result.success) {
@@ -917,14 +919,14 @@ btnSwitchSkin.addEventListener('pointerdown', (e) => {
     return;
   }
 
-  const nextSkin: SkinId =
-    saveData.equippedSkin === 'moonlight_knight' ? 'shadow_assassin' : 'moonlight_knight';
+  const currentIdx = unlockedOrdered.indexOf(saveData.equippedSkin);
+  const nextSkin: SkinId = unlockedOrdered[(currentIdx + 1) % unlockedOrdered.length];
   const result = saveManager.unlockAndEquipSkin(nextSkin);
   saveData = result.data;
   combatSession.player.setSkin(saveData.equippedSkin);
-  const isShadow = saveData.equippedSkin === 'shadow_assassin';
+  const burstColor = SKIN_CONFIGS[saveData.equippedSkin]?.trimColor ?? 0x38bdf8;
   const pos = combatSession.player.mesh.position;
-  spawnBurst(pos.x, pos.y + 0.9, pos.z, isShadow ? 0xfacc15 : 0x38bdf8, 10, 3.6, 0.32);
+  spawnBurst(pos.x, pos.y + 0.9, pos.z, burstColor, 10, 3.6, 0.32);
   syncSaveHud();
 });
 
@@ -1061,6 +1063,26 @@ function renderCampfireMenu(): void {
             soundManager.playUnlockSkin();
           }
           selectedMapId = mapId;
+          syncSaveHud();
+        }
+        renderCampfireMenu();
+      },
+      onUpgradeMaxHp: () => {
+        soundManager.unlock();
+        const result = saveManager.upgradeMaxHp();
+        saveData = result.data;
+        if (result.success) {
+          soundManager.playForgeUpgrade();
+          syncSaveHud();
+        }
+        renderCampfireMenu();
+      },
+      onUpgradeWeapon: (weaponId: WeaponType) => {
+        soundManager.unlock();
+        const result = saveManager.upgradeWeapon(weaponId);
+        saveData = result.data;
+        if (result.success) {
+          soundManager.playForgeUpgrade();
           syncSaveHud();
         }
         renderCampfireMenu();
@@ -1217,6 +1239,10 @@ function enterCombatPhase(): void {
 
   selectedWeapon = saveData.equippedWeapon;
   player.setWeapon(selectedWeapon);
+  player.applyUpgrades(
+    saveManager.getMaxHp(saveData),
+    saveManager.getWeaponDamageMultiplier(saveData, saveData.equippedWeapon)
+  );
   setWeaponType(selectedWeapon);
 
   const pathSpawnPoints: Array<[number, number]> = [

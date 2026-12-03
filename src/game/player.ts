@@ -80,6 +80,8 @@ export interface PlayerController {
   getCurrentWeapon: () => WeaponId;
   /** 即時切換角色外觀造型（月光騎士／暗影黑兔） */
   setSkin: (skinId: SkinId) => void;
+  /** 套用月光鍛造台強化後的最大生命值（並補滿當前生命）與武器傷害倍率 */
+  applyUpgrades: (upgradedMaxHp: number, damageMultiplier: number) => void;
   /** 受到傷害並觸發無敵保護與擊退 */
   takeDamage: (amount: number, attackerPos?: THREE.Vector3) => boolean;
   /** 使用月光治療藥水恢復生命值 */
@@ -600,9 +602,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     dodgeDirZ: -1,
     invulnTimer: 0,
 
-    // 生命值、受傷無敵與治療藥水狀態
+    // 生命值、受傷無敵、治療藥水與鍛造強化倍率狀態
     maxHp: 100,
     hp: 100,
+    damageMultiplier: 1.0,
     hurtInvulnTimer: 0,
     potions: 3,
 
@@ -633,6 +636,19 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   function allocAttackId(): number {
     nextAttackId += 1;
     return nextAttackId;
+  }
+
+  function scaleDamage(baseDamage: number): number {
+    if (baseDamage <= 0) return 0;
+    return Math.ceil(baseDamage * state.damageMultiplier);
+  }
+
+  function applyUpgrades(upgradedMaxHp: number, damageMultiplier: number): void {
+    const safeMaxHp = Number.isFinite(upgradedMaxHp) ? Math.max(1, Math.round(upgradedMaxHp)) : 100;
+    const safeMultiplier = Number.isFinite(damageMultiplier) ? Math.max(0.1, damageMultiplier) : 1.0;
+    state.maxHp = safeMaxHp;
+    state.hp = safeMaxHp;
+    state.damageMultiplier = safeMultiplier;
   }
 
   function healRabbit(amount: number, hitX?: number, hitZ?: number): void {
@@ -741,6 +757,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     scene.add(group);
 
     const attackId = allocAttackId();
+    const scaledDamage = scaleDamage(damage);
     const proj: ActiveProjectile = {
       kind: 'magic_orb',
       mesh: group,
@@ -752,7 +769,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       speed,
       life: 1.8,
       maxLife: 1.8,
-      damage,
+      damage: scaledDamage,
       radius: 0.48,
       piercing: false,
       homing: true,
@@ -764,7 +781,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         active: true,
         comboStep: 1,
         attackId,
-        damage,
+        damage: scaledDamage,
         origin: new THREE.Vector3().copy(startPos),
         forward: new THREE.Vector3(dirX, 0, dirZ),
         bladeBase: new THREE.Vector3().copy(startPos),
@@ -832,7 +849,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     const range = opts?.range ?? 14.5;
     const maxLife = range / speed;
     const attackId = allocAttackId();
-    const damage = opts?.damage ?? 26;
+    const damage = scaleDamage(opts?.damage ?? 26);
     const piercing = opts?.piercing ?? false;
     const homing = opts?.homing ?? false;
     const radius = opts?.radius ?? 0.4;
@@ -963,7 +980,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     const speed = opts?.speed ?? 18.0;
     const maxLife = opts?.life ?? 0.9;
     const attackId = allocAttackId();
-    const damage = opts?.damage ?? 85;
+    const damage = scaleDamage(opts?.damage ?? 85);
     const rightX = dirZ;
     const rightZ = -dirX;
     const halfW = 1.4 * baseScale;
@@ -1178,6 +1195,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
     const origin = new THREE.Vector3(startX, startY, startZ);
     const tip = new THREE.Vector3(startX + dirX * length, startY, startZ + dirZ * length);
+    const scaledDamagePerTick = scaleDamage(damagePerTick);
     const beam: BeamZone = {
       kind,
       mesh: group,
@@ -1191,12 +1209,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       elapsed: 0,
       duration,
       tickTimer: 0,
-      damagePerTick,
+      damagePerTick: scaledDamagePerTick,
       hitbox: {
         active: true,
         comboStep: 3,
         attackId: allocAttackId(),
-        damage: damagePerTick,
+        damage: scaledDamagePerTick,
         origin: origin.clone(),
         forward: new THREE.Vector3(dirX, 0, dirZ),
         bladeBase: origin.clone(),
@@ -1277,7 +1295,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       active: true,
       comboStep,
       attackId,
-      damage,
+      damage: scaleDamage(damage),
       origin: new THREE.Vector3(x, y, z),
       forward: new THREE.Vector3(0, 0, 1),
       bladeBase: new THREE.Vector3(x, y, z),
@@ -3866,7 +3884,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       hitboxCache.active = isMeleeActive && state.actionMode === 'light';
       hitboxCache.comboStep = state.lightStep;
       hitboxCache.attackId = state.attackId;
-      hitboxCache.damage = state.currentDamage;
+      hitboxCache.damage = scaleDamage(state.currentDamage);
       hitboxCache.reach = state.currentReach;
       hitboxCache.radius = state.currentRadius;
       hitboxCache.isRadial = state.currentIsRadial;
@@ -3892,7 +3910,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       hitboxCache.active = isMeleeActive;
       hitboxCache.comboStep = state.actionMode === 'heavy' ? 3 : state.lightStep;
       hitboxCache.attackId = state.attackId;
-      hitboxCache.damage = state.currentDamage;
+      hitboxCache.damage = scaleDamage(state.currentDamage);
       hitboxCache.reach = state.currentReach;
       hitboxCache.radius = state.currentRadius;
       hitboxCache.isRadial = state.currentIsRadial;
@@ -3923,7 +3941,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     hitboxCache.active = isMeleeActive;
     hitboxCache.comboStep = state.actionMode === 'heavy' ? 3 : state.lightStep;
     hitboxCache.attackId = state.attackId;
-    hitboxCache.damage = state.currentDamage;
+    hitboxCache.damage = scaleDamage(state.currentDamage);
     hitboxCache.reach = state.currentReach;
     hitboxCache.radius = state.currentRadius;
     hitboxCache.isRadial = state.currentIsRadial;
@@ -4019,6 +4037,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     setWeapon,
     getCurrentWeapon,
     setSkin: (skinId: SkinId) => applySkin(skinId),
+    applyUpgrades,
     takeDamage,
     usePotion,
     heal,

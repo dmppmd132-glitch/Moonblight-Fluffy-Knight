@@ -939,6 +939,97 @@ class SoundManager {
       burstSrc.stop(now + 0.3);
     }
   }
+
+  /**
+   * 月光鍛造打鐵音效：模擬鐵鎚敲擊月光鐵砧的清脆金屬共鳴聲
+   * 結合 1320Hz ＋ 2640Hz 高頻金屬三角波泛音與短促清亮回響，持續約 0.35 秒
+   */
+  public playForgeUpgrade(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+    const totalDuration = 0.35;
+
+    // 1. 鐵鎚敲擊鐵砧瞬間衝擊（短促低中頻敲擊感 + 金屬火花噪音）
+    const strikeOsc = ctx.createOscillator();
+    const strikeGain = ctx.createGain();
+    strikeOsc.type = 'sine';
+    strikeOsc.frequency.setValueAtTime(290, now);
+    strikeOsc.frequency.exponentialRampToValueAtTime(92, now + 0.055);
+
+    strikeGain.gain.setValueAtTime(0.001, now);
+    strikeGain.gain.linearRampToValueAtTime(0.28, now + 0.004);
+    strikeGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.07);
+
+    strikeOsc.connect(strikeGain).connect(out);
+    strikeOsc.start(now);
+    strikeOsc.stop(now + 0.075);
+
+    if (this.noiseBuffer) {
+      const sparkSrc = ctx.createBufferSource();
+      sparkSrc.buffer = this.noiseBuffer;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(3.2, now);
+      bp.frequency.setValueAtTime(3200, now);
+      bp.frequency.exponentialRampToValueAtTime(1100, now + 0.045);
+
+      const sparkGain = ctx.createGain();
+      sparkGain.gain.setValueAtTime(0.001, now);
+      sparkGain.gain.linearRampToValueAtTime(0.22, now + 0.003);
+      sparkGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.048);
+
+      sparkSrc.connect(bp).connect(sparkGain).connect(out);
+      sparkSrc.start(now);
+      sparkSrc.stop(now + 0.055);
+    }
+
+    // 2. 高頻金屬三角波 1320Hz ＋ 2640Hz 泛音主共鳴
+    const harmonics: Array<{ freq: number; peak: number; dur: number }> = [
+      { freq: 1320, peak: 0.22, dur: totalDuration },
+      { freq: 2640, peak: 0.14, dur: 0.27 },
+    ];
+
+    for (let i = 0; i < harmonics.length; i++) {
+      const h = harmonics[i];
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(h.freq, now);
+      osc.frequency.exponentialRampToValueAtTime(h.freq * 0.992, now + h.dur);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(h.peak, now + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0007, now + h.dur);
+
+      osc.connect(gain).connect(out);
+      osc.start(now);
+      osc.stop(now + h.dur + 0.01);
+    }
+
+    // 3. 短促清亮回響餘韻（延遲 65ms 重現輕脆泛音）
+    const echoTime = now + 0.065;
+    const echoDur = totalDuration - 0.065;
+    const echoFreqs = [1320, 2640];
+    for (let i = 0; i < echoFreqs.length; i++) {
+      const echoOsc = ctx.createOscillator();
+      const echoGain = ctx.createGain();
+
+      echoOsc.type = 'triangle';
+      echoOsc.frequency.setValueAtTime(echoFreqs[i], echoTime);
+
+      echoGain.gain.setValueAtTime(0.001, echoTime);
+      echoGain.gain.linearRampToValueAtTime(i === 0 ? 0.075 : 0.048, echoTime + 0.008);
+      echoGain.gain.exponentialRampToValueAtTime(0.0006, echoTime + echoDur);
+
+      echoOsc.connect(echoGain).connect(out);
+      echoOsc.start(echoTime);
+      echoOsc.stop(echoTime + echoDur + 0.01);
+    }
+  }
 }
 
 export const soundManager = new SoundManager();
