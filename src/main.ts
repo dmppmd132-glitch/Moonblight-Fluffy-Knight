@@ -1017,7 +1017,13 @@ function renderCampfireMenu(): void {
       onChangeMode: (nextMode: CampfireMenuMode) => {
         soundManager.unlock();
         menuMode = nextMode;
-        campfire?.setCameraMode(nextMode === 'wardrobe' ? 'wardrobe' : 'menu');
+        if (nextMode === 'wardrobe') {
+          campfire?.setCameraMode('wardrobe');
+        } else if (nextMode === 'forge') {
+          campfire?.setCameraMode('forge');
+        } else {
+          campfire?.setCameraMode('main');
+        }
         renderCampfireMenu();
       },
       onUnlockOrEquipSkin: (skinId: SkinId) => {

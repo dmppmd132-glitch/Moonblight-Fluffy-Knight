@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { alignLimbCylinder, buildRabbitModel, type SkinId, type WeaponType } from './rabbitModel';
 import { soundManager } from './sound';
 
-export type CampfireCameraMode = 'menu' | 'wardrobe';
-export type CampfireInteractType = 'rabbit' | 'lantern' | 'fire' | 'mushroom';
+export type CampfireCameraMode = 'menu' | 'main' | 'wardrobe' | 'forge';
+export type CampfireInteractType = 'rabbit' | 'lantern' | 'fire' | 'mushroom' | 'anvil';
 
 export interface CampfireSceneOptions {
   /** 初始套用的角色造型（預設 'moonlight_knight'） */
@@ -19,7 +19,7 @@ export interface CampfireSceneOptions {
 export interface CampfireSceneController {
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
-  /** 切換雙模式鏡頭：'menu'（主選單庇護所全景）或 'wardrobe'（衣櫃正面特寫） */
+  /** 切換多模式鏡頭：'menu'/'main'（主選單庇護所全景）、'wardrobe'（衣櫃正面特寫）或 'forge'（月光鍛造特寫） */
   setCameraMode: (mode: CampfireCameraMode) => void;
   /** 即時切換兔子造型 */
   setSkin: (skinId: SkinId) => void;
@@ -318,6 +318,61 @@ function createGlowParticleTexture(innerCss: string, midCss: string): THREE.Canv
   grad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * 生成月光鐵砧頂面發光符文陣紋理
+ */
+function createAnvilRuneTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.clearRect(0, 0, size, size);
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+
+  // 外圈發光線條
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.92)';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(20, 44, size - 40, size - 88);
+
+  // 中央雙圓符文環
+  ctx.beginPath();
+  ctx.arc(cx, cy, 52, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(125, 211, 252, 0.95)';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, 34, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(250, 204, 21, 0.78)';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  // 月牙與十字星芒符號
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 42);
+  ctx.lineTo(cx, cy + 42);
+  ctx.moveTo(cx - 42, cy);
+  ctx.lineTo(cx + 42, cy);
+  ctx.strokeStyle = 'rgba(224, 242, 254, 0.95)';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2 + Math.PI / 4;
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(a) * 66, cy + Math.sin(a) * 38, 5, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(103, 232, 249, 0.95)';
+    ctx.fill();
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -1258,9 +1313,9 @@ export function createCampfireScene(
 
   buildSupplyCrate(-2.12, -0.18, 0.35, 1.0);
   buildSupplyCrate(0.68, -0.82, -0.28, 0.88);
-  buildSupplyCrate(2.96, 0.14, 0.52, 0.92);
+  buildSupplyCrate(3.72, 0.42, 0.52, 0.92);
 
-  // 5c. 深軍綠色三角帆布小帳篷（兔子後方右側）
+  // 5c. 深軍綠色三角帆布小帳篷（兔子後方偏右深處，為月光鍛造區預留空間）
   const tentTex = trackTex(createTentCanvasTexture());
   const tentCanvasMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -1278,8 +1333,8 @@ export function createCampfireScene(
   );
 
   const tentGroup = addObj(new THREE.Group());
-  tentGroup.position.set(2.42, 0, -0.95);
-  tentGroup.rotation.y = -0.68;
+  tentGroup.position.set(3.78, 0, -1.68);
+  tentGroup.rotation.y = -0.78;
 
   const tentW = 1.62;
   const tentH = 1.32;
@@ -1685,7 +1740,402 @@ export function createCampfireScene(
   syncLeaningWeapon(currentWeapon);
 
   // =========================================================================
-  // 8. 雙模式平滑鏡頭運鏡（主選單庇護所全景 vs 衣櫃正面特寫）
+  // 7.5 月光鍛造區（石砌底座、發光月光鐵砧、懸浮火花粒子與木製武器展示架）
+  // =========================================================================
+  const forgeGroup = addObj(new THREE.Group());
+  forgeGroup.position.set(2.82, 0, -0.55);
+  forgeGroup.rotation.y = -0.52;
+
+  const anvilStoneMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x333c4a,
+      roughness: 0.9,
+      metalness: 0.08,
+    })
+  );
+  const anvilMetalMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x263449,
+      roughness: 0.28,
+      metalness: 0.88,
+      emissive: 0x082f49,
+      emissiveIntensity: 0.35,
+    })
+  );
+  const anvilDarkBaseMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x161e2c,
+      roughness: 0.44,
+      metalness: 0.82,
+    })
+  );
+  const anvilRuneTrimMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x7dd3fc,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 2.2,
+      roughness: 0.16,
+      metalness: 0.15,
+    })
+  );
+  const anvilRuneTex = trackTex(createAnvilRuneTexture());
+  const anvilRuneTopMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: anvilRuneTex,
+      emissiveMap: anvilRuneTex,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 2.35,
+      transparent: true,
+      roughness: 0.2,
+      metalness: 0.1,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    })
+  );
+  const forgeFloorRingMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0284c7,
+      emissiveIntensity: 1.35,
+      transparent: true,
+      opacity: 0.72,
+      roughness: 0.3,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    })
+  );
+
+  // 1) 石砌底座（雙層八角岩座 + 錯開高度的發光地面符文環，避免 Z-fighting）
+  const forgePedestal = new THREE.Group();
+  forgePedestal.position.set(0.18, 0, 0.14);
+  forgeGroup.add(forgePedestal);
+
+  const floorRuneRing = new THREE.Mesh(
+    trackGeo(new THREE.RingGeometry(0.68, 0.76, 24)),
+    forgeFloorRingMat
+  );
+  floorRuneRing.rotation.x = -Math.PI / 2;
+  floorRuneRing.position.y = 0.025;
+  forgePedestal.add(floorRuneRing);
+
+  const stoneBaseLower = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.6, 0.66, 0.12, 8)),
+    anvilStoneMat
+  );
+  stoneBaseLower.position.y = 0.06;
+  stoneBaseLower.castShadow = true;
+  stoneBaseLower.receiveShadow = true;
+  forgePedestal.add(stoneBaseLower);
+
+  const stoneBaseUpper = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.45, 0.54, 0.24, 8)),
+    anvilStoneMat
+  );
+  stoneBaseUpper.position.y = 0.24;
+  stoneBaseUpper.castShadow = true;
+  stoneBaseUpper.receiveShadow = true;
+  forgePedestal.add(stoneBaseUpper);
+
+  // 2) 發光月光鐵砧（可點擊互動）
+  const anvilPivot = new THREE.Group();
+  anvilPivot.position.set(0, 0.36, 0);
+  forgePedestal.add(anvilPivot);
+
+  const anvilMeshGroup = new THREE.Group();
+  anvilMeshGroup.userData.interactType = 'anvil' satisfies CampfireInteractType;
+  anvilPivot.add(anvilMeshGroup);
+
+  const anvilHitProxy = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.68, 8, 8)),
+    hitProxyMat
+  );
+  anvilHitProxy.position.set(0, 0.26, 0);
+  anvilMeshGroup.add(anvilHitProxy);
+
+  const anvilFoot = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.48, 0.09, 0.3)),
+    anvilDarkBaseMat
+  );
+  anvilFoot.position.y = 0.045;
+  anvilFoot.castShadow = true;
+  anvilFoot.receiveShadow = true;
+  anvilMeshGroup.add(anvilFoot);
+
+  const anvilWaist = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.13, 0.19, 0.2, 6)),
+    anvilDarkBaseMat
+  );
+  anvilWaist.scale.set(1.45, 1, 0.85);
+  anvilWaist.position.y = 0.19;
+  anvilWaist.castShadow = true;
+  anvilMeshGroup.add(anvilWaist);
+
+  // 經典雙角鐵砧主體（斜角塊體 + 左尖角 + 右方尾）
+  const anvilBodyShape = new THREE.Shape();
+  anvilBodyShape.moveTo(-0.26, 0);
+  anvilBodyShape.lineTo(0.24, 0);
+  anvilBodyShape.lineTo(0.32, 0.16);
+  anvilBodyShape.lineTo(-0.24, 0.16);
+  anvilBodyShape.closePath();
+
+  const anvilBodyGeo = trackGeo(
+    new THREE.ExtrudeGeometry(anvilBodyShape, {
+      depth: 0.25,
+      bevelEnabled: true,
+      bevelThickness: 0.015,
+      bevelSize: 0.015,
+      bevelSegments: 2,
+    })
+  );
+  anvilBodyGeo.translate(0, 0, -0.125);
+
+  const anvilBody = new THREE.Mesh(anvilBodyGeo, anvilMetalMat);
+  anvilBody.position.y = 0.28;
+  anvilBody.castShadow = true;
+  anvilBody.receiveShadow = true;
+  anvilMeshGroup.add(anvilBody);
+
+  // 左側尖錐角
+  const anvilHorn = new THREE.Mesh(
+    trackGeo(new THREE.ConeGeometry(0.088, 0.32, 10)),
+    anvilMetalMat
+  );
+  anvilHorn.rotation.z = Math.PI * 0.5;
+  anvilHorn.position.set(-0.39, 0.37, 0);
+  anvilHorn.castShadow = true;
+  anvilMeshGroup.add(anvilHorn);
+
+  // 右側方尾延伸台
+  const anvilHeel = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.18, 0.1, 0.22)),
+    anvilMetalMat
+  );
+  anvilHeel.position.set(0.35, 0.4, 0);
+  anvilHeel.castShadow = true;
+  anvilMeshGroup.add(anvilHeel);
+
+  // 頂面月光符文發光板與青藍色發光邊條
+  const anvilRunePlate = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(0.52, 0.24)),
+    anvilRuneTopMat
+  );
+  anvilRunePlate.rotation.x = -Math.PI / 2;
+  anvilRunePlate.position.set(0.03, 0.468, 0);
+  anvilMeshGroup.add(anvilRunePlate);
+
+  const anvilEdgeGlowF = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.54, 0.018, 0.02)),
+    anvilRuneTrimMat
+  );
+  anvilEdgeGlowF.position.set(0.03, 0.452, 0.132);
+  anvilMeshGroup.add(anvilEdgeGlowF);
+
+  const anvilEdgeGlowB = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.54, 0.018, 0.02)),
+    anvilRuneTrimMat
+  );
+  anvilEdgeGlowB.position.set(0.03, 0.452, -0.132);
+  anvilMeshGroup.add(anvilEdgeGlowB);
+
+  const anvilLight = new THREE.PointLight(0x38bdf8, 1.65, 4.4, 1.55);
+  anvilLight.position.set(0, 0.72, 0.08);
+  forgePedestal.add(anvilLight);
+  extraLights.push(anvilLight);
+
+  // 3) 鐵砧上方懸浮鍛造光塵／火花小粒子（Mesh）
+  interface ForgeSparkMote {
+    mesh: THREE.Mesh;
+    baseX: number;
+    baseY: number;
+    baseZ: number;
+    speed: number;
+    phase: number;
+    orbitRadius: number;
+  }
+
+  const forgeSparkCyanMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0x67e8f9,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  const forgeSparkGoldMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  const forgeSparkGeo = trackGeo(new THREE.OctahedronGeometry(0.024, 0));
+  const forgeSparkMotes: ForgeSparkMote[] = [];
+
+  for (let i = 0; i < 12; i++) {
+    const isGold = i % 3 === 1;
+    const moteMesh = new THREE.Mesh(
+      forgeSparkGeo,
+      isGold ? forgeSparkGoldMat : forgeSparkCyanMat
+    );
+    moteMesh.raycast = () => {};
+    const ang = (i / 12) * Math.PI * 2;
+    const rad = 0.12 + (i % 3) * 0.11;
+    const bx = Math.cos(ang) * rad;
+    const bz = Math.sin(ang) * rad * 0.65;
+    const by = 0.62 + (i % 4) * 0.13;
+    moteMesh.position.set(bx, by, bz);
+    moteMesh.scale.setScalar(0.75 + (i % 3) * 0.25);
+    forgePedestal.add(moteMesh);
+    forgeSparkMotes.push({
+      mesh: moteMesh,
+      baseX: bx,
+      baseY: by,
+      baseZ: bz,
+      speed: 1.5 + (i % 4) * 0.45,
+      phase: i * 0.85,
+      orbitRadius: 0.04 + (i % 3) * 0.02,
+    });
+  }
+
+  // 4) 深色木製武器展示架（斜靠純幾何大劍與法杖作為背景點綴）
+  const weaponRackGroup = new THREE.Group();
+  weaponRackGroup.position.set(-0.78, 0, -0.32);
+  weaponRackGroup.rotation.y = 0.34;
+  forgeGroup.add(weaponRackGroup);
+
+  const rackFootGeo = trackGeo(new THREE.BoxGeometry(0.09, 0.06, 0.42));
+  const rackPostGeo = trackGeo(new THREE.BoxGeometry(0.072, 1.18, 0.072));
+  const rackBracketGeo = trackGeo(new THREE.BoxGeometry(0.088, 0.09, 0.088));
+  for (let side = -1; side <= 1; side += 2) {
+    const sx = side * 0.46;
+    const foot = new THREE.Mesh(rackFootGeo, crateFrameMat);
+    foot.position.set(sx, 0.03, 0);
+    foot.castShadow = true;
+    foot.receiveShadow = true;
+    weaponRackGroup.add(foot);
+
+    const post = new THREE.Mesh(rackPostGeo, cratePlankMat);
+    post.position.set(sx, 0.62, -0.05);
+    post.castShadow = true;
+    post.receiveShadow = true;
+    weaponRackGroup.add(post);
+
+    const bracketBot = new THREE.Mesh(rackBracketGeo, ironMat);
+    bracketBot.position.set(sx, 0.26, -0.05);
+    weaponRackGroup.add(bracketBot);
+
+    const bracketTop = new THREE.Mesh(rackBracketGeo, ironMat);
+    bracketTop.position.set(sx, 0.96, -0.05);
+    weaponRackGroup.add(bracketTop);
+  }
+
+  const rackBeamLower = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.06, 0.062, 0.068)),
+    crateFrameMat
+  );
+  rackBeamLower.position.set(0, 0.26, 0.04);
+  rackBeamLower.castShadow = true;
+  weaponRackGroup.add(rackBeamLower);
+
+  const rackBeamUpper = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.06, 0.062, 0.068)),
+    crateFrameMat
+  );
+  rackBeamUpper.position.set(0, 0.96, -0.08);
+  rackBeamUpper.castShadow = true;
+  weaponRackGroup.add(rackBeamUpper);
+
+  // 架上展示大劍 1（左側：藍鋼符文大劍）
+  const rackSword1 = new THREE.Group();
+  rackSword1.position.set(-0.26, 0.04, 0.1);
+  rackSword1.rotation.set(-0.18, 0.04, -0.04);
+  const rs1Blade = new THREE.Mesh(gsBladeGeo, weaponBladeSteelMat);
+  rs1Blade.scale.set(0.84, 0.88, 0.84);
+  rs1Blade.castShadow = true;
+  rackSword1.add(rs1Blade);
+  const rs1Rune = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.022, 0.7, 0.04)),
+    anvilRuneTrimMat
+  );
+  rs1Rune.position.y = 0.56;
+  rackSword1.add(rs1Rune);
+  const rs1Guard = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.36, 0.052, 0.075)),
+    darkWeaponMetalMat
+  );
+  rs1Guard.position.y = 1.0;
+  rackSword1.add(rs1Guard);
+  const rs1Hilt = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.024, 0.028, 0.24, 8)),
+    crateFrameMat
+  );
+  rs1Hilt.position.y = 1.15;
+  rackSword1.add(rs1Hilt);
+  weaponRackGroup.add(rackSword1);
+
+  // 架上展示法杖（中央：新月寶珠法杖）
+  const rackStaff = new THREE.Group();
+  rackStaff.position.set(0.02, 0.03, 0.11);
+  rackStaff.rotation.set(-0.17, 0, 0.02);
+  const staffShaft = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.022, 0.026, 1.16, 10)),
+    crateFrameMat
+  );
+  staffShaft.position.y = 0.58;
+  staffShaft.castShadow = true;
+  rackStaff.add(staffShaft);
+  const staffCrescent = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.11, 0.018, 8, 16, Math.PI * 1.35)),
+    anvilRuneTrimMat
+  );
+  staffCrescent.position.y = 1.24;
+  staffCrescent.rotation.z = Math.PI * 0.82;
+  rackStaff.add(staffCrescent);
+  const staffOrbMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd8b4fe,
+      emissive: 0xa855f7,
+      emissiveIntensity: 2.2,
+      roughness: 0.15,
+    })
+  );
+  const staffOrb = new THREE.Mesh(
+    trackGeo(new THREE.OctahedronGeometry(0.052, 1)),
+    staffOrbMat
+  );
+  staffOrb.position.y = 1.24;
+  rackStaff.add(staffOrb);
+  weaponRackGroup.add(rackStaff);
+
+  // 架上展示短劍（右側：彎刃銀鋼劍）
+  const rackSword2 = new THREE.Group();
+  rackSword2.position.set(0.28, 0.04, 0.1);
+  rackSword2.rotation.set(-0.18, -0.05, 0.05);
+  const rs2Blade = new THREE.Mesh(twinLeanGeo, weaponBladeSteelMat);
+  rs2Blade.scale.set(1.12, 1.08, 1.12);
+  rs2Blade.castShadow = true;
+  rackSword2.add(rs2Blade);
+  const rs2Guard = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.26, 0.042, 0.06)),
+    darkWeaponMetalMat
+  );
+  rs2Guard.position.y = 0.81;
+  rackSword2.add(rs2Guard);
+  const rs2Hilt = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.022, 0.024, 0.2, 8)),
+    crateFrameMat
+  );
+  rs2Hilt.position.y = 0.93;
+  rackSword2.add(rs2Hilt);
+  weaponRackGroup.add(rackSword2);
+
+  // =========================================================================
+  // 8. 多模式平滑鏡頭運鏡（主選單庇護所全景 vs 衣櫃正面特寫 vs 月光鍛造特寫）
   // =========================================================================
   rabbit.root.updateMatrixWorld(true);
   const rabbitPos = new THREE.Vector3();
@@ -1705,12 +2155,23 @@ export function createCampfireScene(
     rabbitPos.z
   );
 
-  const currentCamPos = new THREE.Vector3().copy(
-    cameraMode === 'wardrobe' ? WARDROBE_CAM_POS : MENU_CAM_POS
-  );
-  const currentLookAt = new THREE.Vector3().copy(
-    cameraMode === 'wardrobe' ? WARDROBE_LOOK_AT : MENU_LOOK_AT
-  );
+  // 鍛造特寫鏡頭：位於鐵砧前左方，讓鐵砧與武器架落在畫面偏左／中央，右側留給鍛造面板
+  const FORGE_CAM_POS = new THREE.Vector3(2.05, 1.36, 2.2);
+  const FORGE_LOOK_AT = new THREE.Vector3(3.4, 0.72, -0.4);
+
+  const getTargetCamPos = (mode: CampfireCameraMode): THREE.Vector3 => {
+    if (mode === 'wardrobe') return WARDROBE_CAM_POS;
+    if (mode === 'forge') return FORGE_CAM_POS;
+    return MENU_CAM_POS;
+  };
+  const getTargetLookAt = (mode: CampfireCameraMode): THREE.Vector3 => {
+    if (mode === 'wardrobe') return WARDROBE_LOOK_AT;
+    if (mode === 'forge') return FORGE_LOOK_AT;
+    return MENU_LOOK_AT;
+  };
+
+  const currentCamPos = new THREE.Vector3().copy(getTargetCamPos(cameraMode));
+  const currentLookAt = new THREE.Vector3().copy(getTargetLookAt(cameraMode));
   camera.position.copy(currentCamPos);
   camera.lookAt(currentLookAt);
 
@@ -1718,12 +2179,14 @@ export function createCampfireScene(
     rabbit.root,
     lanternPivot,
     bonfireGroup,
+    anvilMeshGroup,
     ...mushroomClusters.map((c) => c.group),
   ];
 
-  // 四大營地彩蛋物理動畫狀態
+  // 五大營地彩蛋物理動畫狀態
   const RABBIT_HOP_DURATION = 0.64;
   const MUSHROOM_JELLY_DURATION = 0.65;
+  const ANVIL_STRIKE_DURATION = 0.45;
 
   let elapsed = 0;
   let rabbitHopTimer = 0;
@@ -1735,6 +2198,8 @@ export function createCampfireScene(
   let fireBurstTimer = 0;
   let fireBoostBlend = 0;
   let mushroomGlowBoost = 0;
+  let anvilStrikeTimer = 0;
+  let anvilGlowBoost = 0;
 
   function resolveInteractHit(obj: THREE.Object3D | null): {
     type: CampfireInteractType;
@@ -1743,7 +2208,13 @@ export function createCampfireScene(
     let cur: THREE.Object3D | null = obj;
     while (cur) {
       const tag = cur.userData?.interactType as CampfireInteractType | undefined;
-      if (tag === 'rabbit' || tag === 'lantern' || tag === 'fire' || tag === 'mushroom') {
+      if (
+        tag === 'rabbit' ||
+        tag === 'lantern' ||
+        tag === 'fire' ||
+        tag === 'mushroom' ||
+        tag === 'anvil'
+      ) {
         return { type: tag, group: cur };
       }
       cur = cur.parent;
@@ -1810,6 +2281,12 @@ export function createCampfireScene(
           }
         }
         soundManager.playMushroomBoing();
+        break;
+      }
+      case 'anvil': {
+        anvilStrikeTimer = ANVIL_STRIKE_DURATION;
+        anvilGlowBoost = 1.0;
+        soundManager.playForgeUpgrade();
         break;
       }
     }
@@ -1948,6 +2425,43 @@ export function createCampfireScene(
     moonMotes.rotation.y = elapsed * 0.025;
     moonMotes.position.y = Math.sin(elapsed * 0.55) * 0.12;
 
+    // 4.5 月光鐵砧受擊彈跳震動、符文爆亮與懸浮鍛造光塵粒子
+    anvilGlowBoost = THREE.MathUtils.damp(anvilGlowBoost, 0, 4.2, dt);
+    if (anvilStrikeTimer > 0) {
+      anvilStrikeTimer = Math.max(0, anvilStrikeTimer - dt);
+      const p = 1 - anvilStrikeTimer / ANVIL_STRIKE_DURATION;
+      const damp = Math.pow(1 - p, 1.45);
+      const vib = Math.sin(p * Math.PI * 6.0) * damp;
+      anvilPivot.position.y = 0.36 + Math.abs(vib) * 0.038 - (p < 0.15 ? 0.022 : 0);
+      anvilPivot.rotation.z = vib * 0.07;
+      anvilPivot.rotation.x = Math.cos(p * Math.PI * 5.0) * damp * 0.045;
+      const squash = 1 + vib * 0.06;
+      anvilPivot.scale.set(squash, 1 - vib * 0.08, squash);
+    } else {
+      anvilPivot.position.y = 0.36;
+      anvilPivot.rotation.set(0, 0, 0);
+      anvilPivot.scale.setScalar(1);
+    }
+
+    const anvilIdlePulse = Math.sin(elapsed * 2.2) * 0.35;
+    anvilRuneTopMat.emissiveIntensity = 2.25 + anvilIdlePulse + anvilGlowBoost * 4.2;
+    anvilRuneTrimMat.emissiveIntensity = 2.1 + anvilIdlePulse + anvilGlowBoost * 3.8;
+    forgeFloorRingMat.emissiveIntensity = 1.25 + anvilIdlePulse * 0.4 + anvilGlowBoost * 2.2;
+    anvilLight.intensity = 1.65 + anvilIdlePulse * 0.25 + anvilGlowBoost * 3.2;
+
+    for (let i = 0; i < forgeSparkMotes.length; i++) {
+      const m = forgeSparkMotes[i];
+      const bob = Math.sin(elapsed * m.speed + m.phase);
+      const surgeY = anvilGlowBoost * (0.28 + (i % 3) * 0.12);
+      m.mesh.position.set(
+        m.baseX + Math.cos(elapsed * (m.speed * 0.8) + m.phase) * m.orbitRadius,
+        m.baseY + bob * 0.075 + surgeY,
+        m.baseZ + Math.sin(elapsed * (m.speed * 0.8) + m.phase) * m.orbitRadius
+      );
+      m.mesh.rotation.y = elapsed * 2.2 + m.phase;
+      m.mesh.rotation.x = elapsed * 1.4;
+    }
+
     // 5. 坐在圓木上的兔子：柔和呼吸起伏 + 點擊開心小跳躍（Squash 擠壓彈性 + 長耳擺動）
     const breath = Math.sin(elapsed * 1.85);
     const drowsyCycle = Math.pow(Math.max(0, Math.sin(elapsed * 0.62)), 3);
@@ -2050,9 +2564,9 @@ export function createCampfireScene(
 
     rabbit.updateVisuals(elapsed);
 
-    // 6. 雙模式鏡頭平滑插值
-    const targetCamPos = cameraMode === 'wardrobe' ? WARDROBE_CAM_POS : MENU_CAM_POS;
-    const targetLookAt = cameraMode === 'wardrobe' ? WARDROBE_LOOK_AT : MENU_LOOK_AT;
+    // 6. 多模式鏡頭平滑插值（主選單 / 衣櫃 / 月光鍛造）
+    const targetCamPos = getTargetCamPos(cameraMode);
+    const targetLookAt = getTargetLookAt(cameraMode);
     const camBlend = 1 - Math.exp(-4.6 * dt);
 
     currentCamPos.lerp(targetCamPos, camBlend);
