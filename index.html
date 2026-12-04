@@ -79,11 +79,7 @@
       body.phase-campfire #joystick-zone,
       body.phase-campfire .action-cluster,
       body.phase-campfire #musou-combo-badge,
-      body.phase-campfire #combo-counter-hud,
-      body.phase-combat #shard-counter,
-      body.phase-combat #btn-switch-skin,
-      body.phase-combat #btn-pwa-install,
-      body.phase-combat #btn-help {
+      body.phase-campfire #combo-counter-hud {
         display: none !important;
       }
 
@@ -408,36 +404,6 @@
       .hud-icon-btn:active {
         transform: scale(0.95);
         background: rgba(30, 41, 59, 0.85);
-      }
-
-      .hud-shard-badge {
-        height: 36px;
-        padding: 0 11px;
-        border-radius: 8px;
-        border: 1px solid rgba(56, 189, 248, 0.38);
-        background: var(--surface-hud);
-        color: #bae6fd;
-        font-size: 12px;
-        font-weight: 600;
-        font-variant-numeric: tabular-nums;
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        white-space: nowrap;
-        pointer-events: none;
-        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
-      }
-
-      .hud-icon-btn.shadow-mode {
-        border-color: rgba(250, 204, 21, 0.65);
-        background: rgba(15, 17, 23, 0.86);
-        color: #fde047;
-      }
-
-      .hud-icon-btn.unlock-ready {
-        border-color: rgba(56, 189, 248, 0.72);
-        background: rgba(8, 47, 73, 0.82);
-        color: #7dd3fc;
       }
 
       .hud-icon-btn svg {
@@ -933,66 +899,6 @@
         background: rgba(113, 63, 18, 0.76);
       }
 
-      /* Modals & Overlays */
-      .modal-backdrop {
-        position: fixed;
-        inset: 0;
-        z-index: 50;
-        background: rgba(6, 9, 17, 0.78);
-        display: none;
-        align-items: center;
-        justify-content: center;
-        padding: 20px;
-      }
-
-      .modal-backdrop.open {
-        display: flex;
-      }
-
-      .modal-card {
-        width: 100%;
-        max-width: 380px;
-        background: #0f1524;
-        border: 1px solid rgba(148, 163, 184, 0.25);
-        border-radius: 14px;
-        padding: 20px;
-        color: var(--text-primary);
-        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
-      }
-
-      .modal-card h2 {
-        margin: 0 0 10px 0;
-        font-size: 16px;
-        font-weight: 700;
-        color: #f8fafc;
-      }
-
-      .modal-card p,
-      .modal-card li {
-        margin: 0 0 8px 0;
-        font-size: 13px;
-        line-height: 1.55;
-        color: #cbd5e1;
-      }
-
-      .modal-card ul {
-        margin: 8px 0 14px 0;
-        padding-left: 18px;
-      }
-
-      .modal-close-btn {
-        width: 100%;
-        height: 40px;
-        border-radius: 8px;
-        border: 1px solid rgba(56, 189, 248, 0.45);
-        background: rgba(14, 116, 144, 0.35);
-        color: #f8fafc;
-        font-size: 13px;
-        font-weight: 600;
-        cursor: pointer;
-        touch-action: manipulation;
-      }
-
       /* Orientation Hint on Portrait Mobile */
       #portrait-banner {
         position: fixed;
@@ -1203,11 +1109,6 @@
 
     <!-- Top-Right Compact Controls -->
     <div class="hud-top-right">
-      <div class="hud-shard-badge" id="shard-counter" aria-label="微光碎片數量">
-        <span aria-hidden="true">💎</span>
-        <span>微光碎片：</span>
-        <span id="shard-count">0</span>
-      </div>
       <button type="button" class="hud-icon-btn" id="btn-audio" aria-label="切換音效">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M11 5L6 9H2v6h4l5 4V5z" />
@@ -1226,21 +1127,10 @@
         </svg>
         <span id="audio-label">音效</span>
       </button>
-      <button type="button" class="hud-icon-btn" id="btn-switch-skin" aria-label="切換或解鎖造型">
-        <span aria-hidden="true">🎭</span>
-        <span id="skin-label">解鎖暗影黑兔 (💎30)</span>
-      </button>
       <button type="button" class="hud-icon-btn" id="btn-return-campfire" aria-label="撤離返回篝火">
         <span aria-hidden="true">🔥</span>
         <span>撤離</span>
       </button>
-      <button type="button" class="hud-icon-btn" id="btn-pwa-install" style="display: none;">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
-        </svg>
-        <span id="pwa-btn-label">安裝</span>
-      </button>
-      <button type="button" class="hud-icon-btn" id="btn-help" aria-label="操作說明">?</button>
     </div>
 
     <!-- Subtle Portrait Hint -->
@@ -1341,37 +1231,6 @@
         <span class="combo-hits-label">HITS!</span>
       </div>
       <div class="combo-rank-tag" id="combo-rank"></div>
-    </div>
-
-    <!-- Controls / Help Modal -->
-    <div class="modal-backdrop" id="help-modal">
-      <div class="modal-card">
-        <h2>操作與戰鬥指南</h2>
-        <ul>
-          <li><strong>左下角虛擬搖桿</strong>：控制白兔沿著攝影機視角方向移動（電腦支援 WASD / 方向鍵）。</li>
-          <li><strong>右半邊螢幕滑動</strong>：旋轉第三人稱跟隨攝影機視角（電腦支援滑鼠拖曳）。</li>
-          <li><strong>鎖定目標</strong>：一鍵鎖定 Boss 或最近怪物，維持魂系過肩自動跟隨與精準瞄準（電腦：F / Tab）。</li>
-          <li><strong>弱攻</strong>：進行 1~4 段連段攻擊，支援動作中提前輸入緩衝（電腦：J / K）。</li>
-          <li><strong>重擊（C1~C5）</strong>：依弱攻段數派生各武器專屬強攻戰技；法杖 C4 可長按延長極光射線（電腦：Q / E）。</li>
-          <li><strong>閃避</strong>：向前快速衝刺並附帶短暫無敵時間（電腦：Shift）。</li>
-          <li><strong>跳躍</strong>：靈巧躍起閃避地面追擊（電腦：Space）。</li>
-        </ul>
-        <button type="button" class="modal-close-btn" id="close-help-modal">繼續戰鬥</button>
-      </div>
-    </div>
-
-    <!-- iOS Safari PWA Install Modal -->
-    <div class="modal-backdrop" id="ios-pwa-modal">
-      <div class="modal-card">
-        <h2>在 iPhone 主畫面全螢幕遊玩</h2>
-        <p>將遊戲加入主畫面後，即可隱藏 Safari 網址列，獲得近似原生 App 的全螢幕體驗：</p>
-        <ul>
-          <li>1. 點擊 Safari 下方工具列的「<strong>分享</strong>」圖示。</li>
-          <li>2. 向下滑動並選擇「<strong>加入主畫面</strong>」。</li>
-          <li>3. 點擊右上角「新增」，從主畫面圖示啟動即可。</li>
-        </ul>
-        <button type="button" class="modal-close-btn" id="close-ios-modal">關閉</button>
-      </div>
     </div>
 
     <!-- Initial Loading Screen -->

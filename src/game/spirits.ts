@@ -383,7 +383,6 @@ export function createSpiritCompanions(
   const healEffectDuration = 0.95;
 
   let latestPlayerX = 0;
-  let latestPlayerY = 0;
   let latestPlayerZ = 70;
   let latestGroundY = 0;
   let latestFacingYaw = Math.PI;
@@ -519,7 +518,6 @@ export function createSpiritCompanions(
     elapsed += dt;
 
     latestPlayerX = params.playerX;
-    latestPlayerY = params.playerY;
     latestPlayerZ = params.playerZ;
     latestGroundY = params.groundY;
     latestFacingYaw = params.facingYaw;

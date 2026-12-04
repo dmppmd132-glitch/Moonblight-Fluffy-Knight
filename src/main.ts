@@ -19,9 +19,8 @@ import {
 } from './game/enemies';
 import { MAP_CONFIGS, type MapId } from './game/maps';
 import { createPlayer, type PlayerController, type SkinId, type WeaponType } from './game/player';
-import { SKIN_CONFIGS } from './game/rabbitModel';
 import { WEAPON_CONFIGS } from './game/weapons';
-import { saveManager, SKIN_ORDER, SKIN_PRICES } from './game/saveData';
+import { saveManager } from './game/saveData';
 import { soundManager } from './game/sound';
 import { createWorld, type WorldController } from './game/world';
 import './index.css';
@@ -970,7 +969,7 @@ window.addEventListener('keyup', (e) => {
   }
 });
 
-// 右上角音效開關、造型切換、返回篝火、說明視窗與 PWA 安裝引導
+// 右上角音效開關與返回篝火
 const btnAudio = document.getElementById('btn-audio') as HTMLElement;
 const audioLabel = document.getElementById('audio-label') as HTMLElement;
 const audioWave = document.getElementById('audio-wave') as HTMLElement;
@@ -996,59 +995,7 @@ function toggleAudioMute(): void {
 
 btnAudio.addEventListener('click', toggleAudioMute);
 
-const shardCountEl = document.getElementById('shard-count') as HTMLElement;
-const btnSwitchSkin = document.getElementById('btn-switch-skin') as HTMLElement;
-const skinLabel = document.getElementById('skin-label') as HTMLElement;
 const btnReturnCampfire = document.getElementById('btn-return-campfire') as HTMLElement;
-
-function syncSaveHud(): void {
-  shardCountEl.textContent = String(saveData.shards);
-  const unlockedOrdered = SKIN_ORDER.filter((id) => saveData.unlockedSkins.includes(id));
-
-  if (unlockedOrdered.length <= 1) {
-    btnSwitchSkin.classList.remove('shadow-mode');
-    btnSwitchSkin.classList.toggle('unlock-ready', saveData.shards >= SKIN_PRICES.shadow_assassin);
-    skinLabel.textContent = `解鎖暗影黑兔 (💎${SKIN_PRICES.shadow_assassin})`;
-  } else {
-    btnSwitchSkin.classList.remove('unlock-ready');
-    const isShadow = saveData.equippedSkin === 'shadow_assassin';
-    btnSwitchSkin.classList.toggle('shadow-mode', isShadow);
-    skinLabel.textContent = SKIN_CONFIGS[saveData.equippedSkin]?.name ?? '月光騎士';
-  }
-}
-syncSaveHud();
-
-btnSwitchSkin.addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  e.stopPropagation();
-  if (!combatSession) return;
-  soundManager.unlock();
-
-  const unlockedOrdered = SKIN_ORDER.filter((id) => saveData.unlockedSkins.includes(id));
-  if (unlockedOrdered.length <= 1) {
-    const result = saveManager.unlockAndEquipSkin('shadow_assassin');
-    saveData = result.data;
-    if (result.success) {
-      soundManager.playUnlockSkin();
-      combatSession.player.setSkin('shadow_assassin');
-      const pos = combatSession.player.mesh.position;
-      spawnBurst(pos.x, pos.y + 0.9, pos.z, 0xfacc15, 16, 4.5, 0.42);
-    }
-    syncSaveHud();
-    return;
-  }
-
-  const currentIdx = unlockedOrdered.indexOf(saveData.equippedSkin);
-  const nextSkin: SkinId = unlockedOrdered[(currentIdx + 1) % unlockedOrdered.length];
-  const result = saveManager.unlockAndEquipSkin(nextSkin);
-  saveData = result.data;
-  combatSession.player.setSkin(saveData.equippedSkin);
-  const burstColor = SKIN_CONFIGS[saveData.equippedSkin]?.trimColor ?? 0x38bdf8;
-  const pos = combatSession.player.mesh.position;
-  spawnBurst(pos.x, pos.y + 0.9, pos.z, burstColor, 10, 3.6, 0.32);
-  syncSaveHud();
-});
-
 btnReturnCampfire.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   e.stopPropagation();
@@ -1058,57 +1005,10 @@ btnReturnCampfire.addEventListener('pointerdown', (e) => {
   }
 });
 
-const helpModal = document.getElementById('help-modal') as HTMLElement;
-document.getElementById('btn-help')?.addEventListener('click', () => helpModal.classList.add('open'));
-document
-  .getElementById('close-help-modal')
-  ?.addEventListener('click', () => helpModal.classList.remove('open'));
-
 const portraitBanner = document.getElementById('portrait-banner') as HTMLElement;
 document
   .getElementById('dismiss-portrait')
   ?.addEventListener('click', () => portraitBanner.classList.remove('visible'));
-
-const btnPwaInstall = document.getElementById('btn-pwa-install') as HTMLElement;
-const iosPwaModal = document.getElementById('ios-pwa-modal') as HTMLElement;
-document
-  .getElementById('close-ios-modal')
-  ?.addEventListener('click', () => iosPwaModal.classList.remove('open'));
-
-const isStandalone =
-  window.matchMedia('(display-mode: standalone)').matches ||
-  window.matchMedia('(display-mode: fullscreen)').matches ||
-  (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
-const isIOS = /iphone|ipad|ipod/i.test(window.navigator.userAgent);
-let deferredInstallPrompt: (Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }) | null =
-  null;
-
-if (!isStandalone) {
-  if (isIOS) {
-    btnPwaInstall.style.display = 'inline-flex';
-    const label = document.getElementById('pwa-btn-label');
-    if (label) label.textContent = '主畫面';
-  }
-  window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    deferredInstallPrompt = e as typeof deferredInstallPrompt;
-    btnPwaInstall.style.display = 'inline-flex';
-    const label = document.getElementById('pwa-btn-label');
-    if (label) label.textContent = '安裝';
-  });
-  btnPwaInstall.addEventListener('click', async () => {
-    if (deferredInstallPrompt) {
-      await deferredInstallPrompt.prompt();
-      const choice = await deferredInstallPrompt.userChoice;
-      if (choice.outcome === 'accepted') {
-        btnPwaInstall.style.display = 'none';
-      }
-      deferredInstallPrompt = null;
-    } else if (isIOS) {
-      iosPwaModal.classList.add('open');
-    }
-  });
-}
 
 // =========================================================================
 // 9. 篝火主選單與戰鬥場景生命週期切換 + 主迴圈
@@ -1157,7 +1057,6 @@ function renderCampfireMenu(): void {
             soundManager.playSwitchWeapon();
           }
           campfire?.setSkin(saveData.equippedSkin);
-          syncSaveHud();
         }
         renderCampfireMenu();
       },
@@ -1176,7 +1075,6 @@ function renderCampfireMenu(): void {
             soundManager.playSwitchWeapon();
           }
           campfire?.setWeapon(saveData.equippedWeapon);
-          syncSaveHud();
         }
         renderCampfireMenu();
       },
@@ -1190,7 +1088,6 @@ function renderCampfireMenu(): void {
             soundManager.playUnlockSkin();
           }
           selectedMapId = mapId;
-          syncSaveHud();
         }
         renderCampfireMenu();
       },
@@ -1200,7 +1097,6 @@ function renderCampfireMenu(): void {
         saveData = result.data;
         if (result.success) {
           soundManager.playForgeUpgrade();
-          syncSaveHud();
         }
         renderCampfireMenu();
       },
@@ -1210,7 +1106,6 @@ function renderCampfireMenu(): void {
         saveData = result.data;
         if (result.success) {
           soundManager.playForgeUpgrade();
-          syncSaveHud();
         }
         renderCampfireMenu();
       },
@@ -1226,7 +1121,6 @@ function renderCampfireMenu(): void {
           } else {
             soundManager.playSwitchWeapon();
           }
-          syncSaveHud();
         }
         renderCampfireMenu();
       },
@@ -1267,7 +1161,6 @@ function settleBattle(result: 'victory' | 'defeat'): void {
 
   if (kept > 0) {
     saveData = saveManager.addShards(kept);
-    syncSaveHud();
   }
 
   joyState.pointerId = null;
@@ -1446,7 +1339,6 @@ function enterCombatPhase(): void {
   minimapCanvas.style.display = 'block';
   updatePlayerHud();
   updateBossHud();
-  syncSaveHud();
   syncUltimateUi();
   syncComboUi();
   dodgeCooldownMask.style.transform = 'scaleY(0)';
@@ -1521,7 +1413,6 @@ function updateCamera(dt: number, session: CombatSession): void {
 }
 
 const clock = new THREE.Clock();
-let frameId = 0;
 
 function afterDraw(cb: () => void): void {
   const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -1530,13 +1421,13 @@ function afterDraw(cb: () => void): void {
   const poll = () => {
     const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
     if (state === gl.UNSIGNALED) {
-      frameId = window.setTimeout(poll, 5);
+      window.setTimeout(poll, 5);
     } else {
       if (sync) gl.deleteSync(sync);
-      frameId = window.setTimeout(cb, 80);
+      window.setTimeout(cb, 80);
     }
   };
-  frameId = window.setTimeout(poll, 5);
+  window.setTimeout(poll, 5);
 }
 
 function getCombinedMoveInput(): { x: number; y: number } {
@@ -1990,7 +1881,7 @@ function tick(): void {
   }
 
   if (isSoftwareGl) afterDraw(tick);
-  else frameId = requestAnimationFrame(tick);
+  else requestAnimationFrame(tick);
 }
 
 function onResize(): void {

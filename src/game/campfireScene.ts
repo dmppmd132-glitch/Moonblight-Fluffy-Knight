@@ -62,7 +62,6 @@ interface FlameTongue {
   phase: number;
 }
 
-const _vecA = new THREE.Vector3();
 const _vecB = new THREE.Vector3();
 const _raycaster = new THREE.Raycaster();
 const _pointerNdc = new THREE.Vector2();

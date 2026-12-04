@@ -5,7 +5,7 @@ import {
   type SkinId,
   type WeaponType,
 } from './rabbitModel';
-import { WEAPON_CONFIGS, type WeaponId } from './weapons';
+import type { WeaponId } from './weapons';
 import { soundManager } from './sound';
 import { createSpiritCompanions } from './spirits';
 
@@ -5877,80 +5877,6 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     const fwdX = Math.sin(state.facingYaw);
     const fwdZ = Math.cos(state.facingYaw);
 
-    if (currentWeapon === 'twinblades') {
-      const useLeftAnchor = state.actionMode === 'light' && state.lightStep === 2;
-      (useLeftAnchor ? twinBaseL : twinBaseR).getWorldPosition(hitboxCache.bladeBase);
-      (useLeftAnchor ? twinTipL : twinTipR).getWorldPosition(hitboxCache.bladeTip);
-
-      hitboxCache.active = isMeleeActive && state.actionMode === 'light';
-      hitboxCache.comboStep = state.lightStep;
-      hitboxCache.attackId = state.attackId;
-      hitboxCache.damage = scaleDamage(state.currentDamage);
-      hitboxCache.reach = state.currentReach;
-      hitboxCache.radius = state.currentRadius;
-      hitboxCache.isRadial = state.currentIsRadial;
-      hitboxCache.knockbackScale = state.currentKnockbackScale;
-      hitboxCache.poiseDamage = state.lightStep === 4 ? 26 : 16;
-      hitboxCache.isHeavyOrUlt = false;
-      hitboxCache.onHit = undefined;
-      hitboxCache.origin.set(state.x, state.y, state.z);
-      const hitboxYaw =
-        state.lightStep === 4 ? state.facingYaw + state.waistYaw : state.facingYaw;
-      hitboxCache.forward.set(Math.sin(hitboxYaw), 0, Math.cos(hitboxYaw));
-      return hitboxCache;
-    }
-
-    if (currentWeapon === 'blood_scythe') {
-      if (state.actionMode === 'heavy' && state.heavyKind === 'bs_c1') {
-        // 血鎖鉤鐮前方 5.6 單位拉扯線段
-        hitboxCache.bladeBase.set(state.x, state.y + 0.9, state.z);
-        hitboxCache.bladeTip.set(state.x + fwdX * 5.6, state.y + 0.9, state.z + fwdZ * 5.6);
-      } else {
-        scytheBaseAnchor.getWorldPosition(hitboxCache.bladeBase);
-        scytheTipAnchor.getWorldPosition(hitboxCache.bladeTip);
-      }
-
-      const isScytheHeavyFinal =
-        state.actionMode === 'heavy' &&
-        (state.heavyKind === 'bs_c5' || state.heavyKind === 'bs_alt_cross' || state.heavyChainStep >= 3);
-      hitboxCache.active = isMeleeActive;
-      hitboxCache.comboStep = state.actionMode === 'heavy' ? 3 : state.lightStep;
-      hitboxCache.attackId = state.attackId;
-      hitboxCache.damage = scaleDamage(state.currentDamage);
-      hitboxCache.reach = state.currentReach;
-      hitboxCache.radius = state.currentRadius;
-      hitboxCache.isRadial = state.currentIsRadial;
-      hitboxCache.knockbackScale = state.currentKnockbackScale;
-      hitboxCache.poiseDamage = state.actionMode === 'heavy' ? 46 : state.lightStep === 4 ? 28 : 18;
-      hitboxCache.isHeavyOrUlt = isScytheHeavyFinal;
-      hitboxCache.onHit = state.currentOnHit;
-      hitboxCache.origin.set(state.x, state.y, state.z);
-      hitboxCache.forward.set(fwdX, 0, fwdZ);
-      return hitboxCache;
-    }
-
-    if (currentWeapon === 'katana') {
-      katanaBaseAnchor.getWorldPosition(hitboxCache.bladeBase);
-      katanaTipAnchor.getWorldPosition(hitboxCache.bladeTip);
-
-      const isKatanaHeavyOrCrit =
-        state.actionMode === 'heavy' || state.lightStep === 4 || state.currentIsCrit;
-      hitboxCache.active = isMeleeActive;
-      hitboxCache.comboStep = state.actionMode === 'heavy' ? 3 : state.lightStep;
-      hitboxCache.attackId = state.attackId;
-      hitboxCache.damage = scaleDamage(state.currentDamage);
-      hitboxCache.reach = state.currentReach;
-      hitboxCache.radius = state.currentRadius;
-      hitboxCache.isRadial = state.currentIsRadial;
-      hitboxCache.knockbackScale = state.currentKnockbackScale;
-      hitboxCache.poiseDamage = state.currentPoiseDamage;
-      hitboxCache.isHeavyOrUlt = isKatanaHeavyOrCrit;
-      hitboxCache.onHit = state.currentOnHit;
-      hitboxCache.origin.set(state.x, state.y, state.z);
-      hitboxCache.forward.set(fwdX, 0, fwdZ);
-      return hitboxCache;
-    }
-
     if (currentWeapon === 'moon_staff' || currentWeapon === 'starlight_bow') {
       hitboxCache.active = false;
       hitboxCache.comboStep = state.lightStep;
@@ -5967,25 +5893,67 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       return hitboxCache;
     }
 
-    bladeBaseAnchor.getWorldPosition(hitboxCache.bladeBase);
-    bladeTipAnchor.getWorldPosition(hitboxCache.bladeTip);
+    let active = isMeleeActive;
+    let comboStep = state.actionMode === 'heavy' ? 3 : state.lightStep;
+    let poiseDamage = state.actionMode === 'heavy' ? 48 : state.lightStep === 4 ? 28 : 18;
+    let isHeavyOrUlt = false;
+    let onHit: ((hitX: number, hitZ: number) => void) | undefined = undefined;
+    let forwardX = fwdX;
+    let forwardZ = fwdZ;
 
-    const isGsHeavyFinal =
-      state.actionMode === 'heavy' &&
-      (state.heavyKind === 'gs_c5' || state.heavyChainStep >= 3);
-    hitboxCache.active = isMeleeActive;
-    hitboxCache.comboStep = state.actionMode === 'heavy' ? 3 : state.lightStep;
+    if (currentWeapon === 'twinblades') {
+      const useLeftAnchor = state.actionMode === 'light' && state.lightStep === 2;
+      (useLeftAnchor ? twinBaseL : twinBaseR).getWorldPosition(hitboxCache.bladeBase);
+      (useLeftAnchor ? twinTipL : twinTipR).getWorldPosition(hitboxCache.bladeTip);
+      active = isMeleeActive && state.actionMode === 'light';
+      comboStep = state.lightStep;
+      poiseDamage = state.lightStep === 4 ? 26 : 16;
+      const hitboxYaw =
+        state.lightStep === 4 ? state.facingYaw + state.waistYaw : state.facingYaw;
+      forwardX = Math.sin(hitboxYaw);
+      forwardZ = Math.cos(hitboxYaw);
+    } else if (currentWeapon === 'blood_scythe') {
+      if (state.actionMode === 'heavy' && state.heavyKind === 'bs_c1') {
+        // 血鎖鉤鐮前方 5.6 單位拉扯線段
+        hitboxCache.bladeBase.set(state.x, state.y + 0.9, state.z);
+        hitboxCache.bladeTip.set(state.x + fwdX * 5.6, state.y + 0.9, state.z + fwdZ * 5.6);
+      } else {
+        scytheBaseAnchor.getWorldPosition(hitboxCache.bladeBase);
+        scytheTipAnchor.getWorldPosition(hitboxCache.bladeTip);
+      }
+      poiseDamage = state.actionMode === 'heavy' ? 46 : state.lightStep === 4 ? 28 : 18;
+      isHeavyOrUlt =
+        state.actionMode === 'heavy' &&
+        (state.heavyKind === 'bs_c5' || state.heavyKind === 'bs_alt_cross' || state.heavyChainStep >= 3);
+      onHit = state.currentOnHit;
+    } else if (currentWeapon === 'katana') {
+      katanaBaseAnchor.getWorldPosition(hitboxCache.bladeBase);
+      katanaTipAnchor.getWorldPosition(hitboxCache.bladeTip);
+      poiseDamage = state.currentPoiseDamage;
+      isHeavyOrUlt =
+        state.actionMode === 'heavy' || state.lightStep === 4 || state.currentIsCrit;
+      onHit = state.currentOnHit;
+    } else {
+      bladeBaseAnchor.getWorldPosition(hitboxCache.bladeBase);
+      bladeTipAnchor.getWorldPosition(hitboxCache.bladeTip);
+      isHeavyOrUlt =
+        state.actionMode === 'heavy' &&
+        (state.heavyKind === 'gs_c5' || state.heavyChainStep >= 3);
+    }
+
+    hitboxCache.active = active;
+    hitboxCache.comboStep = comboStep;
     hitboxCache.attackId = state.attackId;
     hitboxCache.damage = scaleDamage(state.currentDamage);
     hitboxCache.reach = state.currentReach;
     hitboxCache.radius = state.currentRadius;
     hitboxCache.isRadial = state.currentIsRadial;
     hitboxCache.knockbackScale = state.currentKnockbackScale;
-    hitboxCache.poiseDamage = state.actionMode === 'heavy' ? 48 : state.lightStep === 4 ? 28 : 18;
-    hitboxCache.isHeavyOrUlt = isGsHeavyFinal;
-    hitboxCache.onHit = undefined;
+    hitboxCache.poiseDamage = poiseDamage;
+    hitboxCache.isHeavyOrUlt = isHeavyOrUlt;
+    hitboxCache.onHit = onHit;
     hitboxCache.origin.set(state.x, state.y, state.z);
-    hitboxCache.forward.set(fwdX, 0, fwdZ);
+    hitboxCache.forward.set(forwardX, 0, forwardZ);
     return hitboxCache;
   }
 

@@ -166,7 +166,7 @@ export function isMythicWalkablePoint(x: number, z: number, margin = 0): boolean
  * 依據世界座標 (x, z) 計算三層平台與兩段斜坡的精確地表高度 Y。
  * 斜坡表面幾何頂點亦嚴格採用同一線性公式，確保角色與怪物上下坡完全貼地。
  */
-export function sampleMythicGroundHeight(x: number, z: number): number {
+function sampleMythicGroundHeight(x: number, z: number): number {
   if (z >= RAMP1_Z_START) {
     return TIER1_Y;
   }
