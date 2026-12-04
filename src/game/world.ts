@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { MAP_CONFIGS, type MapConfig } from './maps';
+import type { SwordHitbox } from './player';
+import { soundManager } from './sound';
 
 export interface WorldObstacle {
   x: number;
@@ -22,11 +24,29 @@ export interface WorldOptions {
   maxAnisotropy?: number;
 }
 
+export interface WorldCombatResult {
+  /** 本幀拾取的水晶碎片數量 */
+  collectedShards: number;
+  /** 主角當前是否站在「地面月光共鳴陣」內 */
+  inMoonlightResonance: boolean;
+  /** 水晶柱碎裂瞬間產生的連鎖範圍傷害判定框（供主程式同步傳遞給怪物與 Boss） */
+  crystalExplosionHitboxes: readonly SwordHitbox[];
+  /** 本幀被擊碎的黑蝕水晶柱數量（用於同步刷新障礙物與觸發微震） */
+  pillarsDestroyedCount: number;
+}
+
 export interface WorldController {
   /** 平行月光（供主程式或測試微調） */
   readonly moonLight: THREE.DirectionalLight;
   /** 每幀更新神環旋轉、水面微光、飄浮微塵、燈籠／據點方尖碑發光與陰影跟隨目標 */
   update: (delta: number, elapsed: number, followTarget?: THREE.Vector3) => void;
+  /** 每幀更新戰場互動地形（可破壞黑蝕水晶柱受擊／連鎖爆破與地面月光共鳴陣） */
+  updateCombatInteractions: (
+    delta: number,
+    elapsed: number,
+    playerPos: THREE.Vector3,
+    hitboxes: readonly SwordHitbox[]
+  ) => WorldCombatResult;
   /** 依據三層戰場平台與兩段斜坡計算精確地形高度 Y */
   getGroundHeight: (x: number, z: number) => number;
   /** 限制角色／怪物在三座平台與斜坡通道的合法邊界內移動，並進行障礙物圓柱碰撞推擠 */
@@ -678,9 +698,15 @@ export function createWorld(
 
   const internalObstacles: Array<{ x: number; y: number; z: number; radius: number }> = [];
   const publicObstacles: WorldObstacle[] = [];
-  function registerObstacle(x: number, y: number, z: number, radius: number): void {
-    internalObstacles.push({ x, y, z, radius });
-    publicObstacles.push({ x, z, radius });
+  function registerObstacle(x: number, y: number, z: number, radius: number): {
+    internal: { x: number; y: number; z: number; radius: number };
+    pub: WorldObstacle;
+  } {
+    const internal = { x, y, z, radius };
+    const pub: WorldObstacle = { x, z, radius };
+    internalObstacles.push(internal);
+    publicObstacles.push(pub);
+    return { internal, pub };
   }
 
   // 遠方雲海深淵霧面底層（位於 Y = -14 避免任何角度看到虛空破面）
@@ -1400,6 +1426,413 @@ export function createWorld(
   addToScene(sacredRingGroup);
 
   // =========================================================================
+  // 7.5 戰場互動地形機制：可破壞「黑蝕水晶柱」＆ 地面「月光共鳴陣」
+  // =========================================================================
+  function distanceToSegmentXZ(
+    px: number,
+    pz: number,
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number
+  ): number {
+    const abx = bx - ax;
+    const abz = bz - az;
+    const lenSq = abx * abx + abz * abz;
+    if (lenSq <= 0.000001) {
+      return Math.hypot(px - ax, pz - az);
+    }
+    const t = Math.max(0, Math.min(1, ((px - ax) * abx + (pz - az) * abz) / lenSq));
+    return Math.hypot(px - (ax + abx * t), pz - (az + abz * t));
+  }
+
+  interface DestructibleCrystalPillar {
+    group: THREE.Group;
+    clusterGroup: THREE.Group;
+    crystalMat: THREE.MeshStandardMaterial;
+    haloRing: THREE.Mesh;
+    haloMat: THREE.MeshBasicMaterial;
+    x: number;
+    y: number;
+    z: number;
+    radius: number;
+    hitsTaken: number;
+    maxHits: number;
+    destroyed: boolean;
+    flashTimer: number;
+    shakeTimer: number;
+    hitAttackIds: Set<number>;
+    obstacleInternal: { x: number; y: number; z: number; radius: number };
+    obstaclePublic: WorldObstacle;
+  }
+
+  interface CrystalShockwaveVfx {
+    outerMesh: THREE.Mesh;
+    outerGeo: THREE.BufferGeometry;
+    outerMat: THREE.MeshBasicMaterial;
+    innerMesh: THREE.Mesh;
+    innerGeo: THREE.BufferGeometry;
+    innerMat: THREE.MeshBasicMaterial;
+    life: number;
+    maxLife: number;
+  }
+
+  interface CrystalDebrisBurst {
+    shards: Array<{
+      mesh: THREE.Mesh;
+      vx: number;
+      vy: number;
+      vz: number;
+      rotX: number;
+      rotY: number;
+      baseScale: number;
+    }>;
+    geo: THREE.BufferGeometry;
+    mat: THREE.MeshStandardMaterial;
+    life: number;
+    maxLife: number;
+  }
+
+  interface CrystalDroppedShard {
+    mesh: THREE.Mesh;
+    vx: number;
+    vy: number;
+    vz: number;
+    phase: number;
+    grounded: boolean;
+    magnetized: boolean;
+    pullSpeed: number;
+  }
+
+  interface MoonlightResonanceCircle {
+    group: THREE.Group;
+    outerRing: THREE.Mesh;
+    innerRing: THREE.Mesh;
+    coreDisc: THREE.Mesh;
+    outerMat: THREE.MeshBasicMaterial;
+    innerMat: THREE.MeshBasicMaterial;
+    coreMat: THREE.MeshBasicMaterial;
+    x: number;
+    y: number;
+    z: number;
+    radius: number;
+    activeBlend: number;
+  }
+
+  const crystalPillars: DestructibleCrystalPillar[] = [];
+  const crystalShockwaves: CrystalShockwaveVfx[] = [];
+  const crystalDebrisBursts: CrystalDebrisBurst[] = [];
+  const crystalShards: CrystalDroppedShard[] = [];
+  const resonanceCircles: MoonlightResonanceCircle[] = [];
+  let nextCrystalAttackId = 910000;
+
+  // 共用水晶基座與碎片拾取物幾何/材質（靜態幾何隨世界釋放）
+  const pillarPlinthGeo = trackGeo(new THREE.CylinderGeometry(0.92, 1.15, 0.36, 6));
+  const pillarMainSpireGeo = trackGeo(new THREE.CylinderGeometry(0.06, 0.56, 3.05, 6));
+  const pillarSideSpireGeo = trackGeo(new THREE.CylinderGeometry(0.04, 0.32, 1.85, 5));
+  const pillarHaloGeo = trackGeo(new THREE.RingGeometry(0.95, 1.24, 24));
+  const pillarPlinthMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1b1528,
+      roughness: 0.78,
+      metalness: 0.28,
+    })
+  );
+  const collectibleShardGeo = trackGeo(new THREE.ConeGeometry(0.16, 0.62, 4));
+  const collectibleShardMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xe9d5ff,
+      emissive: 0xa855f7,
+      emissiveIntensity: 1.5,
+      roughness: 0.2,
+      metalness: 0.4,
+    })
+  );
+
+  // 4 座戰場「可破壞黑蝕水晶柱」（配置於中層廣場側翼、兩側據點旁與高台入口側邊，保持中央動線開闊）
+  const crystalPillarPlacements: ReadonlyArray<{ x: number; y: number; z: number }> = [
+    { x: -7.4, y: TIER2_Y, z: 21.5 },
+    { x: -22.8, y: TIER2_Y, z: 17.5 },
+    { x: 22.8, y: TIER2_Y, z: 6.5 },
+    { x: 11.5, y: TIER3_Y, z: -43.5 },
+  ];
+
+  for (let i = 0; i < crystalPillarPlacements.length; i++) {
+    const pos = crystalPillarPlacements[i];
+    const group = new THREE.Group();
+    group.position.set(pos.x, pos.y, pos.z);
+
+    const clusterGroup = new THREE.Group();
+    group.add(clusterGroup);
+
+    const plinth = new THREE.Mesh(pillarPlinthGeo, pillarPlinthMat);
+    plinth.position.y = 0.18;
+    plinth.castShadow = enableShadows;
+    plinth.receiveShadow = true;
+    group.add(plinth);
+
+    const crystalMat = new THREE.MeshStandardMaterial({
+      color: 0x4c1d95,
+      emissive: 0x9333ea,
+      emissiveIntensity: 1.25,
+      roughness: 0.2,
+      metalness: 0.35,
+      flatShading: true,
+    });
+
+    const mainSpire = new THREE.Mesh(pillarMainSpireGeo, crystalMat);
+    mainSpire.position.set(0, 1.72, 0);
+    mainSpire.rotation.set(0.06, i * 0.7, -0.05);
+    mainSpire.castShadow = enableShadows;
+    clusterGroup.add(mainSpire);
+
+    const sideAngles = [0.2, 2.25, 4.35];
+    for (let s = 0; s < sideAngles.length; s++) {
+      const ang = sideAngles[s] + i * 0.45;
+      const sideSpire = new THREE.Mesh(pillarSideSpireGeo, crystalMat);
+      sideSpire.position.set(Math.cos(ang) * 0.48, 1.02, Math.sin(ang) * 0.48);
+      sideSpire.rotation.set(Math.sin(ang) * 0.36, ang, -Math.cos(ang) * 0.36);
+      sideSpire.castShadow = enableShadows;
+      clusterGroup.add(sideSpire);
+    }
+
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: 0xc084fc,
+      transparent: true,
+      opacity: 0.52,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const haloRing = new THREE.Mesh(pillarHaloGeo, haloMat);
+    haloRing.rotation.x = -Math.PI / 2;
+    haloRing.position.y = 0.06;
+    group.add(haloRing);
+
+    scene.add(group);
+    const obRefs = registerObstacle(pos.x, pos.y, pos.z, 1.05);
+
+    crystalPillars.push({
+      group,
+      clusterGroup,
+      crystalMat,
+      haloRing,
+      haloMat,
+      x: pos.x,
+      y: pos.y,
+      z: pos.z,
+      radius: 1.05,
+      hitsTaken: 0,
+      maxHits: 3,
+      destroyed: false,
+      flashTimer: 0,
+      shakeTimer: 0,
+      hitAttackIds: new Set<number>(),
+      obstacleInternal: obRefs.internal,
+      obstaclePublic: obRefs.pub,
+    });
+  }
+
+  // 2 座「地面月光共鳴陣」（位於中層南側廣場迎賓點 & 第三層神殿入口開闊區，半徑 4.5）
+  const resonancePlacements: ReadonlyArray<{ x: number; y: number; z: number }> = [
+    { x: 0, y: TIER2_Y, z: 27.5 },
+    { x: 0, y: TIER3_Y, z: -42.0 },
+  ];
+
+  const resOuterRingGeo = trackGeo(new THREE.RingGeometry(3.88, 4.5, 48));
+  const resInnerRingGeo = trackGeo(new THREE.RingGeometry(2.1, 2.52, 6));
+  const resCoreDiscGeo = trackGeo(new THREE.CircleGeometry(3.88, 40));
+
+  for (let i = 0; i < resonancePlacements.length; i++) {
+    const rp = resonancePlacements[i];
+    const rGroup = new THREE.Group();
+    rGroup.position.set(rp.x, rp.y, rp.z);
+
+    const coreMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.12,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    );
+    const coreDisc = new THREE.Mesh(resCoreDiscGeo, coreMat);
+    coreDisc.rotation.x = -Math.PI / 2;
+    coreDisc.position.y = 0.055;
+    rGroup.add(coreDisc);
+
+    const outerMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x7dd3fc,
+        transparent: true,
+        opacity: 0.5,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+    const outerRing = new THREE.Mesh(resOuterRingGeo, outerMat);
+    outerRing.rotation.x = -Math.PI / 2;
+    outerRing.position.y = 0.06;
+    rGroup.add(outerRing);
+
+    const innerMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: 0.56,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      })
+    );
+    const innerRing = new THREE.Mesh(resInnerRingGeo, innerMat);
+    innerRing.rotation.x = -Math.PI / 2;
+    innerRing.position.y = 0.075;
+    rGroup.add(innerRing);
+
+    addToScene(rGroup);
+    resonanceCircles.push({
+      group: rGroup,
+      outerRing,
+      innerRing,
+      coreDisc,
+      outerMat,
+      innerMat,
+      coreMat,
+      x: rp.x,
+      y: rp.y,
+      z: rp.z,
+      radius: 4.5,
+      activeBlend: 0,
+    });
+  }
+
+  function spawnCrystalShatterEffects(px: number, py: number, pz: number): void {
+    // 1. 貼地紫金能量衝擊波（y + 0.06 / y + 0.08 與 polygonOffset 防止 Z-fighting）
+    const outerGeo = new THREE.RingGeometry(0.65, 1.0, 36);
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0xc084fc,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const outerMesh = new THREE.Mesh(outerGeo, outerMat);
+    outerMesh.rotation.x = -Math.PI / 2;
+    outerMesh.position.set(px, py + 0.06, pz);
+    scene.add(outerMesh);
+
+    const innerGeo = new THREE.RingGeometry(0.35, 0.72, 32);
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    const innerMesh = new THREE.Mesh(innerGeo, innerMat);
+    innerMesh.rotation.x = -Math.PI / 2;
+    innerMesh.position.set(px, py + 0.08, pz);
+    scene.add(innerMesh);
+
+    crystalShockwaves.push({
+      outerMesh,
+      outerGeo,
+      outerMat,
+      innerMesh,
+      innerGeo,
+      innerMat,
+      life: 0.44,
+      maxLife: 0.44,
+    });
+
+    // 2. 飛散水晶碎片粒子光效（動畫結束後立即移除並釋放 geometry/material）
+    const debrisGeo = new THREE.OctahedronGeometry(0.24, 0);
+    const debrisMat = new THREE.MeshStandardMaterial({
+      color: 0xa855f7,
+      emissive: 0xfbbf24,
+      emissiveIntensity: 1.4,
+      roughness: 0.22,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.95,
+    });
+    const shards: CrystalDebrisBurst['shards'] = [];
+    for (let i = 0; i < 12; i++) {
+      const mesh = new THREE.Mesh(debrisGeo, debrisMat);
+      const ang = (i / 12) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+      const spd = 4.2 + Math.random() * 4.4;
+      const baseScale = 0.65 + Math.random() * 0.75;
+      mesh.position.set(
+        px + Math.cos(ang) * 0.35,
+        py + 0.6 + Math.random() * 1.4,
+        pz + Math.sin(ang) * 0.35
+      );
+      mesh.scale.setScalar(baseScale);
+      scene.add(mesh);
+      shards.push({
+        mesh,
+        vx: Math.cos(ang) * spd,
+        vy: 3.8 + Math.random() * 4.2,
+        vz: Math.sin(ang) * spd,
+        rotX: (Math.random() - 0.5) * 12,
+        rotY: (Math.random() - 0.5) * 12,
+        baseScale,
+      });
+    }
+    crystalDebrisBursts.push({
+      shards,
+      geo: debrisGeo,
+      mat: debrisMat,
+      life: 0.68,
+      maxLife: 0.68,
+    });
+
+    // 3. 爆裂後噴出 4 顆可拾取微光碎片
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2 + Math.random() * 0.6;
+      const outSpeed = 2.6 + Math.random() * 1.8;
+      const sMesh = new THREE.Mesh(collectibleShardGeo, collectibleShardMat);
+      sMesh.position.set(px, py + 0.9, pz);
+      sMesh.scale.set(0.9, 1.35, 0.9);
+      scene.add(sMesh);
+      crystalShards.push({
+        mesh: sMesh,
+        vx: Math.cos(ang) * outSpeed,
+        vy: 4.0 + Math.random() * 1.6,
+        vz: Math.sin(ang) * outSpeed,
+        phase: Math.random() * Math.PI * 2,
+        grounded: false,
+        magnetized: false,
+        pullSpeed: 6.2,
+      });
+    }
+  }
+
+  // =========================================================================
   // 8. 貫穿三層戰場的飄浮月光微塵粒子
   // =========================================================================
   const moteCount = 320;
@@ -1539,7 +1972,308 @@ export function createWorld(
     }
   }
 
+  function updateCombatInteractions(
+    delta: number,
+    elapsed: number,
+    playerPos: THREE.Vector3,
+    hitboxes: readonly SwordHitbox[]
+  ): WorldCombatResult {
+    const dt = Math.min(Math.max(delta, 0), 0.05);
+    const crystalExplosionHitboxes: SwordHitbox[] = [];
+    let pillarsDestroyedCount = 0;
+
+    // 1. 更新可破壞黑蝕水晶柱受擊判定、白閃震動與碎裂爆發
+    for (let i = 0; i < crystalPillars.length; i++) {
+      const cp = crystalPillars[i];
+      if (cp.destroyed) continue;
+
+      for (let h = 0; h < hitboxes.length; h++) {
+        const hb = hitboxes[h];
+        if (!hb.active || cp.hitAttackIds.has(hb.attackId)) continue;
+
+        const sameTier =
+          Math.abs(hb.origin.y - cp.y) < 3.6 || Math.abs(hb.bladeTip.y - cp.y) < 3.6;
+        if (!sameTier) continue;
+
+        const dx = cp.x - hb.origin.x;
+        const dz = cp.z - hb.origin.z;
+        const dist = Math.hypot(dx, dz);
+        const bladeDist = distanceToSegmentXZ(
+          cp.x,
+          cp.z,
+          hb.bladeBase.x,
+          hb.bladeBase.z,
+          hb.bladeTip.x,
+          hb.bladeTip.z
+        );
+        const dot = dist > 0.01 ? (dx * hb.forward.x + dz * hb.forward.z) / dist : 1;
+        const hitByArc =
+          hb.reach > 0 && dist < hb.reach + cp.radius * 0.72 && (hb.isRadial ? true : dot > -0.25);
+        const hitByBlade = bladeDist < hb.radius + cp.radius + 0.35;
+
+        if (hitByArc || hitByBlade) {
+          cp.hitAttackIds.add(hb.attackId);
+          if (cp.hitAttackIds.size > 48) {
+            const oldest = cp.hitAttackIds.values().next().value;
+            if (oldest !== undefined) cp.hitAttackIds.delete(oldest);
+          }
+
+          hb.onHit?.(cp.x, cp.z);
+          const hitPoints = hb.damage >= 110 ? 2 : 1;
+          cp.hitsTaken += hitPoints;
+          cp.flashTimer = 0.12;
+          cp.shakeTimer = 0.22;
+
+          if (cp.hitsTaken >= cp.maxHits) {
+            cp.destroyed = true;
+            pillarsDestroyedCount += 1;
+
+            // 移除水晶柱實體與障礙物碰撞，讓出開闊作戰空間
+            scene.remove(cp.group);
+            cp.crystalMat.dispose();
+            cp.haloMat.dispose();
+            const intIdx = internalObstacles.indexOf(cp.obstacleInternal);
+            if (intIdx >= 0) internalObstacles.splice(intIdx, 1);
+            const pubIdx = publicObstacles.indexOf(cp.obstaclePublic);
+            if (pubIdx >= 0) publicObstacles.splice(pubIdx, 1);
+
+            soundManager.playCrystalShatter();
+            spawnCrystalShatterEffects(cp.x, cp.y, cp.z);
+
+            nextCrystalAttackId += 1;
+            const origin = new THREE.Vector3(cp.x, cp.y + 0.85, cp.z);
+            crystalExplosionHitboxes.push({
+              active: true,
+              comboStep: 3,
+              attackId: nextCrystalAttackId,
+              damage: 90,
+              origin,
+              forward: new THREE.Vector3(0, 0, -1),
+              bladeBase: origin.clone(),
+              bladeTip: origin.clone(),
+              reach: 5.2,
+              radius: 1.0,
+              isRadial: true,
+              knockbackScale: 1.85,
+            });
+            break;
+          } else {
+            soundManager.playHit();
+          }
+        }
+      }
+
+      if (cp.destroyed) continue;
+
+      // 未碎裂水晶柱閃白、震動與呼吸光暈
+      if (cp.flashTimer > 0) {
+        cp.flashTimer = Math.max(0, cp.flashTimer - dt);
+        cp.crystalMat.color.setHex(0xffffff);
+        cp.crystalMat.emissive.setHex(0xffffff);
+        cp.crystalMat.emissiveIntensity = 2.6;
+      } else {
+        const damageRatio = cp.hitsTaken / cp.maxHits;
+        cp.crystalMat.color.setHex(0x4c1d95);
+        cp.crystalMat.emissive.setHex(damageRatio > 0 ? 0xd946ef : 0x9333ea);
+        cp.crystalMat.emissiveIntensity = 1.2 + damageRatio * 0.7 + Math.sin(elapsed * 2.8 + i) * 0.22;
+      }
+
+      if (cp.shakeTimer > 0) {
+        cp.shakeTimer = Math.max(0, cp.shakeTimer - dt);
+        const amp = (cp.shakeTimer / 0.22) * 0.085;
+        cp.clusterGroup.position.set(
+          (Math.random() - 0.5) * 2 * amp,
+          0,
+          (Math.random() - 0.5) * 2 * amp
+        );
+      } else {
+        cp.clusterGroup.position.set(0, 0, 0);
+      }
+
+      cp.haloRing.rotation.z = elapsed * 0.55 + i;
+      cp.haloMat.opacity = 0.44 + Math.sin(elapsed * 2.6 + i) * 0.12;
+    }
+
+    // 2. 更新紫金衝擊波並於結束時移除與釋放資源
+    for (let i = crystalShockwaves.length - 1; i >= 0; i--) {
+      const sw = crystalShockwaves[i];
+      sw.life -= dt;
+      if (sw.life <= 0) {
+        scene.remove(sw.outerMesh);
+        scene.remove(sw.innerMesh);
+        sw.outerGeo.dispose();
+        sw.outerMat.dispose();
+        sw.innerGeo.dispose();
+        sw.innerMat.dispose();
+        crystalShockwaves.splice(i, 1);
+        continue;
+      }
+      const p = 1 - sw.life / sw.maxLife;
+      const easeOut = 1 - Math.pow(1 - p, 2);
+      sw.outerMesh.scale.setScalar(THREE.MathUtils.lerp(0.8, 5.2, easeOut));
+      sw.outerMat.opacity = (1 - p) * 0.88;
+      sw.innerMesh.scale.setScalar(THREE.MathUtils.lerp(0.6, 4.1, easeOut));
+      sw.innerMat.opacity = (1 - p) * 0.84;
+    }
+
+    // 3. 更新飛散水晶碎片光效，動畫結束時移除並釋放 geometry/material
+    for (let i = crystalDebrisBursts.length - 1; i >= 0; i--) {
+      const burst = crystalDebrisBursts[i];
+      burst.life -= dt;
+      if (burst.life <= 0) {
+        for (let j = 0; j < burst.shards.length; j++) {
+          scene.remove(burst.shards[j].mesh);
+        }
+        burst.geo.dispose();
+        burst.mat.dispose();
+        crystalDebrisBursts.splice(i, 1);
+        continue;
+      }
+      const ratio = burst.life / burst.maxLife;
+      burst.mat.opacity = Math.min(1, ratio * 1.45);
+      for (let j = 0; j < burst.shards.length; j++) {
+        const s = burst.shards[j];
+        s.vy -= 14.5 * dt;
+        s.mesh.position.x += s.vx * dt;
+        s.mesh.position.y += s.vy * dt;
+        s.mesh.position.z += s.vz * dt;
+        s.mesh.rotation.x += s.rotX * dt;
+        s.mesh.rotation.y += s.rotY * dt;
+        s.mesh.scale.setScalar(s.baseScale * Math.max(0.05, ratio));
+      }
+    }
+
+    // 4. 更新水晶掉落微光碎片物理與磁吸拾取
+    let collectedShards = 0;
+    const chestX = playerPos.x;
+    const chestY = playerPos.y + 0.55;
+    const chestZ = playerPos.z;
+    for (let i = crystalShards.length - 1; i >= 0; i--) {
+      const s = crystalShards[i];
+      const pos = s.mesh.position;
+      const distToPlayer = pos.distanceTo(playerPos);
+      const dx = chestX - pos.x;
+      const dy = chestY - pos.y;
+      const dz = chestZ - pos.z;
+      const distToChest = Math.hypot(dx, dy, dz);
+
+      if (!s.magnetized && (distToPlayer < 3.6 || distToChest < 3.6)) {
+        s.magnetized = true;
+      }
+
+      if (s.magnetized) {
+        if (distToChest < 0.65 || distToPlayer < 0.65) {
+          scene.remove(s.mesh);
+          crystalShards.splice(i, 1);
+          soundManager.playPickupShard();
+          collectedShards += 1;
+          continue;
+        }
+        s.pullSpeed = Math.min(24, s.pullSpeed + 38 * dt);
+        const step = Math.min(distToChest, s.pullSpeed * dt);
+        const invDist = distToChest > 0.0001 ? 1 / distToChest : 0;
+        pos.x += dx * invDist * step;
+        pos.y += dy * invDist * step;
+        pos.z += dz * invDist * step;
+        s.mesh.rotation.y += 7.5 * dt;
+      } else if (!s.grounded) {
+        s.vy -= 13.5 * dt;
+        pos.x += s.vx * dt;
+        pos.y += s.vy * dt;
+        pos.z += s.vz * dt;
+        s.mesh.rotation.y += 4.2 * dt;
+        const floorY = sampleMythicGroundHeight(pos.x, pos.z) + 0.28;
+        if (pos.y <= floorY) {
+          pos.y = floorY;
+          if (Math.abs(s.vy) > 1.8) {
+            s.vy = -s.vy * 0.36;
+            s.vx *= 0.55;
+            s.vz *= 0.55;
+          } else {
+            s.vy = 0;
+            s.vx = 0;
+            s.vz = 0;
+            s.grounded = true;
+          }
+        }
+      } else {
+        const floorY = sampleMythicGroundHeight(pos.x, pos.z) + 0.28;
+        pos.y = floorY + Math.sin(elapsed * 3.8 + s.phase) * 0.08;
+        s.mesh.rotation.y += 2.8 * dt;
+      }
+    }
+
+    // 5. 更新「地面月光共鳴陣」旋轉與玩家踩踏發光反應
+    let inMoonlightResonance = false;
+    for (let i = 0; i < resonanceCircles.length; i++) {
+      const rc = resonanceCircles[i];
+      const distXZ = Math.hypot(playerPos.x - rc.x, playerPos.z - rc.z);
+      const isInside = distXZ <= rc.radius && Math.abs(playerPos.y - rc.y) < 1.8;
+      if (isInside) {
+        inMoonlightResonance = true;
+      }
+
+      const targetBlend = isInside ? 1 : 0;
+      rc.activeBlend = THREE.MathUtils.lerp(rc.activeBlend, targetBlend, Math.min(1, dt * 8));
+
+      const rotMul = 1 + rc.activeBlend * 1.45;
+      rc.outerRing.rotation.z += dt * 0.42 * rotMul;
+      rc.innerRing.rotation.z -= dt * 0.72 * rotMul;
+
+      const pulse = Math.sin(elapsed * (2.4 + rc.activeBlend * 2.2) + i);
+      rc.outerMat.opacity = 0.48 + rc.activeBlend * 0.4 + pulse * 0.06;
+      rc.innerMat.opacity = 0.52 + rc.activeBlend * 0.42 + pulse * 0.08;
+      rc.coreMat.opacity = 0.1 + rc.activeBlend * 0.18 + pulse * 0.03;
+      const scalePulse = 1 + rc.activeBlend * 0.04 + pulse * 0.012;
+      rc.group.scale.set(scalePulse, 1, scalePulse);
+    }
+
+    return {
+      collectedShards,
+      inMoonlightResonance,
+      crystalExplosionHitboxes,
+      pillarsDestroyedCount,
+    };
+  }
+
   function dispose(): void {
+    for (let i = 0; i < crystalPillars.length; i++) {
+      const cp = crystalPillars[i];
+      if (!cp.destroyed) {
+        scene.remove(cp.group);
+        cp.crystalMat.dispose();
+        cp.haloMat.dispose();
+      }
+    }
+    crystalPillars.length = 0;
+
+    for (let i = 0; i < crystalShockwaves.length; i++) {
+      const sw = crystalShockwaves[i];
+      scene.remove(sw.outerMesh);
+      scene.remove(sw.innerMesh);
+      sw.outerGeo.dispose();
+      sw.outerMat.dispose();
+      sw.innerGeo.dispose();
+      sw.innerMat.dispose();
+    }
+    crystalShockwaves.length = 0;
+
+    for (let i = 0; i < crystalDebrisBursts.length; i++) {
+      const burst = crystalDebrisBursts[i];
+      for (let j = 0; j < burst.shards.length; j++) {
+        scene.remove(burst.shards[j].mesh);
+      }
+      burst.geo.dispose();
+      burst.mat.dispose();
+    }
+    crystalDebrisBursts.length = 0;
+
+    for (let i = 0; i < crystalShards.length; i++) {
+      scene.remove(crystalShards[i].mesh);
+    }
+    crystalShards.length = 0;
+    resonanceCircles.length = 0;
+
     for (let i = 0; i < sceneObjects.length; i++) {
       scene.remove(sceneObjects[i]);
     }
@@ -1571,6 +2305,7 @@ export function createWorld(
   return {
     moonLight,
     update,
+    updateCombatInteractions,
     getGroundHeight,
     resolveCollisions,
     getObstacles: () => publicObstacles,

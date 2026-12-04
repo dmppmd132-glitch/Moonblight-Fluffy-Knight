@@ -26,6 +26,7 @@ export interface BossOptions {
 
 export interface BossUpdateResult {
   didHitBoss: boolean;
+  didHeavyHit: boolean;
   bossKilled: boolean;
   playerDamaged: number;
   attackerPos: THREE.Vector3 | null;
@@ -55,6 +56,7 @@ export interface BossController {
     playerInvulnerable?: boolean
   ) => BossUpdateResult;
   getState: () => BossStateSnapshot;
+  getImminentAttackOrigin: (playerPos: THREE.Vector3) => THREE.Vector3 | null;
   setObstacles: (obstacles: readonly BossObstacle[]) => void;
   dispose: () => void;
 }
@@ -2825,9 +2827,9 @@ export function createBoss(
 
   function checkBossSwordHit(
     swordHitbox: SwordHitbox | readonly SwordHitbox[]
-  ): { didHit: boolean; killed: boolean } {
+  ): { didHit: boolean; didHeavyHit: boolean; killed: boolean } {
     if (phaseState === 'dying' || phaseState === 'dead') {
-      return { didHit: false, killed: false };
+      return { didHit: false, didHeavyHit: false, killed: false };
     }
 
     const hitboxes: readonly SwordHitbox[] = Array.isArray(swordHitbox)
@@ -2835,6 +2837,7 @@ export function createBoss(
       : [swordHitbox];
 
     let didHitAny = false;
+    let didHeavyHit = false;
     let killed = false;
     const bx = root.position.x;
     const bz = root.position.z;
@@ -2878,6 +2881,9 @@ export function createBoss(
       hb.onHit?.(bx, bz);
       hp = Math.max(0, hp - hb.damage);
       didHitAny = true;
+      if (hb.isHeavyOrUlt) {
+        didHeavyHit = true;
+      }
       applyFlashWhite();
 
       const sparkX = bx - (dist > 0.01 ? (dx / dist) * 0.7 : 0);
@@ -2921,7 +2927,7 @@ export function createBoss(
       }
     }
 
-    return { didHit: didHitAny, killed };
+    return { didHit: didHitAny, didHeavyHit, killed };
   }
 
   function updateVfxAndLoot(dt: number, playerPos: THREE.Vector3): number {
@@ -3696,6 +3702,7 @@ export function createBoss(
     if (dt <= 0) {
       return {
         didHitBoss: false,
+        didHeavyHit: false,
         bossKilled: false,
         playerDamaged: 0,
         attackerPos: null,
@@ -3726,6 +3733,7 @@ export function createBoss(
 
     return {
       didHitBoss: hitRes.didHit,
+      didHeavyHit: hitRes.didHeavyHit,
       bossKilled: hitRes.killed,
       playerDamaged: combatRes.playerDamaged,
       attackerPos: combatRes.attackerPos,
@@ -3736,6 +3744,37 @@ export function createBoss(
       maxHp: BOSS_MAX_HP,
       name: BOSS_NAME,
     };
+  }
+
+  function getImminentAttackOrigin(playerPos: THREE.Vector3): THREE.Vector3 | null {
+    if (phaseState === 'dying' || phaseState === 'dead') return null;
+
+    const remaining = stateDuration - stateTimer;
+    if (phaseState === 'telegraph' && remaining <= 0.28) {
+      if (currentAttack === 'execution') {
+        if (Math.hypot(playerPos.x - ultTargetX, playerPos.z - ultTargetZ) <= EXECUTIONER_ULT_RADIUS + 0.9) {
+          return new THREE.Vector3(ultTargetX, ultTargetY, ultTargetZ);
+        }
+      } else if (currentAttack === 'slam') {
+        if (Math.hypot(playerPos.x - lockedOriginX, playerPos.z - lockedOriginZ) <= SLAM_RADIUS + 0.9) {
+          return root.position.clone();
+        }
+      } else if (currentAttack === 'cleave') {
+        if (Math.hypot(playerPos.x - lockedOriginX, playerPos.z - lockedOriginZ) <= CLEAVE_RADIUS + 0.9) {
+          return root.position.clone();
+        }
+      } else if (currentAttack === 'charge') {
+        if (Math.hypot(playerPos.x - root.position.x, playerPos.z - root.position.z) <= 8.2) {
+          return root.position.clone();
+        }
+      }
+    } else if (phaseState === 'execute' && currentAttack === 'charge') {
+      if (Math.hypot(playerPos.x - root.position.x, playerPos.z - root.position.z) <= 4.4) {
+        return root.position.clone();
+      }
+    }
+
+    return null;
   }
 
   function dispose(): void {
@@ -3799,6 +3838,7 @@ export function createBoss(
       dying: phaseState === 'dying',
       currentAttack,
     }),
+    getImminentAttackOrigin,
     setObstacles: (obstacles: readonly BossObstacle[]) => {
       worldObstacles = obstacles;
     },

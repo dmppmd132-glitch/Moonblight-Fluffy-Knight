@@ -1054,6 +1054,153 @@ class SoundManager {
       echoOsc.stop(echoTime + echoDur + 0.01);
     }
   }
+
+  /**
+   * 黑蝕水晶柱碎裂音效：高頻晶體清脆炸裂聲 + 紫金能量衝擊波低頻震響
+   */
+  public playCrystalShatter(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+
+    // 1. 低中頻晶柱崩解衝擊波
+    const boomOsc = ctx.createOscillator();
+    const boomGain = ctx.createGain();
+    boomOsc.type = 'triangle';
+    boomOsc.frequency.setValueAtTime(165, now);
+    boomOsc.frequency.exponentialRampToValueAtTime(48, now + 0.24);
+
+    boomGain.gain.setValueAtTime(0.001, now);
+    boomGain.gain.linearRampToValueAtTime(0.32, now + 0.008);
+    boomGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.25);
+
+    boomOsc.connect(boomGain).connect(out);
+    boomOsc.start(now);
+    boomOsc.stop(now + 0.26);
+
+    // 2. 清脆玻璃/水晶高頻碎片飛濺噪音
+    if (this.noiseBuffer) {
+      const shatterSrc = ctx.createBufferSource();
+      shatterSrc.buffer = this.noiseBuffer;
+
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(2600, now);
+      hp.Q.setValueAtTime(1.4, now);
+
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, now);
+      nGain.gain.linearRampToValueAtTime(0.3, now + 0.005);
+      nGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.22);
+
+      shatterSrc.connect(hp).connect(nGain).connect(out);
+      shatterSrc.start(now);
+      shatterSrc.stop(now + 0.23);
+    }
+
+    // 3. 多聲道高頻晶體碎音泛音（模擬水晶碎片散落叮噹共鳴）
+    const chimes: Array<{ freqStart: number; freqEnd: number; delay: number; peak: number; dur: number }> = [
+      { freqStart: 2280, freqEnd: 1580, delay: 0.0, peak: 0.16, dur: 0.34 },
+      { freqStart: 3180, freqEnd: 2420, delay: 0.025, peak: 0.12, dur: 0.28 },
+      { freqStart: 2740, freqEnd: 1960, delay: 0.07, peak: 0.09, dur: 0.26 },
+    ];
+
+    for (let i = 0; i < chimes.length; i++) {
+      const c = chimes[i];
+      const t0 = now + c.delay;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(c.freqStart, t0);
+      osc.frequency.exponentialRampToValueAtTime(c.freqEnd, t0 + c.dur);
+
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(c.peak, t0 + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0006, t0 + c.dur);
+
+      osc.connect(g).connect(out);
+      osc.start(t0);
+      osc.stop(t0 + c.dur + 0.01);
+    }
+  }
+
+  /**
+   * 精英怪破防音效：清脆金屬架勢崩碎共鳴 + 重擊震盪
+   */
+  public playGuardBreak(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+
+    const thump = ctx.createOscillator();
+    const thumpGain = ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(140, now);
+    thump.frequency.exponentialRampToValueAtTime(38, now + 0.22);
+    thumpGain.gain.setValueAtTime(0.001, now);
+    thumpGain.gain.linearRampToValueAtTime(0.34, now + 0.006);
+    thumpGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.23);
+    thump.connect(thumpGain).connect(out);
+    thump.start(now);
+    thump.stop(now + 0.24);
+
+    const freqs = [987.77, 1479.98, 2217.46];
+    for (let i = 0; i < freqs.length; i++) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freqs[i], now + i * 0.015);
+      osc.frequency.exponentialRampToValueAtTime(freqs[i] * 0.88, now + 0.34);
+      gain.gain.setValueAtTime(0.001, now + i * 0.015);
+      gain.gain.linearRampToValueAtTime(0.18 - i * 0.03, now + i * 0.015 + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.0007, now + 0.35);
+      osc.connect(gain).connect(out);
+      osc.start(now + i * 0.015);
+      osc.stop(now + 0.36);
+    }
+  }
+
+  /**
+   * 完美閃避極限共鳴音效：清亮星月鐘鳴與時間凝滯氣流
+   */
+  public playPerfectDodge(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+
+    // 時間慢動作低頻下潛感
+    const warp = ctx.createOscillator();
+    const warpGain = ctx.createGain();
+    warp.type = 'sine';
+    warp.frequency.setValueAtTime(280, now);
+    warp.frequency.exponentialRampToValueAtTime(64, now + 0.32);
+    warpGain.gain.setValueAtTime(0.001, now);
+    warpGain.gain.linearRampToValueAtTime(0.24, now + 0.01);
+    warpGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.34);
+    warp.connect(warpGain).connect(out);
+    warp.start(now);
+    warp.stop(now + 0.35);
+
+    // 雙音星月共鳴鐘響
+    const notes = [1046.5, 1567.98, 2093.0];
+    for (let i = 0; i < notes.length; i++) {
+      const t0 = now + i * 0.035;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(notes[i], t0);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.16 - i * 0.025, t0 + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0006, t0 + 0.38);
+      osc.connect(g).connect(out);
+      osc.start(t0);
+      osc.stop(t0 + 0.39);
+    }
+  }
 }
 
 export const soundManager = new SoundManager();

@@ -276,6 +276,9 @@ const combatState = {
   bankedShards: 0,
   battleResult: 'playing' as BattleResult,
   hitstopTimer: 0,
+  bulletTimeTimer: 0,
+  comboCount: 0,
+  comboTimer: 0,
   bossHp: 0,
   bossMaxHp: 650,
   bossName: '',
@@ -309,13 +312,18 @@ const btnUltimate = document.getElementById('btn-ultimate') as HTMLElement;
 const ultimateLabelEl = document.getElementById('ultimate-label') as HTMLElement;
 const ultimateCooldownMask = document.getElementById('ultimate-cooldown-mask') as HTMLElement;
 const damageVignette = document.getElementById('damage-vignette') as HTMLElement;
+const bulletTimeVignette = document.getElementById('bullet-time-vignette') as HTMLElement;
 const bossHudEl = document.getElementById('boss-hud') as HTMLElement;
 const bossHudName = document.getElementById('boss-hud-name') as HTMLElement;
 const bossHpFill = document.getElementById('boss-hp-fill') as HTMLElement;
 const bossHpText = document.getElementById('boss-hud-hp-text') as HTMLElement;
 const bossAlertBanner = document.getElementById('boss-alert-banner') as HTMLElement;
 const musouComboBadge = document.getElementById('musou-combo-badge') as HTMLElement;
+const comboHudEl = document.getElementById('combo-counter-hud') as HTMLElement;
+const comboNumEl = document.getElementById('combo-num') as HTMLElement;
+const comboRankEl = document.getElementById('combo-rank') as HTMLElement;
 let bossAlertHideTimeout: number | null = null;
+let comboPopTimeout: number | null = null;
 let lastComboLabel = '';
 
 // 92x92 半透明圓形 2D 雷達小地圖（顯示於左上角血條狀態欄正下方）
@@ -535,9 +543,52 @@ function syncUltimateUi(): void {
   ultimateLabelEl.textContent = ready ? '無雙' : `${Math.ceil(cd)}s`;
   ultimateCooldownMask.style.transform = `scaleY(${Math.min(1, cd / ULTIMATE_COOLDOWN_SEC).toFixed(3)})`;
 }
+
+function getComboShardMultiplier(combo: number): number {
+  if (combo >= 100) return 1.5;
+  if (combo >= 50) return 1.35;
+  if (combo >= 20) return 1.2;
+  return 1.0;
+}
+
+function syncComboUi(pop = false): void {
+  const count = combatState.comboCount;
+  const visible = gamePhase === 'combat' && count > 0 && combatState.battleResult === 'playing';
+  comboHudEl.classList.toggle('visible', visible);
+  if (!visible) {
+    comboHudEl.classList.remove('tier-graceful', 'tier-frenzy', 'tier-musou', 'combo-pop');
+    comboRankEl.classList.remove('visible');
+    return;
+  }
+
+  comboNumEl.textContent = String(count);
+  comboHudEl.classList.toggle('tier-graceful', count >= 20 && count < 50);
+  comboHudEl.classList.toggle('tier-frenzy', count >= 50 && count < 100);
+  comboHudEl.classList.toggle('tier-musou', count >= 100);
+
+  let rankText = '';
+  if (count >= 100) rankText = '✧ 無雙 ✧';
+  else if (count >= 50) rankText = '★ 狂熱 ★';
+  else if (count >= 20) rankText = '✦ 優雅 ✦';
+  comboRankEl.textContent = rankText;
+  comboRankEl.classList.toggle('visible', rankText.length > 0);
+
+  if (pop) {
+    comboHudEl.classList.remove('combo-pop');
+    void comboHudEl.offsetWidth;
+    comboHudEl.classList.add('combo-pop');
+    if (comboPopTimeout !== null) window.clearTimeout(comboPopTimeout);
+    comboPopTimeout = window.setTimeout(() => {
+      comboHudEl.classList.remove('combo-pop');
+      comboPopTimeout = null;
+    }, 110);
+  }
+}
+
 updatePlayerHud();
 updateBossHud();
 syncUltimateUi();
+syncComboUi();
 
 function flashDamageVignette(): void {
   damageVignette.style.opacity = '1';
@@ -798,8 +849,19 @@ function handleJump(): void {
 function handleDodge(): void {
   if (gamePhase !== 'combat' || !combatSession || combatState.battleResult !== 'playing') return;
   soundManager.unlock();
+  const pos = combatSession.player.mesh.position;
+  const threatPos =
+    combatSession.boss?.getImminentAttackOrigin(pos) ??
+    combatSession.enemyManager?.getImminentAttackerPos(pos) ??
+    null;
+  if (threatPos && combatSession.player.triggerPerfectDodge(threatPos)) {
+    combatState.bulletTimeTimer = 0.45;
+    bulletTimeVignette.classList.add('active');
+    spawnBurst(pos.x, pos.y + 0.65, pos.z, 0x7dd3fc, 16, 5.2, 0.4);
+    showBossAlertBanner('⚡ 極限閃避 · 月光反擊！', 1400);
+    return;
+  }
   if (combatSession.player.triggerDodge()) {
-    const pos = combatSession.player.mesh.position;
     spawnBurst(pos.x, pos.y + 0.45, pos.z, 0x38bdf8, 10, 3.8, 0.32);
   }
 }
@@ -1241,6 +1303,11 @@ function enterCampfirePhase(): void {
   lastComboLabel = '';
   musouComboBadge.classList.remove('visible');
   musouComboBadge.textContent = '';
+  combatState.bulletTimeTimer = 0;
+  combatState.comboCount = 0;
+  combatState.comboTimer = 0;
+  bulletTimeVignette.classList.remove('active');
+  syncComboUi();
   disposeCombatSession();
 
   joyState.pointerId = null;
@@ -1352,6 +1419,9 @@ function enterCombatPhase(): void {
   combatState.bankedShards = 0;
   combatState.battleResult = 'playing';
   combatState.hitstopTimer = 0;
+  combatState.bulletTimeTimer = 0;
+  combatState.comboCount = 0;
+  combatState.comboTimer = 0;
   combatState.bossHp = 0;
   combatState.bossMaxHp = 650;
   combatState.bossName = '';
@@ -1361,11 +1431,13 @@ function enterCombatPhase(): void {
   syncLockOnUi();
   combatMapNameEl.textContent = mapConfig.name;
   hideBossAlertBanner();
+  bulletTimeVignette.classList.remove('active');
   minimapCanvas.style.display = 'block';
   updatePlayerHud();
   updateBossHud();
   syncSaveHud();
   syncUltimateUi();
+  syncComboUi();
   dodgeCooldownMask.style.transform = 'scaleY(0)';
   potionCooldownMask.style.transform = 'scaleY(0)';
   btnPotion.classList.remove('cooling');
@@ -1479,14 +1551,34 @@ function tick(): void {
     const session = combatSession;
 
     if (combatState.battleResult !== 'playing') {
+      combatState.bulletTimeTimer = 0;
+      bulletTimeVignette.classList.remove('active');
+      syncComboUi();
       updateParticles(rawDt);
       updateCamera(rawDt, session);
     } else if (combatState.hitstopTimer > 0) {
-      // 0.05 秒頓幀期間凍結角色與怪物模擬，僅保留鏡頭微震
+      // 重擊與破防觸發 0.035 秒微頓幀，僅保留鏡頭微震
       combatState.hitstopTimer = Math.max(0, combatState.hitstopTimer - rawDt);
       updateCamera(rawDt, session);
     } else {
-      session.world.update(rawDt, elapsed, session.player.mesh.position);
+      if (combatState.bulletTimeTimer > 0) {
+        combatState.bulletTimeTimer = Math.max(0, combatState.bulletTimeTimer - rawDt);
+        if (combatState.bulletTimeTimer <= 0) {
+          bulletTimeVignette.classList.remove('active');
+        }
+      }
+      const worldDt = combatState.bulletTimeTimer > 0 ? rawDt * 0.22 : rawDt;
+
+      if (combatState.comboTimer > 0) {
+        combatState.comboTimer = Math.max(0, combatState.comboTimer - rawDt);
+        if (combatState.comboTimer <= 0 && combatState.comboCount > 0) {
+          combatState.comboCount = 0;
+          syncComboUi();
+        }
+      }
+      const comboShardMult = getComboShardMultiplier(combatState.comboCount);
+
+      session.world.update(worldDt, elapsed, session.player.mesh.position);
 
       _targetPositions.length = 0;
       if (session.enemyManager) {
@@ -1537,6 +1629,26 @@ function tick(): void {
         _targetPositions
       );
       session.world.resolveCollisions(pPos, 0.45);
+      const hitboxes = session.player.getActiveHitboxes();
+      const meleeHitbox = session.player.getSwordHitbox();
+      const worldCombat = session.world.updateCombatInteractions(worldDt, elapsed, pPos, hitboxes);
+      session.player.setMoonlightResonance(worldCombat.inMoonlightResonance);
+
+      if (worldCombat.pillarsDestroyedCount > 0) {
+        const updatedObstacles = session.world.getObstacles();
+        session.enemyManager?.setObstacles(updatedObstacles);
+        session.boss?.setObstacles(updatedObstacles);
+        combatState.hitstopTimer = Math.max(combatState.hitstopTimer, 0.035);
+        cameraState.shakeDuration = Math.max(cameraState.shakeDuration, 0.22);
+        cameraState.shakeTimer = Math.max(cameraState.shakeTimer, 0.22);
+        cameraState.shakeIntensity = Math.max(cameraState.shakeIntensity, 0.28);
+      }
+
+      if (worldCombat.collectedShards > 0) {
+        combatState.sessionShards += worldCombat.collectedShards;
+        updatePlayerHud();
+      }
+
       dodgeCooldownMask.style.transform = `scaleY(${session.player
         .getDodgeCooldownRatio()
         .toFixed(3)})`;
@@ -1544,7 +1656,11 @@ function tick(): void {
       potionCooldownMask.style.transform = `scaleY(${potionCdRatio.toFixed(3)})`;
       btnPotion.classList.toggle('cooling', potionCdRatio > 0.001);
       if (combatState.ultimateCooldownTimer > 0) {
-        combatState.ultimateCooldownTimer = Math.max(0, combatState.ultimateCooldownTimer - rawDt);
+        const ultCdRate = worldCombat.inMoonlightResonance ? 2.0 : 1.0;
+        combatState.ultimateCooldownTimer = Math.max(
+          0,
+          combatState.ultimateCooldownTimer - rawDt * ultCdRate
+        );
         syncUltimateUi();
       }
       const skillCdRatio = session.player.getSkillCooldownRatio();
@@ -1560,15 +1676,19 @@ function tick(): void {
         musouComboBadge.classList.toggle('visible', comboLabel.length > 0);
       }
 
-      const hitboxes = session.player.getActiveHitboxes();
-      const meleeHitbox = session.player.getSwordHitbox();
+      let frameHits = 0;
+      const activeHitboxes =
+        worldCombat.crystalExplosionHitboxes.length > 0
+          ? [...hitboxes, ...worldCombat.crystalExplosionHitboxes]
+          : hitboxes;
       if (session.enemyManager) {
         const combatResult = session.enemyManager.update(
-          rawDt,
+          worldDt,
           pPos,
-          hitboxes,
+          activeHitboxes,
           session.camera,
-          session.player.isInvulnerable()
+          session.player.isInvulnerable(),
+          comboShardMult
         );
 
         // 同步怪物座標貼合三層立體地形高度
@@ -1583,16 +1703,38 @@ function tick(): void {
           }
         }
 
+        frameHits += combatResult.hitCount;
         if (combatResult.didHit) {
-          combatState.hitstopTimer = 0.05;
+          if (combatResult.didHeavyHit || combatResult.guardBrokenCount > 0) {
+            combatState.hitstopTimer = Math.max(combatState.hitstopTimer, 0.035);
+          }
           cameraState.shakeDuration = 0.1;
           cameraState.shakeTimer = 0.1;
-          cameraState.shakeIntensity = meleeHitbox.comboStep >= 3 ? 0.24 : 0.15;
+          cameraState.shakeIntensity =
+            combatResult.didHeavyHit || meleeHitbox.comboStep >= 3 ? 0.24 : 0.14;
+        }
+
+        if (combatResult.guardBrokenCount > 0) {
+          showBossAlertBanner('💥 破防！黑蝕小隊長陷入硬直', 1500);
         }
 
         if (combatResult.killedCount > 0) {
           combatState.sessionKills += combatResult.killedCount;
           updatePlayerHud();
+        }
+
+        if (combatResult.eliteKilledCount > 0) {
+          const addedPotions = session.player.refillPotion(combatResult.eliteKilledCount);
+          const refreshedHealth = session.player.getHealthState();
+          combatState.potions = refreshedHealth.potions;
+          updatePlayerHud();
+          spawnBurst(pPos.x, pPos.y + 1.0, pPos.z, 0xfacc15, 16, 4.6, 0.45);
+          showBossAlertBanner(
+            addedPotions > 0
+              ? '👑 擊敗黑蝕小隊長！大量碎片掉落 · 藥水 +1'
+              : '👑 擊敗黑蝕小隊長！大量微光碎片掉落',
+            2200
+          );
         }
 
         // 無雙雙據點佔領循環（踏入半徑 15 生成守衛，清光後壓制回血 +25）
@@ -1690,9 +1832,9 @@ function tick(): void {
 
       if (session.boss) {
         const bossRes = session.boss.update(
-          rawDt,
+          worldDt,
           pPos,
-          hitboxes,
+          activeHitboxes,
           session.player.isInvulnerable()
         );
         session.boss.root.position.y = session.world.getGroundHeight(
@@ -1705,10 +1847,14 @@ function tick(): void {
         updateBossHud();
 
         if (bossRes.didHitBoss) {
-          combatState.hitstopTimer = 0.05;
+          frameHits += 1;
+          if (bossRes.didHeavyHit) {
+            combatState.hitstopTimer = Math.max(combatState.hitstopTimer, 0.035);
+          }
           cameraState.shakeDuration = 0.11;
           cameraState.shakeTimer = 0.11;
-          cameraState.shakeIntensity = meleeHitbox.comboStep >= 3 ? 0.26 : 0.16;
+          cameraState.shakeIntensity =
+            bossRes.didHeavyHit || meleeHitbox.comboStep >= 3 ? 0.26 : 0.15;
         }
 
         if (bossRes.collectedShards > 0) {
@@ -1759,6 +1905,12 @@ function tick(): void {
         }
       }
 
+      if (frameHits > 0) {
+        combatState.comboCount += frameHits;
+        combatState.comboTimer = 3.5;
+        syncComboUi(true);
+      }
+
       const latestHealth = session.player.getHealthState();
       if (latestHealth.hp !== combatState.playerHp) {
         combatState.playerHp = latestHealth.hp;
@@ -1766,7 +1918,7 @@ function tick(): void {
         updatePlayerHud();
       }
 
-      updateParticles(rawDt);
+      updateParticles(worldDt);
       updateCamera(rawDt, session);
       drawMinimap(session, elapsed);
     }

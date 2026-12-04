@@ -44,6 +44,10 @@ export interface SwordHitbox {
   knockbackScale?: number;
   /** 命中敵人後附加的減速持續時間（秒） */
   slowDuration?: number;
+  /** 攻擊削韌／破防值（用於擊破精英怪小隊長黃色霸體條） */
+  poiseDamage?: number;
+  /** 是否為重擊終結技或無雙大招（命中時觸發 0.035 秒微頓幀） */
+  isHeavyOrUlt?: boolean;
   /** 命中敵人或 Boss 時觸發的回調（用於單體飛行道具消耗或吸血回復） */
   onHit?: (hitX: number, hitZ: number) => void;
   /** 額外整合的飛行道具與範圍特效判定框（供單一 getSwordHitbox 呼叫者同步取得） */
@@ -74,6 +78,8 @@ export interface PlayerController {
   triggerSkill: () => boolean;
   /** 觸發向移動方向（或面向方向）快速閃避衝刺 */
   triggerDodge: () => boolean;
+  /** 觸發完美閃避（極限閃避反擊）：閃現月光殘影並朝目標揮出高削韌月光反擊劍氣 */
+  triggerPerfectDodge: (threatPos?: THREE.Vector3 | null) => boolean;
   /** 觸發跳躍 */
   triggerJump: () => boolean;
   /** 出征前設定裝備武器（並重置動作狀態） */
@@ -88,10 +94,14 @@ export interface PlayerController {
   takeDamage: (amount: number, attackerPos?: THREE.Vector3, knockbackSpeed?: number) => boolean;
   /** 使用月光治療藥水恢復 35% 最大生命並進入 5 秒冷卻 */
   usePotion: () => boolean;
+  /** 直接補充指定數量藥水（上限 3 瓶，用於擊敗精英怪獎勵），回傳實際補充瓶數 */
+  refillPotion: (amount?: number) => number;
   /** 賦予短暫霸體／無敵保護（供無雙大招等技能呼叫） */
   grantSuperArmor: (duration: number) => void;
   /** 施放當前裝備武器的專屬無雙大招奧義（含 1.2 秒無敵霸體與專屬 3D 爆發判定） */
   triggerUltimate: (targets?: readonly THREE.Vector3[]) => void;
+  /** 同步角色是否站立於戰場「地面月光共鳴陣」內（賦予弱攻月光劍氣波加成） */
+  setMoonlightResonance: (active: boolean) => void;
   /** 直接恢復指定生命值（不消耗藥水，用於據點壓制獎勵） */
   heal: (amount: number) => number;
   /** 取得當前生命值、藥水數量與死亡狀態 */
@@ -725,6 +735,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     ultScytheSecondDone: false,
     ultScytheHealTotal: 0,
 
+    // 地面月光共鳴陣強化狀態（弱攻附帶額外月光劍氣波）
+    moonlightResonance: false,
+    resonanceWaveFired: false,
+
     // 最新移動方向（供連段鎖向、閃避與後空翻使用）
     lastInputX: 0,
     lastInputZ: 0,
@@ -1071,6 +1085,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       life?: number;
       scale?: number;
       colorHex?: number;
+      poiseDamage?: number;
+      isHeavyOrUlt?: boolean;
     }
   ): void {
     const kind = opts?.kind ?? 'crescent_wave';
@@ -1139,6 +1155,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         radius: 0.72 * baseScale,
         isRadial: true,
         knockbackScale: isTwinWave ? 0.8 : 1.45,
+        poiseDamage: opts?.poiseDamage ?? (isTwinWave ? 20 : 48),
+        isHeavyOrUlt: opts?.isHeavyOrUlt ?? !isTwinWave,
         onHit: (hitX, hitZ) => {
           spawnSkillBurst(hitX, waveY + 0.08, hitZ, trailColor, 10, 6.0, 0.32);
         },
@@ -1344,6 +1362,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         radius,
         isRadial: true,
         knockbackScale: isOrbital ? 1.4 : 0.6,
+        poiseDamage: isOrbital ? 52 : 34,
+        isHeavyOrUlt: true,
         onHit: (hitX, hitZ) => {
           spawnSkillBurst(hitX, startY, hitZ, isOrbital ? 0xfacc15 : 0xc084fc, 8, 5.2, 0.25);
         },
@@ -1427,6 +1447,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       isRadial: true,
       knockbackScale,
       slowDuration,
+      poiseDamage: comboStep >= 3 ? 52 : 24,
+      isHeavyOrUlt: comboStep >= 3,
       onHit,
     });
   }
@@ -1493,6 +1515,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     state.stepEventFired = false;
     state.slamImpactDone = false;
     state.crimsonHealNotified = false;
+    state.resonanceWaveFired = false;
     state.bodyBackflipAngle = 0;
     state.currentOnHit = undefined;
     slashVfx2.visible = false;
@@ -2223,6 +2246,56 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     return true;
   }
 
+  function triggerPerfectDodge(threatPos?: THREE.Vector3 | null): boolean {
+    if (!triggerDodge()) return false;
+
+    state.invulnTimer = Math.max(state.invulnTimer, 0.65);
+    soundManager.playPerfectDodge();
+    setActiveComboLabel('⚡ 極限閃避 · 月光反擊');
+
+    // 閃現兩道青銀月光殘影與月環爆發
+    spawnUltAfterimage(state.x, state.y, state.z, state.facingYaw, 0x7dd3fc);
+    spawnUltAfterimage(
+      state.x + state.dodgeDirX * 0.65,
+      state.y,
+      state.z + state.dodgeDirZ * 0.65,
+      state.facingYaw,
+      0xe0f2fe
+    );
+    spawnImpactRing(state.x, state.z, 0x7dd3fc, 0.4, 3.2, 0.34, state.currentGroundY + 0.07);
+    spawnSkillBurst(state.x, state.y + 0.9, state.z, 0x7dd3fc, 16, 6.4, 0.36);
+
+    // 自動朝攻擊來源（或鎖定目標／當前朝向）揮出一道高削韌月光反擊劍氣
+    let counterYaw = state.facingYaw;
+    if (threatPos) {
+      const tdx = threatPos.x - state.x;
+      const tdz = threatPos.z - state.z;
+      if (tdx * tdx + tdz * tdz > 0.001) {
+        counterYaw = Math.atan2(tdx, tdz);
+      }
+    } else if (state.hasLockedTarget) {
+      const ldx = state.lockedTarget.x - state.x;
+      const ldz = state.lockedTarget.z - state.z;
+      if (ldx * ldx + ldz * ldz > 0.001) {
+        counterYaw = Math.atan2(ldx, ldz);
+      }
+    }
+    const cDirX = Math.sin(counterYaw);
+    const cDirZ = Math.cos(counterYaw);
+    _vec3A.set(state.x + cDirX * 0.9, state.y + 0.9, state.z + cDirZ * 0.9);
+    spawnCrescentWave(_vec3A, cDirX, cDirZ, {
+      kind: 'crescent_wave',
+      damage: 72,
+      speed: 25,
+      life: 0.56,
+      scale: 0.96,
+      colorHex: 0x7dd3fc,
+      poiseDamage: 65,
+      isHeavyOrUlt: true,
+    });
+    return true;
+  }
+
   function setWeapon(weapon: WeaponId): void {
     currentWeapon = weapon;
     setWeaponVisual(weapon);
@@ -2303,15 +2376,28 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     return true;
   }
 
+  function refillPotion(amount = 1): number {
+    if (amount <= 0) return 0;
+    const prev = state.potions;
+    state.potions = Math.min(3, state.potions + Math.floor(amount));
+    return state.potions - prev;
+  }
+
   function grantSuperArmor(duration: number): void {
     if (!Number.isFinite(duration) || duration <= 0) return;
     state.invulnTimer = Math.max(state.invulnTimer, duration);
   }
 
-  function spawnUltAfterimage(x: number, y: number, z: number, yaw: number): void {
+  function spawnUltAfterimage(
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    colorHex = 0x38bdf8
+  ): void {
     const group = new THREE.Group();
     const mat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: colorHex,
       transparent: true,
       opacity: 0.56,
       blending: THREE.AdditiveBlending,
@@ -3843,6 +3929,16 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           _vec3A.y = state.y + 0.96;
           const aimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
           spawnMagicOrb(_vec3A, Math.sin(aimYaw), Math.cos(aimYaw), step === 4 ? 36 : 28);
+          if (state.moonlightResonance) {
+            spawnCrescentWave(_vec3A, Math.sin(aimYaw), Math.cos(aimYaw), {
+              kind: 'twin_wave',
+              damage: 18,
+              speed: 22,
+              life: 0.4,
+              scale: 0.56,
+              colorHex: 0x7dd3fc,
+            });
+          }
           state.moonOrbs = Math.min(4, state.moonOrbs + 1);
           spawnSkillBurst(_vec3A.x, _vec3A.y, _vec3A.z, 0xa855f7, 8, 4.2, 0.25);
         }
@@ -3882,6 +3978,16 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           } else {
             spawnStarlightArrow(_vec3A, Math.sin(baseAimYaw), Math.cos(baseAimYaw), {
               damage: step === 3 ? 32 : 26,
+            });
+          }
+          if (state.moonlightResonance) {
+            spawnCrescentWave(_vec3A, Math.sin(baseAimYaw), Math.cos(baseAimYaw), {
+              kind: 'twin_wave',
+              damage: 18,
+              speed: 23,
+              life: 0.42,
+              scale: 0.54,
+              colorHex: 0x7dd3fc,
             });
           }
           spawnSkillBurst(_vec3A.x, _vec3A.y, _vec3A.z, 0xfacc15, 5, 3.6, 0.18);
@@ -4110,6 +4216,21 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               : THREE.MathUtils.lerp(-2.65, -0.35, slashProgress);
           slashVfx.scale.setScalar(0.75 + slashProgress * 0.35);
         }
+      }
+
+      // 踩在「地面月光共鳴陣」內時，近戰弱攻揮擊瞬間額外釋放一道月光劍氣波
+      if (!isStaff && !isBow && state.moonlightResonance && state.inHitWindow && !state.resonanceWaveFired) {
+        state.resonanceWaveFired = true;
+        _vec3A.set(state.x + fwdX * 0.95, state.y + 0.88, state.z + fwdZ * 0.95);
+        const aimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
+        spawnCrescentWave(_vec3A, Math.sin(aimYaw), Math.cos(aimYaw), {
+          kind: 'twin_wave',
+          damage: 20,
+          speed: 21,
+          life: 0.42,
+          scale: 0.62,
+          colorHex: 0x7dd3fc,
+        });
       }
 
       // 通用輸入緩衝可取消點 (Cancel Window)
@@ -4755,6 +4876,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       hitboxCache.radius = state.currentRadius;
       hitboxCache.isRadial = state.currentIsRadial;
       hitboxCache.knockbackScale = state.currentKnockbackScale;
+      hitboxCache.poiseDamage = state.lightStep === 4 ? 26 : 16;
+      hitboxCache.isHeavyOrUlt = false;
       hitboxCache.onHit = undefined;
       hitboxCache.origin.set(state.x, state.y, state.z);
       const hitboxYaw =
@@ -4773,6 +4896,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         scytheTipAnchor.getWorldPosition(hitboxCache.bladeTip);
       }
 
+      const isScytheHeavyFinal =
+        state.actionMode === 'heavy' &&
+        (state.heavyKind === 'bs_c5' || state.heavyKind === 'bs_alt_cross' || state.heavyChainStep >= 3);
       hitboxCache.active = isMeleeActive;
       hitboxCache.comboStep = state.actionMode === 'heavy' ? 3 : state.lightStep;
       hitboxCache.attackId = state.attackId;
@@ -4781,6 +4907,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       hitboxCache.radius = state.currentRadius;
       hitboxCache.isRadial = state.currentIsRadial;
       hitboxCache.knockbackScale = state.currentKnockbackScale;
+      hitboxCache.poiseDamage = state.actionMode === 'heavy' ? 46 : state.lightStep === 4 ? 28 : 18;
+      hitboxCache.isHeavyOrUlt = isScytheHeavyFinal;
       hitboxCache.onHit = state.currentOnHit;
       hitboxCache.origin.set(state.x, state.y, state.z);
       hitboxCache.forward.set(fwdX, 0, fwdZ);
@@ -4795,6 +4923,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       hitboxCache.reach = 0;
       hitboxCache.radius = 0;
       hitboxCache.isRadial = false;
+      hitboxCache.poiseDamage = 0;
+      hitboxCache.isHeavyOrUlt = false;
       hitboxCache.onHit = undefined;
       hitboxCache.origin.set(state.x, state.y, state.z);
       hitboxCache.forward.set(fwdX, 0, fwdZ);
@@ -4804,6 +4934,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     bladeBaseAnchor.getWorldPosition(hitboxCache.bladeBase);
     bladeTipAnchor.getWorldPosition(hitboxCache.bladeTip);
 
+    const isGsHeavyFinal =
+      state.actionMode === 'heavy' &&
+      (state.heavyKind === 'gs_c5' || state.heavyChainStep >= 3);
     hitboxCache.active = isMeleeActive;
     hitboxCache.comboStep = state.actionMode === 'heavy' ? 3 : state.lightStep;
     hitboxCache.attackId = state.attackId;
@@ -4812,6 +4945,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     hitboxCache.radius = state.currentRadius;
     hitboxCache.isRadial = state.currentIsRadial;
     hitboxCache.knockbackScale = state.currentKnockbackScale;
+    hitboxCache.poiseDamage = state.actionMode === 'heavy' ? 48 : state.lightStep === 4 ? 28 : 18;
+    hitboxCache.isHeavyOrUlt = isGsHeavyFinal;
     hitboxCache.onHit = undefined;
     hitboxCache.origin.set(state.x, state.y, state.z);
     hitboxCache.forward.set(fwdX, 0, fwdZ);
@@ -4946,6 +5081,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     triggerAttack: triggerLightAttack,
     triggerSkill: triggerHeavyAttack,
     triggerDodge,
+    triggerPerfectDodge,
     triggerJump,
     setWeapon,
     getCurrentWeapon,
@@ -4953,8 +5089,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     applyUpgrades,
     takeDamage,
     usePotion,
+    refillPotion,
     grantSuperArmor,
     triggerUltimate,
+    setMoonlightResonance: (active: boolean) => {
+      state.moonlightResonance = active;
+    },
     heal,
     getHealthState,
     update,
