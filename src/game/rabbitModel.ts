@@ -1253,6 +1253,11 @@ export interface RabbitModelRefs {
   contactShadow: THREE.Mesh;
   slashPivot: THREE.Group;
   slashVfx: THREE.Mesh;
+  slashCoreVfx: THREE.Mesh;
+  defaultSlashGeo: THREE.BufferGeometry;
+  defaultSlashCoreGeo: THREE.BufferGeometry;
+  katanaSlashGeo: THREE.BufferGeometry;
+  katanaSlashCoreGeo: THREE.BufferGeometry;
   slashMat: THREE.MeshBasicMaterial;
   slashCoreMat: THREE.MeshBasicMaterial;
   slamRing: THREE.Mesh;
@@ -4091,86 +4096,133 @@ export function buildRabbitModel(
 
   const katanaBladeSteelMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1c2230,
-      metalness: 0.94,
-      roughness: 0.2,
-      emissive: 0x2b0912,
-      emissiveIntensity: 0.35,
+      color: 0x151a26,
+      metalness: 0.96,
+      roughness: 0.14,
+      emissive: 0x3b0714,
+      emissiveIntensity: 0.42,
+    })
+  );
+  const katanaFullerMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x090c14,
+      metalness: 0.9,
+      roughness: 0.34,
     })
   );
   const katanaCrimsonMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xfb7185,
       emissive: 0xe11d48,
-      emissiveIntensity: 2.35,
-      roughness: 0.16,
+      emissiveIntensity: 2.55,
+      roughness: 0.14,
       metalness: 0.12,
+    })
+  );
+  const katanaHamonAuraMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf43f5e,
+      emissive: 0xe11d48,
+      emissiveIntensity: 1.55,
+      transparent: true,
+      opacity: 0.62,
+      roughness: 0.2,
+      depthWrite: false,
     })
   );
   const katanaGoldMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xd4af37,
-      metalness: 0.88,
-      roughness: 0.24,
+      metalness: 0.9,
+      roughness: 0.22,
     })
   );
   const katanaSayaMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x11131a,
-      metalness: 0.45,
-      roughness: 0.32,
+      color: 0x10131c,
+      metalness: 0.52,
+      roughness: 0.28,
     })
   );
 
-  // 修長微彎太刀刀身（比例比雙刀長、比大劍纖細，帶優雅弧度與鋒利切先）
+  // 修長微彎太刀刀身（比單手劍修長、比大劍纖細，具流暢反弧與鋒利大切先）
   const katanaBladeShape = new THREE.Shape();
-  katanaBladeShape.moveTo(-0.022, 0);
-  katanaBladeShape.lineTo(0.022, 0);
-  katanaBladeShape.quadraticCurveTo(0.004, 0.62, -0.058, 1.22);
-  katanaBladeShape.lineTo(-0.075, 1.275);
-  katanaBladeShape.lineTo(-0.104, 1.175);
-  katanaBladeShape.quadraticCurveTo(-0.044, 0.62, -0.022, 0);
+  katanaBladeShape.moveTo(-0.02, 0);
+  katanaBladeShape.lineTo(0.02, 0);
+  katanaBladeShape.quadraticCurveTo(0.008, 0.46, -0.024, 0.9);
+  katanaBladeShape.quadraticCurveTo(-0.044, 1.15, -0.068, 1.31);
+  katanaBladeShape.lineTo(-0.088, 1.375);
+  katanaBladeShape.lineTo(-0.114, 1.26);
+  katanaBladeShape.quadraticCurveTo(-0.072, 0.88, -0.044, 0.46);
+  katanaBladeShape.quadraticCurveTo(-0.03, 0.2, -0.02, 0);
   katanaBladeShape.closePath();
 
   const katanaBladeGeo = trackGeo(
     new THREE.ExtrudeGeometry(katanaBladeShape, {
-      depth: 0.009,
+      depth: 0.008,
       bevelEnabled: true,
-      bevelThickness: 0.0045,
-      bevelSize: 0.0045,
+      bevelThickness: 0.004,
+      bevelSize: 0.004,
       bevelSegments: 2,
     })
   );
-  katanaBladeGeo.translate(0, 0, -0.0045);
+  katanaBladeGeo.translate(0, 0, -0.004);
 
   const katanaBladeMesh = new THREE.Mesh(katanaBladeGeo, katanaBladeSteelMat);
   katanaBladeMesh.position.set(0, 0.2, 0);
   katanaBladeMesh.castShadow = true;
   katanaGroup.add(katanaBladeMesh);
 
-  // 沿著刃口延伸的緋紅刃紋微光（TubeGeometry 貼合彎曲弧線）
+  // 刀背血槽（Bo-hi）強化暗金屬層次對比
+  const katanaFullerCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.005, 0.25, 0),
+    new THREE.Vector3(-0.003, 0.58, 0),
+    new THREE.Vector3(-0.026, 0.96, 0),
+    new THREE.Vector3(-0.06, 1.36, 0),
+  ]);
+  const katanaFullerMesh = new THREE.Mesh(
+    trackGeo(new THREE.TubeGeometry(katanaFullerCurve, 20, 0.0056, 6, false)),
+    katanaFullerMat
+  );
+  katanaGroup.add(katanaFullerMesh);
+
+  // 沿著刃口延伸的雙層緋紅刃紋微光（核心亮紋＋柔光暈帶）
   const katanaHamonCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(-0.022, 0.22, 0),
-    new THREE.Vector3(-0.036, 0.54, 0),
-    new THREE.Vector3(-0.062, 0.92, 0),
-    new THREE.Vector3(-0.098, 1.36, 0),
-    new THREE.Vector3(-0.075, 1.465, 0),
+    new THREE.Vector3(-0.034, 0.56, 0),
+    new THREE.Vector3(-0.058, 0.92, 0),
+    new THREE.Vector3(-0.092, 1.28, 0),
+    new THREE.Vector3(-0.112, 1.46, 0),
+    new THREE.Vector3(-0.088, 1.565, 0),
   ]);
-  const katanaHamonGeo = trackGeo(new THREE.TubeGeometry(katanaHamonCurve, 22, 0.0062, 6, false));
+  const katanaHamonGeo = trackGeo(new THREE.TubeGeometry(katanaHamonCurve, 24, 0.0054, 6, false));
   const katanaHamonMesh = new THREE.Mesh(katanaHamonGeo, katanaCrimsonMat);
   katanaGroup.add(katanaHamonMesh);
 
-  // 銅金鎺（刀根吞口）
+  const katanaHamonAuraGeo = trackGeo(
+    new THREE.TubeGeometry(katanaHamonCurve, 20, 0.011, 6, false)
+  );
+  const katanaHamonAuraMesh = new THREE.Mesh(katanaHamonAuraGeo, katanaHamonAuraMat);
+  katanaGroup.add(katanaHamonAuraMesh);
+
+  // 銅金鎺（刀根吞口）與雙重切羽（Seppa）
   const katanaHabaki = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.05, 0.036, 0.025)),
+    trackGeo(new THREE.BoxGeometry(0.048, 0.038, 0.024)),
     katanaGoldMat
   );
-  katanaHabaki.position.set(0, 0.205, 0);
+  katanaHabaki.position.set(0, 0.206, 0);
   katanaGroup.add(katanaHabaki);
 
-  // 圓形鍔（護手）＋ 金邊裝飾環
+  const katanaSeppaTop = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.038, 0.038, 0.006, 16)),
+    katanaGoldMat
+  );
+  katanaSeppaTop.position.set(0, 0.188, 0);
+  katanaGroup.add(katanaSeppaTop);
+
+  // 圓形透雕鍔（護手）＋ 金邊裝飾環 ＋ 緋紅四向鏤空點綴
   const katanaTsuba = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.088, 0.088, 0.014, 24)),
+    trackGeo(new THREE.CylinderGeometry(0.088, 0.088, 0.013, 24)),
     darkMetalMat
   );
   katanaTsuba.position.set(0, 0.178, 0);
@@ -4185,31 +4237,46 @@ export function buildRabbitModel(
   katanaTsubaRim.position.set(0, 0.178, 0);
   katanaGroup.add(katanaTsubaRim);
 
-  // 深色纏柄（柄卷與菱格織帶＋柄頭）
+  const tsubaStudGeo = trackGeo(new THREE.CylinderGeometry(0.01, 0.01, 0.016, 8));
+  for (let i = 0; i < 4; i++) {
+    const ang = (i * Math.PI) / 2 + Math.PI / 4;
+    const stud = new THREE.Mesh(tsubaStudGeo, katanaCrimsonMat);
+    stud.position.set(Math.cos(ang) * 0.052, 0.178, Math.sin(ang) * 0.052);
+    katanaGroup.add(stud);
+  }
+
+  // 深色纏柄（緣金 Fuchi ＋ 菱格柄卷 Tsuka-ito ＋ 柄頭 Kashira）
+  const katanaFuchi = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.025, 0.023, 0.024, 10)),
+    katanaGoldMat
+  );
+  katanaFuchi.position.set(0, 0.16, 0);
+  katanaGroup.add(katanaFuchi);
+
   const katanaTsuka = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.022, 0.024, 0.35, 10)),
+    trackGeo(new THREE.CylinderGeometry(0.021, 0.023, 0.34, 10)),
     hiltLeatherMat
   );
-  katanaTsuka.position.set(0, -0.005, 0);
+  katanaTsuka.position.set(0, -0.01, 0);
   katanaGroup.add(katanaTsuka);
 
-  const tsukaItoGeo = trackGeo(new THREE.TorusGeometry(0.0245, 0.0044, 5, 10));
-  for (let i = 0; i < 4; i++) {
+  const tsukaItoGeo = trackGeo(new THREE.TorusGeometry(0.0235, 0.0042, 5, 10));
+  for (let i = 0; i < 6; i++) {
     const wrapBand = new THREE.Mesh(tsukaItoGeo, katanaCrimsonMat);
-    wrapBand.position.set(0, -0.12 + i * 0.072, 0);
-    wrapBand.rotation.x = Math.PI * 0.5 + (i % 2 === 0 ? 0.28 : -0.28);
+    wrapBand.position.set(0, -0.145 + i * 0.054, 0);
+    wrapBand.rotation.x = Math.PI * 0.5 + (i % 2 === 0 ? 0.34 : -0.34);
     katanaGroup.add(wrapBand);
   }
 
   const katanaKashira = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.025, 0.021, 0.032, 10)),
+    trackGeo(new THREE.CylinderGeometry(0.025, 0.02, 0.032, 10)),
     katanaGoldMat
   );
-  katanaKashira.position.set(0, -0.186, 0);
+  katanaKashira.position.set(0, -0.19, 0);
   katanaGroup.add(katanaKashira);
 
   const katanaLowerGripAnchor = new THREE.Object3D();
-  katanaLowerGripAnchor.position.set(0, -0.1, 0);
+  katanaLowerGripAnchor.position.set(0, -0.105, 0);
   katanaGroup.add(katanaLowerGripAnchor);
 
   const katanaBaseAnchor = new THREE.Object3D();
@@ -4217,50 +4284,50 @@ export function buildRabbitModel(
   katanaGroup.add(katanaBaseAnchor);
 
   const katanaTipAnchor = new THREE.Object3D();
-  katanaTipAnchor.position.set(-0.075, 1.475, 0);
+  katanaTipAnchor.position.set(-0.088, 1.575, 0);
   katanaGroup.add(katanaTipAnchor);
 
-  // 左腰佩帶刀鞘（僅於裝備緋紅太刀時顯示，懸空斜掛於腰間不拖地）
+  // 左腰佩帶刀鞘（僅於裝備緋紅太刀時顯示，微上揚外展貼合左腰帶不穿模、不觸地）
   const katanaScabbardGroup = new THREE.Group();
-  katanaScabbardGroup.position.set(0.28, 0.24, -0.02);
-  katanaScabbardGroup.rotation.set(-0.42, 0.2, 0.14);
+  katanaScabbardGroup.position.set(0.31, 0.34, 0.01);
+  katanaScabbardGroup.rotation.set(0.28, -0.18, 0.12);
   katanaScabbardGroup.visible = false;
   bodyPivot.add(katanaScabbardGroup);
 
   const sayaCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0.18, 0.28),
-    new THREE.Vector3(0, 0.06, -0.15),
-    new THREE.Vector3(0, -0.02, -0.62),
-    new THREE.Vector3(0, -0.06, -0.98),
+    new THREE.Vector3(0, 0.04, 0.24),
+    new THREE.Vector3(0.01, 0.03, -0.16),
+    new THREE.Vector3(0.02, 0.05, -0.56),
+    new THREE.Vector3(0.03, 0.08, -0.94),
   ]);
   const sayaBody = new THREE.Mesh(
-    trackGeo(new THREE.TubeGeometry(sayaCurve, 18, 0.026, 8, false)),
+    trackGeo(new THREE.TubeGeometry(sayaCurve, 20, 0.024, 8, false)),
     katanaSayaMat
   );
   sayaBody.castShadow = true;
   katanaScabbardGroup.add(sayaBody);
 
   const sayaKoiguchi = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(0.03, 0.0068, 6, 16)),
+    trackGeo(new THREE.TorusGeometry(0.028, 0.0064, 6, 16)),
     katanaGoldMat
   );
-  sayaKoiguchi.position.set(0, 0.18, 0.28);
-  sayaKoiguchi.rotation.x = 0.28;
+  sayaKoiguchi.position.set(0, 0.04, 0.24);
+  sayaKoiguchi.rotation.x = 0.08;
   katanaScabbardGroup.add(sayaKoiguchi);
 
-  const sayaSageoGeo = trackGeo(new THREE.TorusGeometry(0.028, 0.0062, 6, 14));
+  const sayaSageoGeo = trackGeo(new THREE.TorusGeometry(0.027, 0.0058, 6, 14));
   for (let i = 0; i < 2; i++) {
     const sageo = new THREE.Mesh(sayaSageoGeo, katanaCrimsonMat);
-    sageo.position.set(0, 0.1 - i * 0.03, 0.04 - i * 0.08);
-    sageo.rotation.x = 0.25;
+    sageo.position.set(0.008, 0.032, 0.04 - i * 0.075);
+    sageo.rotation.x = 0.06;
     katanaScabbardGroup.add(sageo);
   }
 
   const sayaKojiri = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.027, 8, 8)),
+    trackGeo(new THREE.SphereGeometry(0.025, 8, 8)),
     katanaGoldMat
   );
-  sayaKojiri.position.set(0, -0.06, -0.98);
+  sayaKojiri.position.set(0.03, 0.08, -0.94);
   katanaScabbardGroup.add(sayaKojiri);
 
   // =========================================================================
@@ -4483,6 +4550,12 @@ export function buildRabbitModel(
   slashPivot.position.set(0, 0.64, 0.24);
   root.add(slashPivot);
 
+  const defaultSlashGeo = trackGeo(createCrescentGeometry(0.95, 2.25, Math.PI * 0.95, 28));
+  const defaultSlashCoreGeo = trackGeo(createCrescentGeometry(1.65, 2.22, Math.PI * 0.85, 24));
+  // 緋紅太刀專用銳利修長弧形刀光
+  const katanaSlashGeo = trackGeo(createCrescentGeometry(1.7, 2.46, Math.PI * 1.12, 30));
+  const katanaSlashCoreGeo = trackGeo(createCrescentGeometry(2.08, 2.44, Math.PI * 1.02, 26));
+
   const slashMat = trackMat(
     new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
@@ -4493,10 +4566,7 @@ export function buildRabbitModel(
       depthWrite: false,
     })
   );
-  const slashVfx = new THREE.Mesh(
-    trackGeo(createCrescentGeometry(0.95, 2.25, Math.PI * 0.95, 28)),
-    slashMat
-  );
+  const slashVfx = new THREE.Mesh(defaultSlashGeo, slashMat);
   slashVfx.visible = false;
   slashPivot.add(slashVfx);
 
@@ -4510,10 +4580,7 @@ export function buildRabbitModel(
       depthWrite: false,
     })
   );
-  const slashCoreVfx = new THREE.Mesh(
-    trackGeo(createCrescentGeometry(1.65, 2.22, Math.PI * 0.85, 24)),
-    slashCoreMat
-  );
+  const slashCoreVfx = new THREE.Mesh(defaultSlashCoreGeo, slashCoreMat);
   slashVfx.add(slashCoreVfx);
 
   const slamRingMat = trackMat(
@@ -4524,6 +4591,9 @@ export function buildRabbitModel(
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     })
   );
   const slamRing = new THREE.Mesh(
@@ -4531,7 +4601,7 @@ export function buildRabbitModel(
     slamRingMat
   );
   slamRing.rotation.x = -Math.PI / 2;
-  slamRing.position.y = 0.04;
+  slamRing.position.y = 0.06;
   slamRing.visible = false;
   scene.add(slamRing);
 
@@ -4688,6 +4758,11 @@ export function buildRabbitModel(
     contactShadow,
     slashPivot,
     slashVfx,
+    slashCoreVfx,
+    defaultSlashGeo,
+    defaultSlashCoreGeo,
+    katanaSlashGeo,
+    katanaSlashCoreGeo,
     slashMat,
     slashCoreMat,
     slamRing,

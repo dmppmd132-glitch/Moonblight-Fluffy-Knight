@@ -42,6 +42,7 @@ function getSharedSilentBuffer(ctx: AudioContext): AudioBuffer {
 class SoundManager {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private limiter: DynamicsCompressorNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private muted = false;
   private unlocked = false;
@@ -79,8 +80,18 @@ class SoundManager {
 
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.setValueAtTime(this.muted ? 0 : 1, this.ctx.currentTime);
-      this.masterGain.connect(this.ctx.destination);
+      this.masterGain.gain.setValueAtTime(this.muted ? 0 : 0.92, this.ctx.currentTime);
+
+      // 主輸出防破音壓限器：保護連續多段閃斬與破防音效疊加時不爆音失真
+      this.limiter = this.ctx.createDynamicsCompressor();
+      this.limiter.threshold.setValueAtTime(-10, this.ctx.currentTime);
+      this.limiter.knee.setValueAtTime(12, this.ctx.currentTime);
+      this.limiter.ratio.setValueAtTime(8, this.ctx.currentTime);
+      this.limiter.attack.setValueAtTime(0.002, this.ctx.currentTime);
+      this.limiter.release.setValueAtTime(0.12, this.ctx.currentTime);
+
+      this.masterGain.connect(this.limiter);
+      this.limiter.connect(this.ctx.destination);
       this.noiseBuffer = getSharedNoiseBuffer(this.ctx);
     } else if (!this.noiseBuffer) {
       this.noiseBuffer = getSharedNoiseBuffer(this.ctx);
@@ -119,7 +130,7 @@ class SoundManager {
   public setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.ctx && this.masterGain) {
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : 1, this.ctx.currentTime, 0.015);
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.92, this.ctx.currentTime, 0.015);
     }
   }
 
@@ -1317,54 +1328,55 @@ class SoundManager {
   }
 
   /**
-   * 太刀無雙「居合連續閃斬」高頻劍鳴：瞬閃撕裂空間的高音刃鳴與俐落衝擊
+   * 太刀無雙「居合連續閃斬」高頻劍鳴：瞬閃撕裂空間的高音刃鳴與俐落衝擊（含動態餘裕防破音）
    */
   public playKatanaUltFlash(flashIndex = 0): void {
     const ready = this.getReadyNodes();
     if (!ready) return;
 
     const { ctx, out, now } = ready;
-    const basePitch = 2480 + (flashIndex % 5) * 165;
+    const isFinale = flashIndex >= 7;
+    const basePitch = 2360 + (flashIndex % 6) * 155;
 
     const pingOsc = ctx.createOscillator();
     const pingGain = ctx.createGain();
     pingOsc.type = 'sine';
     pingOsc.frequency.setValueAtTime(basePitch, now);
-    pingOsc.frequency.exponentialRampToValueAtTime(basePitch * 1.42, now + 0.045);
-    pingOsc.frequency.exponentialRampToValueAtTime(basePitch * 0.92, now + 0.16);
+    pingOsc.frequency.exponentialRampToValueAtTime(basePitch * 1.38, now + 0.042);
+    pingOsc.frequency.exponentialRampToValueAtTime(basePitch * 0.9, now + 0.145);
     pingGain.gain.setValueAtTime(0.001, now);
-    pingGain.gain.linearRampToValueAtTime(0.17, now + 0.004);
-    pingGain.gain.exponentialRampToValueAtTime(0.0007, now + 0.17);
+    pingGain.gain.linearRampToValueAtTime(isFinale ? 0.16 : 0.12, now + 0.004);
+    pingGain.gain.exponentialRampToValueAtTime(0.0007, now + 0.155);
     pingOsc.connect(pingGain).connect(out);
     pingOsc.start(now);
-    pingOsc.stop(now + 0.18);
+    pingOsc.stop(now + 0.165);
 
     const overtoneOsc = ctx.createOscillator();
     const overtoneGain = ctx.createGain();
     overtoneOsc.type = 'triangle';
-    overtoneOsc.frequency.setValueAtTime(basePitch * 1.5, now);
-    overtoneOsc.frequency.exponentialRampToValueAtTime(basePitch * 1.18, now + 0.11);
+    overtoneOsc.frequency.setValueAtTime(basePitch * 1.48, now);
+    overtoneOsc.frequency.exponentialRampToValueAtTime(basePitch * 1.15, now + 0.1);
     overtoneGain.gain.setValueAtTime(0.001, now);
-    overtoneGain.gain.linearRampToValueAtTime(0.09, now + 0.003);
-    overtoneGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.12);
+    overtoneGain.gain.linearRampToValueAtTime(isFinale ? 0.085 : 0.062, now + 0.003);
+    overtoneGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.11);
     overtoneOsc.connect(overtoneGain).connect(out);
     overtoneOsc.start(now);
-    overtoneOsc.stop(now + 0.13);
+    overtoneOsc.stop(now + 0.12);
 
     if (this.noiseBuffer) {
-      const sliceDur = 0.075;
+      const sliceDur = isFinale ? 0.095 : 0.068;
       const sliceSrc = ctx.createBufferSource();
       sliceSrc.buffer = this.noiseBuffer;
 
       const hp = ctx.createBiquadFilter();
       hp.type = 'bandpass';
-      hp.Q.setValueAtTime(3.8, now);
-      hp.frequency.setValueAtTime(4200, now);
-      hp.frequency.exponentialRampToValueAtTime(1100, now + sliceDur);
+      hp.Q.setValueAtTime(3.6, now);
+      hp.frequency.setValueAtTime(4100, now);
+      hp.frequency.exponentialRampToValueAtTime(1050, now + sliceDur);
 
       const sGain = ctx.createGain();
       sGain.gain.setValueAtTime(0.001, now);
-      sGain.gain.linearRampToValueAtTime(0.24, now + 0.004);
+      sGain.gain.linearRampToValueAtTime(isFinale ? 0.22 : 0.16, now + 0.004);
       sGain.gain.exponentialRampToValueAtTime(0.0008, now + sliceDur);
 
       sliceSrc.connect(hp).connect(sGain).connect(out);

@@ -47,6 +47,8 @@ export interface SwordHitbox {
   slowDuration?: number;
   /** 攻擊削韌／破防值（用於擊破精英怪小隊長黃色霸體條） */
   poiseDamage?: number;
+  /** 對持盾正面格擋與精英怪韌性條的額外破防倍率（太刀專屬高破防） */
+  shieldBreakMult?: number;
   /** 是否為重擊終結技或無雙大招（命中時觸發 0.035 秒微頓幀） */
   isHeavyOrUlt?: boolean;
   /** 命中敵人或 Boss 時觸發的回調（用於單體飛行道具消耗或吸血回復） */
@@ -375,7 +377,10 @@ interface UltStarlightArrowRainZone {
 }
 
 interface UltKatanaSlash {
+  active: boolean;
   group: THREE.Group;
+  outerMesh: THREE.Mesh;
+  coreMesh: THREE.Mesh;
   outerMat: THREE.MeshBasicMaterial;
   coreMat: THREE.MeshBasicMaterial;
   life: number;
@@ -471,6 +476,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     contactShadow,
     slashPivot,
     slashVfx,
+    slashCoreVfx,
+    defaultSlashGeo,
+    defaultSlashCoreGeo,
+    katanaSlashGeo,
+    katanaSlashCoreGeo,
     slashMat,
     slashCoreMat,
     slamRing,
@@ -481,7 +491,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     dispose: disposeRabbitModel,
   } = buildRabbitModel(scene);
 
-  // 第二道交錯劍氣（雙刀十字斬、血月圓舞旋風、幽影十字血刃共用）
+  // 第二道交錯劍氣（雙刀十字斬、血月圓舞旋風、幽影十字血刃與太刀燕返共用）
   const slashPivot2 = new THREE.Group();
   slashPivot2.position.copy(slashPivot.position);
   root.add(slashPivot2);
@@ -490,9 +500,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   slashVfx2.visible = false;
   slashPivot2.add(slashVfx2);
 
+  let slashCoreVfx2: THREE.Mesh | null = null;
   if (slashVfx.children.length > 0 && slashVfx.children[0] instanceof THREE.Mesh) {
-    const coreClone = new THREE.Mesh(slashVfx.children[0].geometry, slashCoreMat);
-    slashVfx2.add(coreClone);
+    slashCoreVfx2 = new THREE.Mesh(slashVfx.children[0].geometry, slashCoreMat);
+    slashVfx2.add(slashCoreVfx2);
   }
 
   // 雙刀劍刃判定錨點
@@ -725,7 +736,44 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   const ultCoronaZones: UltCoronaZone[] = [];
   const ultScytheZones: UltScytheZone[] = [];
   const ultStarlightRainZones: UltStarlightArrowRainZone[] = [];
+  const KATANA_FLASH_POOL_SIZE = 24;
   const ultKatanaSlashes: UltKatanaSlash[] = [];
+  for (let i = 0; i < KATANA_FLASH_POOL_SIZE; i++) {
+    const group = new THREE.Group();
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0xe11d48,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xffe4e6,
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const outerMesh = new THREE.Mesh(sharedGeos.katanaFlashOuter, outerMat);
+    const coreMesh = new THREE.Mesh(sharedGeos.katanaFlashCore, coreMat);
+    group.add(outerMesh);
+    group.add(coreMesh);
+    group.visible = false;
+    scene.add(group);
+    ultKatanaSlashes.push({
+      active: false,
+      group,
+      outerMesh,
+      coreMesh,
+      outerMat,
+      coreMat,
+      life: 0,
+      maxLife: 0.34,
+      startScaleX: 1.6,
+      endScaleX: 0.14,
+    });
+  }
+  let ultKatanaSlashPoolCursor = 0;
   const ultKatanaTargets: THREE.Vector3[] = [];
   const frameAoEPulses: SwordHitbox[] = [];
   const extraHitboxesCache: SwordHitbox[] = [];
@@ -838,6 +886,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     ultKatanaOriginZ: 0,
     ultKatanaBaseYaw: 0,
     ultKatanaFinaleDone: false,
+    currentShieldBreakMult: 1.0,
 
     // 地面月光共鳴陣強化狀態（弱攻附帶額外月光劍氣波）
     moonlightResonance: false,
@@ -909,6 +958,18 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   }
 
   function syncSlashColorForWeapon(weapon: WeaponId, overrideHex?: number): void {
+    const useKatanaArc = weapon === 'katana' && overrideHex === undefined;
+    const targetOuterGeo = useKatanaArc ? katanaSlashGeo : defaultSlashGeo;
+    const targetCoreGeo = useKatanaArc ? katanaSlashCoreGeo : defaultSlashCoreGeo;
+    if (slashVfx.geometry !== targetOuterGeo) {
+      slashVfx.geometry = targetOuterGeo;
+      slashCoreVfx.geometry = targetCoreGeo;
+      slashVfx2.geometry = targetOuterGeo;
+      if (slashCoreVfx2) {
+        slashCoreVfx2.geometry = targetCoreGeo;
+      }
+    }
+
     if (overrideHex !== undefined) {
       slashMat.color.setHex(overrideHex);
       slashCoreMat.color.setHex(
@@ -954,42 +1015,35 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     maxLife = 0.34,
     outerColorHex = 0xe11d48
   ): void {
-    const group = new THREE.Group();
-    const outerMat = new THREE.MeshBasicMaterial({
-      color: outerColorHex,
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: 0xffe4e6,
-      transparent: true,
-      opacity: 0.98,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const outerMesh = new THREE.Mesh(sharedGeos.katanaFlashOuter, outerMat);
-    outerMesh.scale.set(1, 1, length);
-    group.add(outerMesh);
+    let slot: UltKatanaSlash | null = null;
+    for (let i = 0; i < KATANA_FLASH_POOL_SIZE; i++) {
+      const idx = (ultKatanaSlashPoolCursor + i) % KATANA_FLASH_POOL_SIZE;
+      if (!ultKatanaSlashes[idx].active) {
+        slot = ultKatanaSlashes[idx];
+        ultKatanaSlashPoolCursor = (idx + 1) % KATANA_FLASH_POOL_SIZE;
+        break;
+      }
+    }
+    if (!slot) {
+      slot = ultKatanaSlashes[ultKatanaSlashPoolCursor];
+      ultKatanaSlashPoolCursor = (ultKatanaSlashPoolCursor + 1) % KATANA_FLASH_POOL_SIZE;
+    }
 
-    const coreMesh = new THREE.Mesh(sharedGeos.katanaFlashCore, coreMat);
-    coreMesh.scale.set(1, 1, length * 1.04);
-    group.add(coreMesh);
-
-    group.position.set(cx, cy, cz);
-    group.rotation.order = 'YXZ';
-    group.rotation.set(pitch, yaw, roll);
-    scene.add(group);
-    ultKatanaSlashes.push({
-      group,
-      outerMat,
-      coreMat,
-      life: maxLife,
-      maxLife,
-      startScaleX: 1.6,
-      endScaleX: 0.14,
-    });
+    slot.active = true;
+    slot.life = maxLife;
+    slot.maxLife = maxLife;
+    slot.startScaleX = 1.65;
+    slot.endScaleX = 0.14;
+    slot.outerMat.color.setHex(outerColorHex);
+    slot.outerMat.opacity = 0.94;
+    slot.coreMat.opacity = 0.98;
+    slot.outerMesh.scale.set(1, 1, length);
+    slot.coreMesh.scale.set(1, 1, length * 1.05);
+    slot.group.position.set(cx, cy, cz);
+    slot.group.rotation.order = 'YXZ';
+    slot.group.rotation.set(pitch, yaw, roll);
+    slot.group.scale.set(1.65, 1.65, 1);
+    slot.group.visible = true;
   }
 
   function spawnSkillBurst(
@@ -1278,6 +1332,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       scale?: number;
       colorHex?: number;
       poiseDamage?: number;
+      shieldBreakMult?: number;
       isHeavyOrUlt?: boolean;
     }
   ): void {
@@ -1357,6 +1412,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         isRadial: true,
         knockbackScale: isTwinWave ? 0.8 : 1.45,
         poiseDamage: opts?.poiseDamage ?? (isTwinWave ? 20 : 48),
+        shieldBreakMult: opts?.shieldBreakMult,
         isHeavyOrUlt: opts?.isHeavyOrUlt ?? !isTwinWave,
         onHit: (hitX, hitZ) => {
           spawnSkillBurst(hitX, waveY + 0.08, hitZ, trailColor, 10, 6.0, 0.32);
@@ -1632,7 +1688,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     comboStep = 3,
     y = state.currentGroundY,
     slowDuration?: number,
-    poiseOverride?: number
+    poiseOverride?: number,
+    shieldBreakMult?: number
   ): void {
     const attackId = allocAttackId();
     frameAoEPulses.push({
@@ -1650,6 +1707,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       knockbackScale,
       slowDuration,
       poiseDamage: poiseOverride ?? (comboStep >= 3 ? 52 : 24),
+      shieldBreakMult,
       isHeavyOrUlt: comboStep >= 3,
       onHit,
     });
@@ -1720,6 +1778,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     state.crimsonHealNotified = false;
     state.resonanceWaveFired = false;
     state.bodyBackflipAngle = 0;
+    state.currentShieldBreakMult = 1.0;
     state.currentOnHit = undefined;
     slashVfx2.visible = false;
     syncSlashColorForWeapon(currentWeapon);
@@ -1896,66 +1955,68 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
 
     if (currentWeapon === 'katana') {
-      state.currentRadius = 0.56;
+      state.currentRadius = 0.6;
+      state.currentShieldBreakMult = 1.85;
       if (step === 1) {
-        const crit = rollKatanaCritDamage(30, 0.4, 1.65);
+        const crit = rollKatanaCritDamage(34, 0.46, 1.75);
         state.currentIsCrit = crit.isCrit;
         state.currentDamage = crit.damage;
-        state.currentPoiseDamage = crit.isCrit ? 42 : 32;
-        setActiveComboLabel(crit.isCrit ? 'L1 · 居合踏前斬 ⚡會心' : 'L1 · 居合踏前斬');
-        state.attackDuration = 0.3;
-        state.currentReach = 2.65;
+        state.currentPoiseDamage = crit.isCrit ? 64 : 48;
+        setActiveComboLabel(crit.isCrit ? 'L1 · 居合踏前斬 ⚡會心破防' : 'L1 · 居合踏前斬');
+        state.attackDuration = 0.27;
+        state.currentReach = 2.85;
         state.currentIsRadial = false;
         state.currentKnockbackScale = 0.95;
-        slashPivot.rotation.set(0.12, 0, 0.28);
-        state.lungeVx = fwdX * 12.2;
-        state.lungeVz = fwdZ * 12.2;
+        slashPivot.rotation.set(0.1, 0, 0.26);
+        state.lungeVx = fwdX * 16.8;
+        state.lungeVz = fwdZ * 16.8;
         soundManager.playKatanaDraw();
         soundManager.playKatanaSlash(1);
       } else if (step === 2) {
-        const crit = rollKatanaCritDamage(34, 0.42, 1.65);
+        const crit = rollKatanaCritDamage(36, 0.48, 1.75);
         state.currentIsCrit = crit.isCrit;
         state.currentDamage = crit.damage;
-        state.currentPoiseDamage = crit.isCrit ? 44 : 34;
+        state.currentPoiseDamage = crit.isCrit ? 60 : 46;
         setActiveComboLabel(crit.isCrit ? 'L2 · 緋紅逆袈裟 ⚡會心' : 'L2 · 緋紅逆袈裟');
-        state.attackDuration = 0.27;
-        state.currentReach = 2.75;
+        state.attackDuration = 0.24;
+        state.currentReach = 2.8;
         state.currentIsRadial = false;
-        state.currentKnockbackScale = 0.95;
-        slashPivot.rotation.set(0.14, 0, -0.46);
-        state.lungeVx = fwdX * 7.4;
-        state.lungeVz = fwdZ * 7.4;
+        state.currentKnockbackScale = 0.9;
+        slashPivot.rotation.set(0.14, 0, -0.44);
+        state.lungeVx = fwdX * 8.4;
+        state.lungeVz = fwdZ * 8.4;
         soundManager.playKatanaSlash(2);
       } else if (step === 3) {
-        const crit = rollKatanaCritDamage(38, 0.45, 1.7);
+        const crit = rollKatanaCritDamage(42, 0.52, 1.8);
         state.currentIsCrit = crit.isCrit;
         state.currentDamage = crit.damage;
-        state.currentPoiseDamage = crit.isCrit ? 48 : 38;
-        setActiveComboLabel(crit.isCrit ? 'L3 · 燕返連閃 ⚡會心' : 'L3 · 燕返連閃');
-        state.attackDuration = 0.29;
-        state.currentReach = 2.85;
+        state.currentPoiseDamage = crit.isCrit ? 72 : 54;
+        setActiveComboLabel(crit.isCrit ? 'L3 · 燕返連閃 ⚡會心破防' : 'L3 · 燕返連閃');
+        state.attackDuration = 0.26;
+        state.currentReach = 2.95;
         state.currentIsRadial = false;
         state.currentKnockbackScale = 1.05;
         slashPivot.rotation.set(-0.1, 0, 0.48);
         slashPivot2.rotation.set(0.1, 0, -0.48);
-        state.lungeVx = fwdX * 8.4;
-        state.lungeVz = fwdZ * 8.4;
+        state.lungeVx = fwdX * 9.4;
+        state.lungeVz = fwdZ * 9.4;
         soundManager.playKatanaSlash(3);
       } else {
-        const crit = rollKatanaCritDamage(48, 0.52, 1.8);
+        const crit = rollKatanaCritDamage(54, 0.6, 1.9);
         state.currentIsCrit = crit.isCrit;
         state.currentDamage = crit.damage;
-        state.currentPoiseDamage = crit.isCrit ? 58 : 46;
-        setActiveComboLabel(crit.isCrit ? 'L4 · 迅影穿身斬 ⚡會心' : 'L4 · 迅影穿身斬');
-        state.attackDuration = 0.36;
-        state.currentReach = 3.05;
+        state.currentPoiseDamage = crit.isCrit ? 96 : 74;
+        state.currentShieldBreakMult = 2.05;
+        setActiveComboLabel(crit.isCrit ? 'L4 · 居合迅影穿身斬 ⚡極限會心' : 'L4 · 居合迅影穿身斬');
+        state.attackDuration = 0.33;
+        state.currentReach = 3.25;
         state.currentIsRadial = true;
-        state.currentKnockbackScale = 1.25;
-        state.invulnTimer = Math.max(state.invulnTimer, 0.26);
+        state.currentKnockbackScale = 1.2;
+        state.invulnTimer = Math.max(state.invulnTimer, 0.28);
         slashPivot.rotation.set(0.06, 0, 0.14);
-        state.lungeVx = fwdX * 14.6;
-        state.lungeVz = fwdZ * 14.6;
-        state.earPitchVel -= 5.2;
+        state.lungeVx = fwdX * 18.4;
+        state.lungeVz = fwdZ * 18.4;
+        state.earPitchVel -= 5.6;
         soundManager.playKatanaDraw();
         soundManager.playKatanaSlash(4);
       }
@@ -1987,6 +2048,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     state.crimsonHealNotified = false;
     state.bodyBackflipAngle = 0;
     state.beamZoneRef = null;
+    state.currentShieldBreakMult = 1.0;
     state.currentOnHit = undefined;
     slashVfx2.visible = false;
     syncSlashColorForWeapon(currentWeapon);
@@ -2276,29 +2338,30 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     // ⑤ 緋紅太刀：納刀居合、高爆破防抜刀斬與次元切裂 (C1 ~ C5)
     // -----------------------------------------------------------------
     if (kind.startsWith('kt_')) {
-      state.currentRadius = 0.68;
+      state.currentRadius = 0.72;
+      state.currentShieldBreakMult = 2.05;
       if (kind === 'kt_c1') {
-        const crit = rollKatanaCritDamage(56, 0.55, 1.85);
+        const crit = rollKatanaCritDamage(60, 0.58, 1.88);
         state.currentIsCrit = crit.isCrit;
         state.currentDamage = crit.damage;
-        state.currentPoiseDamage = crit.isCrit ? 84 : 72;
+        state.currentPoiseDamage = crit.isCrit ? 96 : 82;
         setActiveComboLabel(crit.isCrit ? 'C1 · 納刀一閃 ⚡會心破防' : 'C1 · 納刀一閃');
-        state.attackDuration = 0.38;
-        state.currentReach = 3.2;
+        state.attackDuration = 0.35;
+        state.currentReach = 3.3;
         state.currentIsRadial = false;
-        state.currentKnockbackScale = 1.35;
+        state.currentKnockbackScale = 1.3;
         slashPivot.rotation.set(0.06, 0, 0.16);
         soundManager.playKatanaDraw();
         return;
       }
       if (kind === 'kt_c2') {
-        const crit = rollKatanaCritDamage(52, 0.55, 1.85);
+        const crit = rollKatanaCritDamage(56, 0.58, 1.88);
         state.currentIsCrit = crit.isCrit;
         state.currentDamage = crit.damage;
-        state.currentPoiseDamage = crit.isCrit ? 76 : 64;
+        state.currentPoiseDamage = crit.isCrit ? 88 : 74;
         setActiveComboLabel(crit.isCrit ? 'C2 · 緋紅居合波 ⚡會心' : 'C2 · 緋紅居合波');
-        state.attackDuration = 0.4;
-        state.currentReach = 3.05;
+        state.attackDuration = 0.37;
+        state.currentReach = 3.15;
         state.currentIsRadial = false;
         state.currentKnockbackScale = 1.25;
         slashPivot.rotation.set(-0.08, 0, -0.28);
@@ -2306,13 +2369,14 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         return;
       }
       if (kind === 'kt_c3') {
-        const crit = rollKatanaCritDamage(62, 0.6, 1.9);
+        const crit = rollKatanaCritDamage(66, 0.64, 1.92);
         state.currentIsCrit = crit.isCrit;
         state.currentDamage = crit.damage;
-        state.currentPoiseDamage = crit.isCrit ? 88 : 76;
-        setActiveComboLabel(crit.isCrit ? 'C3 · 櫻裂震地斷 ⚡會心破防' : 'C3 · 櫻裂震地斷');
-        state.attackDuration = 0.44;
-        state.currentReach = 3.35;
+        state.currentPoiseDamage = crit.isCrit ? 105 : 88;
+        state.currentShieldBreakMult = 2.25;
+        setActiveComboLabel(crit.isCrit ? 'C3 · 櫻裂破盾居合 ⚡會心破防' : 'C3 · 櫻裂破盾居合');
+        state.attackDuration = 0.41;
+        state.currentReach = 3.45;
         state.currentIsRadial = true;
         state.currentKnockbackScale = 1.45;
         slashPivot.rotation.set(0, 0, Math.PI * 0.5);
@@ -2320,14 +2384,14 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         return;
       }
       if (kind === 'kt_c4') {
-        const crit = rollKatanaCritDamage(46, 0.62, 1.9);
+        const crit = rollKatanaCritDamage(50, 0.66, 1.92);
         state.currentIsCrit = crit.isCrit;
         state.currentDamage = crit.damage;
-        state.currentPoiseDamage = 64;
+        state.currentPoiseDamage = 76;
         setActiveComboLabel(crit.isCrit ? 'C4 · 疾風納刀連閃 ⚡會心' : 'C4 · 疾風納刀連閃');
-        state.attackDuration = 0.54;
-        state.invulnTimer = Math.max(state.invulnTimer, 0.44);
-        state.currentReach = 3.15;
+        state.attackDuration = 0.5;
+        state.invulnTimer = Math.max(state.invulnTimer, 0.46);
+        state.currentReach = 3.25;
         state.currentIsRadial = true;
         state.currentKnockbackScale = 1.15;
         slashPivot.rotation.set(0.14, 0, 0.42);
@@ -2336,14 +2400,15 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         return;
       }
       // kt_c5
-      const crit = rollKatanaCritDamage(82, 0.68, 1.95);
+      const crit = rollKatanaCritDamage(88, 0.75, 2.0);
       state.currentIsCrit = crit.isCrit;
       state.currentDamage = crit.damage;
-      state.currentPoiseDamage = crit.isCrit ? 105 : 88;
+      state.currentPoiseDamage = crit.isCrit ? 120 : 98;
+      state.currentShieldBreakMult = 2.35;
       setActiveComboLabel(crit.isCrit ? 'C5 · 緋月次元切裂 ⚡極限會心' : 'C5 · 緋月次元切裂');
-      state.attackDuration = 0.62;
+      state.attackDuration = 0.58;
       state.invulnTimer = Math.max(state.invulnTimer, 0.64);
-      state.currentReach = 3.55;
+      state.currentReach = 3.65;
       state.currentIsRadial = true;
       state.currentKnockbackScale = 1.65;
       slashPivot.rotation.set(0.16, 0, 0.52);
@@ -3282,44 +3347,66 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
     if (currentWeapon === 'katana') {
       setActiveComboLabel('⚡ 無雙奧義 · 居合連續閃斬');
-      grantSuperArmor(1.25);
+      // 約 0.2 秒收刀蓄力與全程無敵，免除施放期間受擊中斷
+      state.invulnTimer = Math.max(state.invulnTimer, 1.15);
+      grantSuperArmor(1.15);
       state.actionMode = 'idle';
       state.queuedInput = null;
       state.inHitWindow = false;
       state.slashActive = false;
+      state.lungeVx = 0;
+      state.lungeVz = 0;
       slashVfx.visible = false;
       slashVfx2.visible = false;
 
-      state.ultKatanaTimer = 0.96;
+      if (!snapFacingToLockTarget() && state.lastInputLenSq > 0.02) {
+        state.facingYaw = Math.atan2(state.lastInputX, state.lastInputZ);
+      }
+
+      state.ultKatanaTimer = 1.0;
       state.ultKatanaFlashCount = 0;
       state.ultKatanaOriginX = state.x;
       state.ultKatanaOriginZ = state.z;
       state.ultKatanaBaseYaw = state.facingYaw;
       state.ultKatanaFinaleDone = false;
 
-      // 快取範圍內敵人座標作為閃斬跳躍節點（最多 7 個節點）
+      // 篩選前方扇形範圍內（半角 ~75°、距離 <= 11）之敵人作為連續瞬閃目標
       ultKatanaTargets.length = 0;
+      const baseFwdX = Math.sin(state.ultKatanaBaseYaw);
+      const baseFwdZ = Math.cos(state.ultKatanaBaseYaw);
       if (targets && targets.length > 0) {
+        const fallbackTargets: THREE.Vector3[] = [];
         for (let i = 0; i < targets.length; i++) {
           const tgt = targets[i];
           const dx = tgt.x - state.x;
           const dz = tgt.z - state.z;
-          if (dx * dx + dz * dz <= 11.5 * 11.5) {
-            ultKatanaTargets.push(tgt.clone());
+          const dSq = dx * dx + dz * dz;
+          if (dSq <= 11.2 * 11.2) {
+            const d = Math.sqrt(dSq);
+            const dot = d > 0.1 ? (dx * baseFwdX + dz * baseFwdZ) / d : 1;
+            if (dot >= 0.25) {
+              ultKatanaTargets.push(tgt.clone());
+            } else if (d <= 4.5) {
+              fallbackTargets.push(tgt.clone());
+            }
           }
+        }
+        if (ultKatanaTargets.length === 0 && fallbackTargets.length > 0) {
+          ultKatanaTargets.push(...fallbackTargets);
         }
         ultKatanaTargets.sort((a, b) => {
           const da = (a.x - state.x) ** 2 + (a.z - state.z) ** 2;
           const db = (b.x - state.x) ** 2 + (b.z - state.z) ** 2;
           return da - db;
         });
-        if (ultKatanaTargets.length > 7) {
-          ultKatanaTargets.length = 7;
+        if (ultKatanaTargets.length > 8) {
+          ultKatanaTargets.length = 8;
         }
       }
 
-      spawnImpactRing(state.x, state.z, 0xe11d48, 0.5, 5.6, 0.36, state.currentGroundY + 0.08);
-      spawnSkillBurst(state.x, state.y + 0.72, state.z, 0xfb7185, 16, 5.6, 0.36);
+      // 收刀蓄力腳下緋紅衝擊環（+0.08 錯開地面，搭配 polygonOffset 防閃爍）
+      spawnImpactRing(state.x, state.z, 0xe11d48, 0.45, 5.4, 0.34, state.currentGroundY + 0.08);
+      spawnSkillBurst(state.x, state.y + 0.72, state.z, 0xfb7185, 18, 5.8, 0.36);
       soundManager.playKatanaDraw();
       return;
     }
@@ -3866,14 +3953,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       }
     }
 
-    for (let i = ultKatanaSlashes.length - 1; i >= 0; i--) {
+    for (let i = 0; i < ultKatanaSlashes.length; i++) {
       const ks = ultKatanaSlashes[i];
+      if (!ks.active) continue;
       ks.life -= dt;
       if (ks.life <= 0) {
-        scene.remove(ks.group);
-        ks.outerMat.dispose();
-        ks.coreMat.dispose();
-        ultKatanaSlashes.splice(i, 1);
+        ks.active = false;
+        ks.group.visible = false;
         continue;
       }
       const p = 1 - ks.life / ks.maxLife;
@@ -3990,11 +4076,14 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       }
     }
 
-    // 緋紅太刀無雙：居合連續閃斬（0.18s 納刀蓄勢 → 7 段高速次元閃斬＋終結收刀）
+    // 緋紅太刀無雙：居合連續閃斬（0.20s 無敵納刀蓄勢 → 前方扇形 8 段高速瞬閃次元斬 → 殘心收刀）
     if (state.ultKatanaTimer > 0) {
       state.ultKatanaTimer = Math.max(0, state.ultKatanaTimer - dt);
-      const ultElapsed = 0.96 - state.ultKatanaTimer;
-      const flashTimes = [0.18, 0.27, 0.36, 0.45, 0.54, 0.63, 0.72];
+      const ultElapsed = 1.0 - state.ultKatanaTimer;
+      const flashTimes = [0.2, 0.27, 0.34, 0.41, 0.48, 0.55, 0.62, 0.7];
+      // 前方扇形閃斬軌跡角度與深度（保證無目標時亦在前方扇形內交錯瞬閃）
+      const fanAngles = [-0.72, 0.64, -0.45, 0.48, -0.82, 0.76, -0.24, 0.0];
+      const fanRadii = [3.6, 4.8, 6.2, 5.4, 7.2, 6.6, 4.2, 6.0];
 
       while (
         state.ultKatanaFlashCount < flashTimes.length &&
@@ -4006,27 +4095,33 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
         spawnUltAfterimage(state.x, state.y, state.z, state.facingYaw, 0xe11d48);
 
-        let dashDirYaw = state.ultKatanaBaseYaw + (idx % 2 === 0 ? -0.34 : 0.34);
-        let targetX = state.x + Math.sin(dashDirYaw) * 2.2;
-        let targetZ = state.z + Math.cos(dashDirYaw) * 2.2;
+        const fanYaw = state.ultKatanaBaseYaw + fanAngles[idx];
+        let targetX = state.ultKatanaOriginX + Math.sin(fanYaw) * fanRadii[idx];
+        let targetZ = state.ultKatanaOriginZ + Math.cos(fanYaw) * fanRadii[idx];
+        let dashDirYaw = Math.atan2(targetX - state.x, targetZ - state.z);
 
-        if (ultKatanaTargets.length > 0) {
+        if (ultKatanaTargets.length > 0 && !isFinale) {
           const tgt = ultKatanaTargets[idx % ultKatanaTargets.length];
           const tdx = tgt.x - state.x;
           const tdz = tgt.z - state.z;
           const dist = Math.hypot(tdx, tdz);
           if (dist > 0.2) {
             dashDirYaw = Math.atan2(tdx, tdz);
-            const stepLen = Math.min(3.4, dist * 0.85 + 0.65);
+            const stepLen = Math.min(3.8, dist * 0.92 + 0.85);
             targetX = state.x + (tdx / dist) * stepLen;
             targetZ = state.z + (tdz / dist) * stepLen;
           }
-        } else if (isFinale) {
-          const fwdBaseX = Math.sin(state.ultKatanaBaseYaw);
-          const fwdBaseZ = Math.cos(state.ultKatanaBaseYaw);
-          targetX = state.ultKatanaOriginX + fwdBaseX * 5.2;
-          targetZ = state.ultKatanaOriginZ + fwdBaseZ * 5.2;
-          dashDirYaw = state.ultKatanaBaseYaw;
+        } else if (isFinale && ultKatanaTargets.length > 0) {
+          // 終結一閃取前方扇形目標群重心
+          let sumX = 0;
+          let sumZ = 0;
+          for (let k = 0; k < ultKatanaTargets.length; k++) {
+            sumX += ultKatanaTargets[k].x;
+            sumZ += ultKatanaTargets[k].z;
+          }
+          targetX = sumX / ultKatanaTargets.length;
+          targetZ = sumZ / ultKatanaTargets.length;
+          dashDirYaw = Math.atan2(targetX - state.x, targetZ - state.z);
         }
 
         const midX = (state.x + targetX) * 0.5;
@@ -4035,69 +4130,97 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.x = targetX;
         state.z = targetZ;
 
-        const crit = rollKatanaCritDamage(isFinale ? 88 : 44, isFinale ? 0.85 : 0.72, 1.68);
-        const poiseDmg = isFinale ? 74 : 38;
+        const crit = rollKatanaCritDamage(isFinale ? 96 : 46, isFinale ? 0.9 : 0.78, isFinale ? 1.88 : 1.72);
+        const poiseDmg = isFinale ? 92 : 46;
         emitRadialPulse(
           targetX,
           targetZ,
-          isFinale ? 6.0 : 4.6,
+          isFinale ? 6.4 : 4.7,
           crit.damage,
-          isFinale ? 1.65 : 0.45,
+          isFinale ? 1.75 : 0.45,
           (hx, hz) => {
-            spawnSkillBurst(hx, state.currentGroundY + 0.9, hz, 0xfb7185, isFinale ? 12 : 6, 6.2, 0.3);
+            spawnSkillBurst(hx, state.currentGroundY + 0.9, hz, 0xfb7185, isFinale ? 14 : 6, 6.4, 0.3);
           },
           3,
           state.currentGroundY,
           undefined,
-          poiseDmg
+          poiseDmg,
+          2.15
         );
 
-        const basePitch = (idx % 2 === 0 ? 0.38 : -0.38) + (Math.random() - 0.5) * 0.32;
-        const baseRoll = (idx % 2 === 0 ? 1 : -1) * (0.55 + Math.random() * 0.45);
+        // 場上綻放多道交錯緋紅次元斬閃光線條
+        const basePitch = (idx % 2 === 0 ? 0.42 : -0.42) + (Math.random() - 0.5) * 0.28;
+        const baseRoll = (idx % 2 === 0 ? 1 : -1) * (0.58 + Math.random() * 0.42);
         spawnKatanaFlashLine(
           midX,
-          state.y + 0.95,
+          state.y + 0.96,
           midZ,
-          isFinale ? 9.5 : 6.4,
-          dashDirYaw + (Math.random() - 0.5) * 0.7,
+          isFinale ? 10.6 : 6.8,
+          dashDirYaw + (Math.random() - 0.5) * 0.65,
           basePitch,
           baseRoll,
-          isFinale ? 0.42 : 0.3,
+          isFinale ? 0.44 : 0.32,
           0xe11d48
         );
         spawnKatanaFlashLine(
           targetX,
-          state.y + 1.05,
+          state.y + 1.06,
           targetZ,
-          isFinale ? 8.6 : 5.4,
-          dashDirYaw + Math.PI * 0.5 + (Math.random() - 0.5) * 0.6,
+          isFinale ? 9.4 : 5.8,
+          dashDirYaw + Math.PI * 0.48 + (Math.random() - 0.5) * 0.55,
           -basePitch,
           -baseRoll,
-          isFinale ? 0.44 : 0.28,
+          isFinale ? 0.46 : 0.3,
           0xf43f5e
         );
         if (isFinale) {
+          const fanCenterX = state.ultKatanaOriginX + Math.sin(state.ultKatanaBaseYaw) * 4.6;
+          const fanCenterZ = state.ultKatanaOriginZ + Math.cos(state.ultKatanaBaseYaw) * 4.6;
           spawnKatanaFlashLine(
             targetX,
-            state.y + 1.15,
+            state.y + 1.18,
             targetZ,
-            10.2,
-            dashDirYaw + 0.78,
-            0.12,
-            0.22,
-            0.46,
+            11.2,
+            state.ultKatanaBaseYaw + 0.72,
+            0.14,
+            0.28,
+            0.48,
             0xfb7185
           );
-          spawnImpactRing(targetX, targetZ, 0xe11d48, 0.7, 6.2, 0.4, state.currentGroundY + 0.08);
-          spawnImpactRing(targetX, targetZ, 0xffe4e6, 0.4, 4.8, 0.34, state.currentGroundY + 0.085);
-          spawnSkillBurst(targetX, state.y + 1.0, targetZ, 0xffe4e6, 24, 9.6, 0.42);
+          spawnKatanaFlashLine(
+            fanCenterX,
+            state.y + 1.08,
+            fanCenterZ,
+            10.4,
+            state.ultKatanaBaseYaw - 0.72,
+            -0.18,
+            -0.32,
+            0.46,
+            0xffe4e6
+          );
+          emitRadialPulse(
+            fanCenterX,
+            fanCenterZ,
+            5.8,
+            Math.round(crit.damage * 0.55),
+            1.4,
+            undefined,
+            3,
+            state.currentGroundY,
+            undefined,
+            64,
+            2.15
+          );
+          spawnImpactRing(targetX, targetZ, 0xe11d48, 0.75, 6.4, 0.4, state.currentGroundY + 0.08);
+          spawnImpactRing(targetX, targetZ, 0xffe4e6, 0.45, 5.0, 0.34, state.currentGroundY + 0.085);
+          spawnSkillBurst(targetX, state.y + 1.0, targetZ, 0xffe4e6, 26, 9.8, 0.42);
         } else {
-          spawnImpactRing(targetX, targetZ, 0xe11d48, 0.45, 4.0, 0.22, state.currentGroundY + 0.08);
+          spawnImpactRing(targetX, targetZ, 0xe11d48, 0.45, 4.1, 0.22, state.currentGroundY + 0.08);
         }
         soundManager.playKatanaUltFlash(idx);
       }
 
-      if (!state.ultKatanaFinaleDone && ultElapsed >= 0.82) {
+      if (!state.ultKatanaFinaleDone && ultElapsed >= 0.84) {
         state.ultKatanaFinaleDone = true;
         soundManager.playKatanaDraw();
         spawnSkillBurst(state.x, state.y + 0.78, state.z, 0xfb7185, 14, 5.2, 0.32);
@@ -4181,7 +4304,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.z += Math.cos(state.facingYaw) * rushSpeed * dirSign * dt;
       speedRatio = 1.25;
     } else if (state.ultKatanaTimer > 0) {
-      speedRatio = state.ultKatanaTimer < 0.78 && state.ultKatanaTimer > 0.14 ? 1.5 : 0;
+      speedRatio = state.ultKatanaTimer <= 0.8 && state.ultKatanaTimer >= 0.2 ? 1.55 : 0;
     } else if (input.lenSq > 0.001) {
       const baseSpeed =
         currentWeapon === 'twinblades' ? 6.1 * 1.15 : currentWeapon === 'katana' ? 6.1 * 1.1 : 6.1;
@@ -4710,49 +4833,60 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           // 緋紅太刀 vs 黑暗符文大劍 L1 ~ L4
           if (isKatana) {
             if (step === 1) {
-              // 居合踏前斬：短納刀蓄力 -> 迅捷平拔一閃
-              if (t < 0.16) {
-                const e = easeInOutQuad(t / 0.16);
-                targetPivotPosX = THREE.MathUtils.lerp(weaponPivotBasePos.x, 0.24, e);
-                targetPivotPosY = THREE.MathUtils.lerp(weaponPivotBasePos.y, 0.36, e);
+              // 居合踏前斬：短納刀蓄力 -> 迅捷平拔突進一閃
+              if (t < 0.14) {
+                const e = easeInOutQuad(t / 0.14);
+                targetPivotPosX = THREE.MathUtils.lerp(weaponPivotBasePos.x, 0.25, e);
+                targetPivotPosY = THREE.MathUtils.lerp(weaponPivotBasePos.y, 0.35, e);
                 targetPivotPosZ = THREE.MathUtils.lerp(weaponPivotBasePos.z, 0.06, e);
-                wpX = THREE.MathUtils.lerp(idleWpX, -0.36, e);
-                wpY = THREE.MathUtils.lerp(idleWpY, -0.62, e);
-                wpZ = THREE.MathUtils.lerp(idleWpZ, 1.38, e);
-                targetWaistYaw = THREE.MathUtils.lerp(0, -0.44, e);
-                targetWaistLean = THREE.MathUtils.lerp(0, 0.22, e);
+                wpX = THREE.MathUtils.lerp(idleWpX, -0.38, e);
+                wpY = THREE.MathUtils.lerp(idleWpY, -0.64, e);
+                wpZ = THREE.MathUtils.lerp(idleWpZ, 1.4, e);
+                targetWaistYaw = THREE.MathUtils.lerp(0, -0.48, e);
+                targetWaistLean = THREE.MathUtils.lerp(0, 0.26, e);
                 useLeftGrip = false;
                 freeLeftTargetX = 0.28;
                 freeLeftTargetY = 0.32;
                 freeLeftTargetZ = 0.05;
-              } else if (t < 0.54) {
-                const e = easeOutExpo((t - 0.16) / 0.38);
-                if (prevT < 0.16) {
+              } else if (t < 0.56) {
+                const e = easeOutExpo((t - 0.14) / 0.42);
+                if (prevT < 0.14) {
                   state.slashActive = true;
                   state.slashFadeTimer = 0;
                   slashVfx.visible = true;
-                  state.earPitchVel -= 4.8;
-                  spawnSkillBurst(state.x, state.y + 0.85, state.z, 0xe11d48, 8, 5.4, 0.24);
+                  state.earPitchVel -= 5.2;
+                  spawnSkillBurst(state.x, state.y + 0.85, state.z, 0xe11d48, 10, 6.0, 0.24);
+                  spawnKatanaFlashLine(
+                    state.x + fwdX * 1.15,
+                    state.y + 0.9,
+                    state.z + fwdZ * 1.15,
+                    3.6,
+                    state.facingYaw,
+                    0.06,
+                    0.24,
+                    0.22,
+                    0xe11d48
+                  );
                 }
-                targetPivotPosX = THREE.MathUtils.lerp(0.24, -0.38, e);
-                targetPivotPosY = THREE.MathUtils.lerp(0.36, 0.64, e);
-                targetPivotPosZ = THREE.MathUtils.lerp(0.06, 0.42, e);
-                wpX = THREE.MathUtils.lerp(-0.25, 0.22, e);
-                wpY = THREE.MathUtils.lerp(-0.62, 2.55, e);
-                wpZ = THREE.MathUtils.lerp(1.38, 1.24, e);
-                targetWaistYaw = THREE.MathUtils.lerp(-0.44, 0.56, e);
-                targetWaistLean = 0.28;
+                targetPivotPosX = THREE.MathUtils.lerp(0.25, -0.4, e);
+                targetPivotPosY = THREE.MathUtils.lerp(0.35, 0.65, e);
+                targetPivotPosZ = THREE.MathUtils.lerp(0.06, 0.44, e);
+                wpX = THREE.MathUtils.lerp(-0.28, 0.24, e);
+                wpY = THREE.MathUtils.lerp(-0.64, 2.58, e);
+                wpZ = THREE.MathUtils.lerp(1.4, 1.24, e);
+                targetWaistYaw = THREE.MathUtils.lerp(-0.48, 0.58, e);
+                targetWaistLean = 0.3;
                 useLeftGrip = false;
                 state.inHitWindow = true;
                 slashProgress = e;
               } else {
-                const k = (t - 0.54) / 0.46;
+                const k = (t - 0.56) / 0.44;
                 const e = easeInOutQuad(k);
-                wpX = THREE.MathUtils.lerp(0.22, idleWpX, e);
-                wpY = THREE.MathUtils.lerp(2.55, idleWpY, e);
+                wpX = THREE.MathUtils.lerp(0.24, idleWpX, e);
+                wpY = THREE.MathUtils.lerp(2.58, idleWpY, e);
                 wpZ = THREE.MathUtils.lerp(1.24, idleWpZ, e);
-                targetWaistYaw = THREE.MathUtils.lerp(0.56, 0, e);
-                useLeftGrip = k > 0.38;
+                targetWaistYaw = THREE.MathUtils.lerp(0.58, 0, e);
+                useLeftGrip = k > 0.36;
               }
             } else if (step === 2) {
               if (t < 0.48) {
@@ -4806,33 +4940,54 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                 useLeftGrip = k > 0.35;
               }
             } else {
-              // L4 · 迅影穿身斬（360° 高速突進穿刺）
+              // L4 · 居合迅影穿身斬（無敵踏前穿梭 ＋ 交錯次元閃光）
               const spinProgress = easeOutExpo(Math.min(1, t / 0.72));
               forceImmediateWaistSpin = true;
               headYawCompensationRatio = 0.2;
               targetWaistYaw = spinProgress * Math.PI * 2;
-              targetWaistLean = 0.32;
+              targetWaistLean = 0.34;
               if (prevT < 0.05) {
                 state.slashActive = true;
                 state.slashFadeTimer = 0;
                 slashVfx.visible = true;
+                spawnUltAfterimage(state.x, state.y, state.z, state.facingYaw, 0xe11d48);
+                spawnImpactRing(
+                  state.x + fwdX * 1.1,
+                  state.z + fwdZ * 1.1,
+                  0xe11d48,
+                  0.45,
+                  3.2,
+                  0.24,
+                  resolvedGroundY + 0.08
+                );
                 spawnKatanaFlashLine(
-                  state.x + fwdX * 1.4,
-                  state.y + 0.92,
-                  state.z + fwdZ * 1.4,
-                  4.8,
+                  state.x + fwdX * 1.6,
+                  state.y + 0.94,
+                  state.z + fwdZ * 1.6,
+                  5.4,
                   state.facingYaw,
-                  0.16,
-                  0.35,
-                  0.26,
+                  0.18,
+                  0.38,
+                  0.28,
                   0xe11d48
+                );
+                spawnKatanaFlashLine(
+                  state.x + fwdX * 2.0,
+                  state.y + 1.04,
+                  state.z + fwdZ * 2.0,
+                  4.4,
+                  state.facingYaw + 0.42,
+                  -0.2,
+                  -0.44,
+                  0.26,
+                  0xfb7185
                 );
               }
               wpX = 1.32;
               wpY = -0.18;
               wpZ = 1.44;
               useLeftGrip = false;
-              state.inHitWindow = t < 0.72;
+              state.inHitWindow = t < 0.74;
               slashProgress = spinProgress;
             }
           } else {
@@ -5405,6 +5560,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                   scale: 0.98,
                   colorHex: 0xe11d48,
                   poiseDamage: state.currentPoiseDamage,
+                  shieldBreakMult: state.currentShieldBreakMult,
                   isHeavyOrUlt: true,
                 });
               }
@@ -5460,7 +5616,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                 3,
                 resolvedGroundY,
                 undefined,
-                state.currentPoiseDamage
+                state.currentPoiseDamage,
+                state.currentShieldBreakMult
               );
               spawnImpactRing(
                 state.x + fwdX * 1.4,
@@ -5530,7 +5687,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                 3,
                 resolvedGroundY,
                 undefined,
-                38
+                46,
+                state.currentShieldBreakMult
               );
               spawnKatanaFlashLine(
                 state.x + fwdX * 1.4,
@@ -5592,7 +5750,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                 3,
                 resolvedGroundY,
                 undefined,
-                state.currentPoiseDamage
+                state.currentPoiseDamage,
+                state.currentShieldBreakMult
               );
               for (let k = 0; k < 4; k++) {
                 spawnKatanaFlashLine(
@@ -5795,10 +5954,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         leftHandBlendRate = 28;
       }
 
-      // 無雙奧義【居合連續閃斬】專屬收刀蓄勢與瞬閃姿態覆寫
+      // 無雙奧義【居合連續閃斬】專屬 0.2s 收刀蓄勢與瞬閃姿態覆寫
       if (state.ultKatanaTimer > 0 && isKatana) {
-        const ultElapsed = 0.96 - state.ultKatanaTimer;
-        if (ultElapsed < 0.18) {
+        const ultElapsed = 1.0 - state.ultKatanaTimer;
+        if (ultElapsed < 0.2) {
           useLeftGrip = false;
           freeLeftTargetX = 0.28;
           freeLeftTargetY = 0.32;
@@ -5810,8 +5969,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         } else if (ultElapsed < 0.78) {
           useLeftGrip = false;
           forceImmediateWaistSpin = true;
-          targetWaistYaw = ultElapsed * Math.PI * 8.0;
-          targetWaistLean = 0.3;
+          targetWaistYaw = ultElapsed * Math.PI * 8.5;
+          targetWaistLean = 0.32;
           weaponPivot.position.set(-0.34, 0.68, 0.4);
           weaponPivot.rotation.set(0.22, 2.4, 1.38);
         } else {
@@ -6053,6 +6212,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     hitboxCache.isRadial = state.currentIsRadial;
     hitboxCache.knockbackScale = state.currentKnockbackScale;
     hitboxCache.poiseDamage = poiseDamage;
+    hitboxCache.shieldBreakMult = currentWeapon === 'katana' ? state.currentShieldBreakMult : undefined;
     hitboxCache.isHeavyOrUlt = isHeavyOrUlt;
     hitboxCache.onHit = onHit;
     hitboxCache.origin.set(state.x, state.y, state.z);

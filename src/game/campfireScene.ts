@@ -1722,29 +1722,29 @@ export function createCampfireScene(
     leaningTwinblades.add(dagger);
   }
 
-  // 緋紅太刀靠放模型（微彎刀身斜插泥土 ＋ 圓形鍔 ＋ 緋紅刃紋）
+  // 緋紅太刀靠放模型（微彎刀身斜插泥土 ＋ 緋紅刃紋微光 ＋ 圓形金邊鍔 ＋ 深色纏柄）
   const leaningKatana = new THREE.Group();
   leaningKatana.visible = false;
   leaningWeaponRoot.add(leaningKatana);
 
   const katanaLeanShape = new THREE.Shape();
   katanaLeanShape.moveTo(0, 0);
-  katanaLeanShape.lineTo(0.028, 0.14);
-  katanaLeanShape.quadraticCurveTo(0.055, 0.62, 0.022, 1.15);
-  katanaLeanShape.lineTo(-0.022, 1.15);
-  katanaLeanShape.quadraticCurveTo(0.008, 0.62, 0, 0);
+  katanaLeanShape.lineTo(0.025, 0.14);
+  katanaLeanShape.quadraticCurveTo(0.058, 0.64, 0.024, 1.2);
+  katanaLeanShape.lineTo(-0.02, 1.2);
+  katanaLeanShape.quadraticCurveTo(0.012, 0.64, 0, 0);
   katanaLeanShape.closePath();
 
   const katanaLeanGeo = trackGeo(
     new THREE.ExtrudeGeometry(katanaLeanShape, {
-      depth: 0.011,
+      depth: 0.01,
       bevelEnabled: true,
       bevelThickness: 0.004,
       bevelSize: 0.004,
       bevelSegments: 2,
     })
   );
-  katanaLeanGeo.translate(0, 0, -0.0055);
+  katanaLeanGeo.translate(0, 0, -0.005);
   const leaningKatanaBlade = new THREE.Mesh(katanaLeanGeo, weaponBladeSteelMat);
   leaningKatanaBlade.position.y = -0.02;
   leaningKatanaBlade.castShadow = true;
@@ -1754,32 +1754,59 @@ export function createCampfireScene(
     new THREE.MeshStandardMaterial({
       color: 0xfb7185,
       emissive: 0xe11d48,
-      emissiveIntensity: 2.4,
+      emissiveIntensity: 2.5,
       roughness: 0.16,
       metalness: 0.12,
     })
   );
+  const leaningKatanaGoldMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd4af37,
+      metalness: 0.88,
+      roughness: 0.24,
+    })
+  );
+  const leaningHamonCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.004, 0.03, 0),
+    new THREE.Vector3(0.032, 0.36, 0),
+    new THREE.Vector3(0.044, 0.72, 0),
+    new THREE.Vector3(0.028, 1.14, 0),
+  ]);
   const leaningKatanaEdge = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.012, 0.96, 0.02)),
+    trackGeo(new THREE.TubeGeometry(leaningHamonCurve, 18, 0.0065, 6, false)),
     leaningKatanaCrimsonMat
   );
-  leaningKatanaEdge.position.set(0.022, 0.6, 0);
-  leaningKatanaEdge.rotation.z = 0.028;
   leaningKatana.add(leaningKatanaEdge);
 
   const leaningKatanaTsuba = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.09, 0.09, 0.016, 20)),
+    trackGeo(new THREE.CylinderGeometry(0.09, 0.09, 0.015, 22)),
     darkWeaponMetalMat
   );
-  leaningKatanaTsuba.position.set(0, 1.14, 0);
+  leaningKatanaTsuba.position.set(0.002, 1.19, 0);
   leaningKatana.add(leaningKatanaTsuba);
 
+  const leaningKatanaTsubaRim = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.088, 0.007, 6, 22)),
+    leaningKatanaGoldMat
+  );
+  leaningKatanaTsubaRim.rotation.x = Math.PI * 0.5;
+  leaningKatanaTsubaRim.position.set(0.002, 1.19, 0);
+  leaningKatana.add(leaningKatanaTsubaRim);
+
   const leaningKatanaHilt = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.024, 0.026, 0.34, 10)),
+    trackGeo(new THREE.CylinderGeometry(0.023, 0.025, 0.35, 10)),
     crateFrameMat
   );
-  leaningKatanaHilt.position.set(0, 1.32, 0);
+  leaningKatanaHilt.position.set(0.002, 1.375, 0);
   leaningKatana.add(leaningKatanaHilt);
+
+  const leaningItoGeo = trackGeo(new THREE.TorusGeometry(0.025, 0.0045, 5, 10));
+  for (let i = 0; i < 4; i++) {
+    const wrap = new THREE.Mesh(leaningItoGeo, leaningKatanaCrimsonMat);
+    wrap.position.set(0.002, 1.26 + i * 0.068, 0);
+    wrap.rotation.x = Math.PI * 0.5 + (i % 2 === 0 ? 0.3 : -0.3);
+    leaningKatana.add(wrap);
+  }
 
   // 武器旁微弱青藍符文光點與柔和點光
   const weaponGlowLight = new THREE.PointLight(0x22d3ee, 1.35, 3.2, 1.8);

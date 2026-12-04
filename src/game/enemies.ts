@@ -1793,11 +1793,12 @@ export function createEnemyManager(
       en.vx = nx * knockPower * (shieldBlocked ? 0.12 : 0.22);
       en.vz = nz * knockPower * (shieldBlocked ? 0.12 : 0.22);
       const basePoiseDmg = hitbox.poiseDamage ?? (hitbox.comboStep >= 3 ? 42 : 16);
+      const shieldMult = hitbox.shieldBreakMult ?? 1.0;
       const poiseDmg = shieldBlocked
-        ? Math.max(4, Math.round(basePoiseDmg * 0.45))
+        ? Math.max(4, Math.round(basePoiseDmg * 0.45 * shieldMult))
         : isFlankOrBack
-          ? Math.round(basePoiseDmg * 2.2)
-          : basePoiseDmg;
+          ? Math.round(basePoiseDmg * 2.2 * Math.max(1.0, shieldMult * 0.72))
+          : Math.round(basePoiseDmg * (en.isElite ? Math.max(1.0, shieldMult * 0.75) : 1.0));
       en.poise = Math.max(0, en.poise - poiseDmg);
 
       if (shieldBlocked && en.shieldCoreMat) {
