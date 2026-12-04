@@ -99,16 +99,24 @@ const isSoftwareGl = (() => {
   return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
 })();
 
+const isCoarsePointerDevice =
+  /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+  window.matchMedia?.('(pointer: coarse)').matches;
+function getTargetPixelRatio(): number {
+  if (isSoftwareGl) return 1;
+  return Math.min(window.devicePixelRatio || 1, isCoarsePointerDevice ? 1.5 : 2);
+}
+
 const container = document.getElementById('game-container') as HTMLElement;
 const renderer = new THREE.WebGLRenderer({
   antialias: !isSoftwareGl,
   powerPreference: 'high-performance',
-  logarithmicDepthBuffer: true,
+  logarithmicDepthBuffer: false,
 });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
-renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+renderer.setPixelRatio(getTargetPixelRatio());
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = !isSoftwareGl;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -162,6 +170,7 @@ interface CombatSession {
   player: PlayerController;
   enemyManager: EnemyManager | null;
   boss: BossController | null;
+  prewarmedBoss: BossController | null;
   lockReticle: LockOnReticle;
   outpostGuards: Map<string, OutpostGuardState>;
 }
@@ -181,10 +190,11 @@ let combatSession: CombatSession | null = null;
 const campfireMenuRoot = createRoot(document.getElementById('campfire-menu-root') as HTMLElement);
 
 // =========================================================================
-// 7. 粒子特效系統
+// 7. 粒子特效系統（預先配置物件池，戰鬥中不反覆建立與銷毀材質）
 // =========================================================================
 interface BurstParticle {
   mesh: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>;
+  active: boolean;
   vx: number;
   vy: number;
   vz: number;
@@ -192,8 +202,31 @@ interface BurstParticle {
   maxLife: number;
   gravity: number;
 }
+const BURST_POOL_SIZE = 72;
 const particles: BurstParticle[] = [];
 const particleGeo = new THREE.OctahedronGeometry(0.08, 0);
+let burstPoolCursor = 0;
+
+function initBurstParticlePool(scene: THREE.Scene): void {
+  clearBurstParticles();
+  for (let i = 0; i < BURST_POOL_SIZE; i++) {
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1 });
+    const mesh = new THREE.Mesh(particleGeo, mat);
+    mesh.visible = false;
+    scene.add(mesh);
+    particles.push({
+      mesh,
+      active: false,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      life: 0,
+      maxLife: 0.45,
+      gravity: 11,
+    });
+  }
+  burstPoolCursor = 0;
+}
 
 function spawnBurst(
   x: number,
@@ -204,31 +237,44 @@ function spawnBurst(
   speed = 5.5,
   life = 0.45
 ): void {
-  const activeScene = combatSession?.scene;
-  if (!activeScene) return;
+  if (particles.length === 0) return;
 
   for (let i = 0; i < count; i++) {
-    const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 1 });
-    const mesh = new THREE.Mesh(particleGeo, mat);
-    mesh.position.set(x, y, z);
+    let p: BurstParticle | null = null;
+    for (let j = 0; j < particles.length; j++) {
+      const idx = (burstPoolCursor + j) % particles.length;
+      if (!particles[idx].active) {
+        burstPoolCursor = (idx + 1) % particles.length;
+        p = particles[idx];
+        break;
+      }
+    }
+    if (!p) {
+      p = particles[burstPoolCursor];
+      burstPoolCursor = (burstPoolCursor + 1) % particles.length;
+    }
+
+    p.active = true;
+    p.mesh.visible = true;
+    p.mesh.position.set(x, y, z);
+    p.mesh.scale.setScalar(1);
+    p.mesh.material.color.setHex(colorHex);
+    p.mesh.material.opacity = 1;
+
     const theta = Math.random() * Math.PI * 2;
     const up = 0.35 + Math.random() * 0.9;
     const spd = speed * (0.45 + Math.random() * 0.75);
-    activeScene.add(mesh);
-    particles.push({
-      mesh,
-      vx: Math.cos(theta) * spd,
-      vy: up * spd * 0.75,
-      vz: Math.sin(theta) * spd,
-      life,
-      maxLife: life,
-      gravity: 11,
-    });
+    p.vx = Math.cos(theta) * spd;
+    p.vy = up * spd * 0.75;
+    p.vz = Math.sin(theta) * spd;
+    p.life = life;
+    p.maxLife = life;
+    p.gravity = 11;
   }
 }
 
 function clearBurstParticles(): void {
-  for (let i = particles.length - 1; i >= 0; i--) {
+  for (let i = 0; i < particles.length; i++) {
     const p = particles[i];
     p.mesh.parent?.remove(p.mesh);
     p.mesh.material.dispose();
@@ -237,14 +283,13 @@ function clearBurstParticles(): void {
 }
 
 function updateParticles(dt: number): void {
-  const activeScene = combatSession?.scene;
-  for (let i = particles.length - 1; i >= 0; i--) {
+  for (let i = 0; i < particles.length; i++) {
     const p = particles[i];
+    if (!p.active) continue;
     p.life -= dt;
     if (p.life <= 0) {
-      activeScene?.remove(p.mesh);
-      p.mesh.material.dispose();
-      particles.splice(i, 1);
+      p.active = false;
+      p.mesh.visible = false;
       continue;
     }
     p.vy -= p.gravity * dt;
@@ -325,7 +370,7 @@ let bossAlertHideTimeout: number | null = null;
 let comboPopTimeout: number | null = null;
 let lastComboLabel = '';
 
-// 92x92 半透明圓形 2D 雷達小地圖（顯示於左上角血條狀態欄正下方）
+// 92x92 半透明圓形 2D 雷達小地圖（顯示於左上角血條狀態欄正下方，靜態地形快取於離屏 Canvas）
 const MINIMAP_SIZE = 92;
 const minimapCanvas = document.createElement('canvas');
 const minimapDpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -339,11 +384,9 @@ Object.assign(minimapCanvas.style, {
   width: `${MINIMAP_SIZE}px`,
   height: `${MINIMAP_SIZE}px`,
   borderRadius: '50%',
-  background: 'rgba(9, 13, 23, 0.56)',
+  background: 'rgba(9, 13, 23, 0.74)',
   border: '1px solid rgba(148, 163, 184, 0.34)',
   boxShadow: '0 4px 16px rgba(0, 0, 0, 0.45)',
-  backdropFilter: 'blur(6px)',
-  webkitBackdropFilter: 'blur(6px)',
   pointerEvents: 'none',
   zIndex: '20',
   display: 'none',
@@ -351,50 +394,49 @@ Object.assign(minimapCanvas.style, {
 document.body.appendChild(minimapCanvas);
 const minimapCtx = minimapCanvas.getContext('2d');
 
-function drawMinimap(session: CombatSession, elapsed: number): void {
-  if (!minimapCtx) return;
-  const ctx = minimapCtx;
-  const half = MINIMAP_SIZE * 0.5;
-  const scale = 40 / 88; // 覆蓋 Z ∈ [-81, +88] 三層神域戰場
-  const toMapX = (wx: number) => half + wx * scale;
-  const toMapY = (wz: number) => half + (wz - 4) * scale;
+const MINIMAP_HALF = MINIMAP_SIZE * 0.5;
+const MINIMAP_SCALE = 40 / 88; // 覆蓋 Z ∈ [-81, +88] 三層神域戰場
+const toMapX = (wx: number) => MINIMAP_HALF + wx * MINIMAP_SCALE;
+const toMapY = (wz: number) => MINIMAP_HALF + (wz - 4) * MINIMAP_SCALE;
 
-  ctx.save();
-  ctx.setTransform(minimapDpr, 0, 0, minimapDpr, 0, 0);
-  ctx.clearRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
-
-  // 圓形遮罩裁切
-  ctx.beginPath();
-  ctx.arc(half, half, half - 1, 0, Math.PI * 2);
-  ctx.clip();
+const minimapStaticCanvas = document.createElement('canvas');
+minimapStaticCanvas.width = minimapCanvas.width;
+minimapStaticCanvas.height = minimapCanvas.height;
+const minimapStaticCtx = minimapStaticCanvas.getContext('2d');
+if (minimapStaticCtx) {
+  const sctx = minimapStaticCtx;
+  sctx.setTransform(minimapDpr, 0, 0, minimapDpr, 0, 0);
+  sctx.beginPath();
+  sctx.arc(MINIMAP_HALF, MINIMAP_HALF, MINIMAP_HALF - 1, 0, Math.PI * 2);
+  sctx.clip();
 
   // 背景淡十字輔助線
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
-  ctx.lineWidth = 0.8;
-  ctx.beginPath();
-  ctx.moveTo(half, 3);
-  ctx.lineTo(half, MINIMAP_SIZE - 3);
-  ctx.moveTo(3, half);
-  ctx.lineTo(MINIMAP_SIZE - 3, half);
-  ctx.stroke();
+  sctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+  sctx.lineWidth = 0.8;
+  sctx.beginPath();
+  sctx.moveTo(MINIMAP_HALF, 3);
+  sctx.lineTo(MINIMAP_HALF, MINIMAP_SIZE - 3);
+  sctx.moveTo(3, MINIMAP_HALF);
+  sctx.lineTo(MINIMAP_SIZE - 3, MINIMAP_HALF);
+  sctx.stroke();
 
-  // 繪製三層平台與斜坡輪廓
-  ctx.fillStyle = 'rgba(148, 163, 184, 0.2)';
-  ctx.strokeStyle = 'rgba(203, 213, 225, 0.28)';
-  ctx.lineWidth = 0.75;
+  // 繪製三層平台與斜坡靜態輪廓（只繪製一次）
+  sctx.fillStyle = 'rgba(148, 163, 184, 0.2)';
+  sctx.strokeStyle = 'rgba(203, 213, 225, 0.28)';
+  sctx.lineWidth = 0.75;
 
   const drawCircleArea = (wx: number, wz: number, r: number) => {
-    ctx.beginPath();
-    ctx.arc(toMapX(wx), toMapY(wz), r * scale, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    sctx.beginPath();
+    sctx.arc(toMapX(wx), toMapY(wz), r * MINIMAP_SCALE, 0, Math.PI * 2);
+    sctx.fill();
+    sctx.stroke();
   };
   const drawRectArea = (minX: number, maxX: number, minZ: number, maxZ: number) => {
     const x = toMapX(minX);
     const y = toMapY(minZ);
-    const w = (maxX - minX) * scale;
-    const h = (maxZ - minZ) * scale;
-    ctx.fillRect(x, y, w, h);
+    const w = (maxX - minX) * MINIMAP_SCALE;
+    const h = (maxZ - minZ) * MINIMAP_SCALE;
+    sctx.fillRect(x, y, w, h);
   };
 
   drawCircleArea(0, 70, 18); // 第一層水鏡前庭
@@ -405,6 +447,21 @@ function drawMinimap(session: CombatSession, elapsed: number): void {
   drawCircleArea(30, 12, 17); // 東側星象台據點
   drawRectArea(-7, 7, -30, -5); // 第二段發光神橋
   drawCircleArea(0, -56, 25); // 第三層神殿本陣
+}
+
+function drawMinimap(session: CombatSession, elapsed: number): void {
+  if (!minimapCtx) return;
+  const ctx = minimapCtx;
+
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, minimapCanvas.width, minimapCanvas.height);
+  ctx.drawImage(minimapStaticCanvas, 0, 0);
+
+  ctx.setTransform(minimapDpr, 0, 0, minimapDpr, 0, 0);
+  ctx.beginPath();
+  ctx.arc(MINIMAP_HALF, MINIMAP_HALF, MINIMAP_HALF - 1, 0, Math.PI * 2);
+  ctx.clip();
 
   // 繪製第二層雙據點狀態（未佔領紅點 / 已佔領藍點）
   const outposts = session.world.getOutposts();
@@ -1194,6 +1251,7 @@ function disposeCombatSession(): void {
   clearBurstParticles();
   combatSession.lockReticle.dispose();
   combatSession.enemyManager?.dispose();
+  combatSession.prewarmedBoss?.dispose();
   combatSession.boss?.dispose();
   combatSession.player.dispose();
   combatSession.world.dispose();
@@ -1263,11 +1321,12 @@ function enterCombatPhase(): void {
   const combatCamera = new THREE.PerspectiveCamera(
     56,
     window.innerWidth / window.innerHeight,
-    0.1,
-    240
+    0.25,
+    180
   );
   const mapConfig = MAP_CONFIGS[selectedMapId];
   const world = createWorld(combatScene, mapConfig);
+  initBurstParticlePool(combatScene);
   const player = createPlayer(combatScene);
   player.setSkin(saveData.equippedSkin);
 
@@ -1294,6 +1353,13 @@ function enterCombatPhase(): void {
     getGroundHeight: (x, z) => world.getGroundHeight(x, z),
     resolveWorldCollision: (pos, r) => world.resolveCollisions(pos, r),
   });
+  const prewarmedBoss = createBoss(combatScene, mapConfig.bossType, {
+    spawnPosition: mapConfig.bossSpawnPosition,
+    obstacles: world.getObstacles(),
+    getGroundHeight: (x, z) => world.getGroundHeight(x, z),
+    resolveWorldCollision: (pos, r) => world.resolveCollisions(pos, r),
+    initiallyActive: true,
+  });
   const boss: BossController | null = null;
   const outpostGuards = new Map<string, OutpostGuardState>();
   for (const op of world.getOutposts()) {
@@ -1309,6 +1375,7 @@ function enterCombatPhase(): void {
     player,
     enemyManager,
     boss,
+    prewarmedBoss,
     lockReticle,
     outpostGuards,
   };
@@ -1355,6 +1422,7 @@ function enterCombatPhase(): void {
   if (!isSoftwareGl) {
     renderer.compile(combatScene, combatCamera);
   }
+  prewarmedBoss.setActive(false);
 }
 
 const _moveInput = { x: 0, y: 0 };
@@ -1454,22 +1522,24 @@ function tick(): void {
 
     if (combatState.battleResult !== 'playing') {
       combatState.bulletTimeTimer = 0;
+      combatState.hitstopTimer = 0;
       bulletTimeVignette.classList.remove('active');
       syncComboUi();
       updateParticles(rawDt);
       updateCamera(rawDt, session);
-    } else if (combatState.hitstopTimer > 0) {
-      // 重擊與破防觸發 0.035 秒微頓幀，僅保留鏡頭微震
-      combatState.hitstopTimer = Math.max(0, combatState.hitstopTimer - rawDt);
-      updateCamera(rawDt, session);
     } else {
+      let hitstopScale = 1.0;
+      if (combatState.hitstopTimer > 0) {
+        combatState.hitstopTimer = Math.max(0, combatState.hitstopTimer - rawDt);
+        hitstopScale = 0.14;
+      }
       if (combatState.bulletTimeTimer > 0) {
         combatState.bulletTimeTimer = Math.max(0, combatState.bulletTimeTimer - rawDt);
         if (combatState.bulletTimeTimer <= 0) {
           bulletTimeVignette.classList.remove('active');
         }
       }
-      const worldDt = combatState.bulletTimeTimer > 0 ? rawDt * 0.22 : rawDt;
+      const worldDt = (combatState.bulletTimeTimer > 0 ? rawDt * 0.22 : rawDt) * hitstopScale;
 
       if (combatState.comboTimer > 0) {
         combatState.comboTimer = Math.max(0, combatState.comboTimer - rawDt);
@@ -1569,7 +1639,7 @@ function tick(): void {
         const updatedObstacles = session.world.getObstacles();
         session.enemyManager?.setObstacles(updatedObstacles);
         session.boss?.setObstacles(updatedObstacles);
-        combatState.hitstopTimer = Math.max(combatState.hitstopTimer, 0.035);
+        combatState.hitstopTimer = Math.max(combatState.hitstopTimer, 0.018);
         cameraState.shakeDuration = Math.max(cameraState.shakeDuration, 0.22);
         cameraState.shakeTimer = Math.max(cameraState.shakeTimer, 0.22);
         cameraState.shakeIntensity = Math.max(cameraState.shakeIntensity, 0.28);
@@ -1658,8 +1728,8 @@ function tick(): void {
           }
           session.player.notifyCombatHit(assistTarget);
 
-          if (combatResult.didHeavyHit || combatResult.guardBrokenCount > 0) {
-            combatState.hitstopTimer = Math.max(combatState.hitstopTimer, 0.035);
+          if (combatResult.guardBrokenCount > 0) {
+            combatState.hitstopTimer = Math.max(combatState.hitstopTimer, 0.018);
           }
           cameraState.shakeDuration = 0.1;
           cameraState.shakeTimer = 0.1;
@@ -1738,12 +1808,19 @@ function tick(): void {
         ) {
           combatState.bossSpawned = true;
           const mapBossCfg = MAP_CONFIGS[selectedMapId];
-          session.boss = createBoss(session.scene, mapBossCfg.bossType, {
-            spawnPosition: mapBossCfg.bossSpawnPosition,
-            obstacles: session.world.getObstacles(),
-            getGroundHeight: (x, z) => session.world.getGroundHeight(x, z),
-            resolveWorldCollision: (pos, r) => session.world.resolveCollisions(pos, r),
-          });
+          if (session.prewarmedBoss) {
+            session.boss = session.prewarmedBoss;
+            session.prewarmedBoss = null;
+            session.boss.setObstacles(session.world.getObstacles());
+            session.boss.setActive(true);
+          } else {
+            session.boss = createBoss(session.scene, mapBossCfg.bossType, {
+              spawnPosition: mapBossCfg.bossSpawnPosition,
+              obstacles: session.world.getObstacles(),
+              getGroundHeight: (x, z) => session.world.getGroundHeight(x, z),
+              resolveWorldCollision: (pos, r) => session.world.resolveCollisions(pos, r),
+            });
+          }
           const spawnedState = session.boss.getState();
           combatState.bossHp = spawnedState.hp;
           combatState.bossMaxHp = spawnedState.maxHp;
@@ -1802,9 +1879,6 @@ function tick(): void {
         if (bossRes.didHitBoss) {
           frameHits += 1;
           session.player.notifyCombatHit(session.boss.root.position);
-          if (bossRes.didHeavyHit) {
-            combatState.hitstopTimer = Math.max(combatState.hitstopTimer, 0.035);
-          }
           cameraState.shakeDuration = 0.11;
           cameraState.shakeTimer = 0.11;
           cameraState.shakeIntensity =
@@ -1894,7 +1968,7 @@ function onResize(): void {
     combatSession.camera.updateProjectionMatrix();
   }
   renderer.setSize(w, h);
-  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(getTargetPixelRatio());
 }
 window.addEventListener('resize', onResize);
 window.addEventListener('orientationchange', () => window.setTimeout(onResize, 120));

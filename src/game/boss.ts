@@ -22,6 +22,8 @@ export interface BossOptions {
   getGroundHeight?: (x: number, z: number) => number;
   /** 可選的世界邊界與障礙物碰撞解算函式 */
   resolveWorldCollision?: (position: THREE.Vector3, radius: number) => void;
+  /** 是否於建立後立即啟用（預熱時可先設為 true 編譯再 setActive(false)） */
+  initiallyActive?: boolean;
 }
 
 export interface BossUpdateResult {
@@ -58,11 +60,13 @@ export interface BossController {
   getState: () => BossStateSnapshot;
   getImminentAttackOrigin: (playerPos: THREE.Vector3) => THREE.Vector3 | null;
   setObstacles: (obstacles: readonly BossObstacle[]) => void;
+  setActive: (active: boolean) => void;
   dispose: () => void;
 }
 
 interface BossSpark {
   mesh: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>;
+  active: boolean;
   vx: number;
   vy: number;
   vz: number;
@@ -73,6 +77,7 @@ interface BossSpark {
 
 interface BossShockwave {
   mesh: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  active: boolean;
   life: number;
   maxLife: number;
   maxScale: number;
@@ -80,6 +85,7 @@ interface BossShockwave {
 
 interface BossCrystalEruption {
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  active: boolean;
   life: number;
   maxLife: number;
   targetScaleY: number;
@@ -2534,10 +2540,100 @@ export function createBoss(
     })
   );
 
+  const BOSS_SPARK_POOL_SIZE = 64;
+  const BOSS_SHOCKWAVE_POOL_SIZE = 10;
+  const BOSS_CRYSTAL_POOL_SIZE = 16;
+
   const sparks: BossSpark[] = [];
+  for (let i = 0; i < BOSS_SPARK_POOL_SIZE; i++) {
+    const mat = trackMat(
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1 })
+    );
+    const mesh = addObj(new THREE.Mesh(sharedSparkGeo, mat));
+    mesh.visible = false;
+    sparks.push({
+      mesh,
+      active: false,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      life: 0,
+      maxLife: 0.4,
+      gravity: 13.5,
+    });
+  }
+
   const shockwaves: BossShockwave[] = [];
+  for (let i = 0; i < BOSS_SHOCKWAVE_POOL_SIZE; i++) {
+    const mat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+    const mesh = addObj(new THREE.Mesh(sharedShockGeo, mat));
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.visible = false;
+    shockwaves.push({
+      mesh,
+      active: false,
+      life: 0,
+      maxLife: 0.45,
+      maxScale: 1,
+    });
+  }
+
   const crystalEruptions: BossCrystalEruption[] = [];
+  if (isDirewolf) {
+    for (let i = 0; i < BOSS_CRYSTAL_POOL_SIZE; i++) {
+      const mat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0x38bdf8,
+          emissive: 0x0ea5e9,
+          emissiveIntensity: 3.0,
+          roughness: 0.16,
+          metalness: 0.2,
+          flatShading: true,
+          transparent: true,
+          opacity: 1,
+        })
+      );
+      const mesh = addObj(new THREE.Mesh(sharedSpikeEruptGeo, mat));
+      mesh.visible = false;
+      crystalEruptions.push({
+        mesh,
+        active: false,
+        life: 0,
+        maxLife: 0.48,
+        targetScaleY: 1,
+      });
+    }
+  }
+
   const droppedShards: BossDroppedShard[] = [];
+  let sparkPoolCursor = 0;
+  let shockwavePoolCursor = 0;
+  let crystalPoolCursor = 0;
+
+  function allocSparkSlot(): BossSpark {
+    for (let i = 0; i < sparks.length; i++) {
+      const idx = (sparkPoolCursor + i) % sparks.length;
+      if (!sparks[idx].active) {
+        sparkPoolCursor = (idx + 1) % sparks.length;
+        return sparks[idx];
+      }
+    }
+    const slot = sparks[sparkPoolCursor];
+    sparkPoolCursor = (sparkPoolCursor + 1) % sparks.length;
+    return slot;
+  }
 
   function spawnSparks(
     x: number,
@@ -2549,82 +2645,85 @@ export function createBoss(
     life: number
   ): void {
     for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 1 });
-      const mesh = new THREE.Mesh(sharedSparkGeo, mat);
-      mesh.position.set(x, y, z);
+      const s = allocSparkSlot();
+      s.active = true;
+      s.mesh.visible = true;
+      s.mesh.position.set(x, y, z);
+      s.mesh.scale.setScalar(1);
+      s.mesh.material.color.setHex(colorHex);
+      s.mesh.material.opacity = 1;
       const theta = Math.random() * Math.PI * 2;
       const up = 0.35 + Math.random() * 0.95;
       const spd = speed * (0.45 + Math.random() * 0.8);
-      scene.add(mesh);
-      sparks.push({
-        mesh,
-        vx: Math.cos(theta) * spd,
-        vy: up * spd * 0.8,
-        vz: Math.sin(theta) * spd,
-        life,
-        maxLife: life,
-        gravity: 13.5,
-      });
+      s.vx = Math.cos(theta) * spd;
+      s.vy = up * spd * 0.8;
+      s.vz = Math.sin(theta) * spd;
+      s.life = life;
+      s.maxLife = life;
+      s.gravity = 13.5;
     }
   }
 
   function spawnShockwave(x: number, z: number, colorHex: number, maxScale: number): void {
-    const mat = new THREE.MeshBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity: 0.9,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
-    const mesh = new THREE.Mesh(sharedShockGeo, mat);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(x, sampleGroundY(x, z) + 0.08, z);
-    scene.add(mesh);
-    shockwaves.push({
-      mesh,
-      life: 0.45,
-      maxLife: 0.45,
-      maxScale,
-    });
+    let sw: BossShockwave | null = null;
+    for (let i = 0; i < shockwaves.length; i++) {
+      const idx = (shockwavePoolCursor + i) % shockwaves.length;
+      if (!shockwaves[idx].active) {
+        shockwavePoolCursor = (idx + 1) % shockwaves.length;
+        sw = shockwaves[idx];
+        break;
+      }
+    }
+    if (!sw) {
+      sw = shockwaves[shockwavePoolCursor];
+      shockwavePoolCursor = (shockwavePoolCursor + 1) % shockwaves.length;
+    }
+    sw.active = true;
+    sw.mesh.visible = true;
+    sw.mesh.position.set(x, sampleGroundY(x, z) + 0.08, z);
+    sw.mesh.scale.setScalar(0.6);
+    sw.mesh.material.color.setHex(colorHex);
+    sw.mesh.material.opacity = 0.9;
+    sw.life = 0.45;
+    sw.maxLife = 0.45;
+    sw.maxScale = maxScale;
   }
 
   function spawnCrystalEruptionRing(cx: number, cz: number, radius: number): void {
+    if (crystalEruptions.length === 0) return;
     const spikeCount = 14;
     for (let i = 0; i < spikeCount; i++) {
+      let ce: BossCrystalEruption | null = null;
+      for (let j = 0; j < crystalEruptions.length; j++) {
+        const idx = (crystalPoolCursor + j) % crystalEruptions.length;
+        if (!crystalEruptions[idx].active) {
+          crystalPoolCursor = (idx + 1) % crystalEruptions.length;
+          ce = crystalEruptions[idx];
+          break;
+        }
+      }
+      if (!ce) {
+        ce = crystalEruptions[crystalPoolCursor];
+        crystalPoolCursor = (crystalPoolCursor + 1) % crystalEruptions.length;
+      }
+
       const ang = (i / spikeCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.22;
       const r = radius * (0.35 + Math.random() * 0.6);
       const sx = cx + Math.cos(ang) * r;
       const sz = cz + Math.sin(ang) * r;
-      const mat = new THREE.MeshStandardMaterial({
-        color: 0x38bdf8,
-        emissive: 0x0ea5e9,
-        emissiveIntensity: 3.0,
-        roughness: 0.16,
-        metalness: 0.2,
-        flatShading: true,
-        transparent: true,
-        opacity: 1,
-      });
-      const mesh = new THREE.Mesh(sharedSpikeEruptGeo, mat);
-      mesh.position.set(sx, sampleGroundY(sx, sz), sz);
-      mesh.rotation.set(
+      ce.active = true;
+      ce.mesh.visible = true;
+      ce.mesh.position.set(sx, sampleGroundY(sx, sz), sz);
+      ce.mesh.rotation.set(
         (Math.random() - 0.5) * 0.32,
         Math.random() * Math.PI * 2,
         (Math.random() - 0.5) * 0.32
       );
-      const targetScaleY = 0.75 + Math.random() * 0.65;
-      mesh.scale.set(0.9, 0.08, 0.9);
-      scene.add(mesh);
-      crystalEruptions.push({
-        mesh,
-        life: 0.48,
-        maxLife: 0.48,
-        targetScaleY,
-      });
+      ce.mesh.scale.set(0.9, 0.08, 0.9);
+      ce.mesh.material.opacity = 1;
+      ce.targetScaleY = 0.75 + Math.random() * 0.65;
+      ce.life = 0.48;
+      ce.maxLife = 0.48;
     }
   }
 
@@ -2931,13 +3030,13 @@ export function createBoss(
   }
 
   function updateVfxAndLoot(dt: number, playerPos: THREE.Vector3): number {
-    for (let i = sparks.length - 1; i >= 0; i--) {
+    for (let i = 0; i < sparks.length; i++) {
       const s = sparks[i];
+      if (!s.active) continue;
       s.life -= dt;
       if (s.life <= 0) {
-        scene.remove(s.mesh);
-        s.mesh.material.dispose();
-        sparks.splice(i, 1);
+        s.active = false;
+        s.mesh.visible = false;
         continue;
       }
       s.vy -= s.gravity * dt;
@@ -2952,13 +3051,13 @@ export function createBoss(
       s.mesh.material.opacity = t;
     }
 
-    for (let i = shockwaves.length - 1; i >= 0; i--) {
+    for (let i = 0; i < shockwaves.length; i++) {
       const sw = shockwaves[i];
+      if (!sw.active) continue;
       sw.life -= dt;
       if (sw.life <= 0) {
-        scene.remove(sw.mesh);
-        sw.mesh.material.dispose();
-        shockwaves.splice(i, 1);
+        sw.active = false;
+        sw.mesh.visible = false;
         continue;
       }
       const p = 1 - sw.life / sw.maxLife;
@@ -2967,13 +3066,13 @@ export function createBoss(
       sw.mesh.material.opacity = (1 - p) * 0.88;
     }
 
-    for (let i = crystalEruptions.length - 1; i >= 0; i--) {
+    for (let i = 0; i < crystalEruptions.length; i++) {
       const ce = crystalEruptions[i];
+      if (!ce.active) continue;
       ce.life -= dt;
       if (ce.life <= 0) {
-        scene.remove(ce.mesh);
-        ce.mesh.material.dispose();
-        crystalEruptions.splice(i, 1);
+        ce.active = false;
+        ce.mesh.visible = false;
         continue;
       }
       const p = 1 - ce.life / ce.maxLife;
@@ -3692,6 +3791,38 @@ export function createBoss(
     return { playerDamaged, attackerPos };
   }
 
+  let bossActive = options.initiallyActive ?? true;
+  const bossCoreLightBaseIntensity = isExecutioner ? 1.9 : 2.6;
+  const bossBackLightBaseIntensity = 2.3;
+
+  function setActive(nextActive: boolean): void {
+    bossActive = nextActive;
+    contactShadow.visible = nextActive;
+    bodyRig.visible = nextActive;
+    telegraphRoot.visible = nextActive;
+    if (!nextActive) {
+      clearExecutionTelegraph();
+      slamTelegraphGroup.visible = false;
+      cleaveTelegraphGroup.visible = false;
+      chargeTelegraphGroup.visible = false;
+      if (wardenParts) wardenParts.coreLight.intensity = 0;
+      if (wolfParts) wolfParts.backLight.intensity = 0;
+    } else {
+      if (wardenParts) wardenParts.coreLight.intensity = bossCoreLightBaseIntensity;
+      if (wolfParts) wolfParts.backLight.intensity = bossBackLightBaseIntensity;
+      elapsed = 0;
+      phaseState = 'idle_chase';
+      currentAttack = null;
+      stateTimer = 0;
+      attackCooldown = isDirewolf ? 1.15 : isExecutioner ? 1.25 : 1.4;
+      hitAttackIds.clear();
+    }
+  }
+
+  if (!bossActive) {
+    setActive(false);
+  }
+
   function update(
     delta: number,
     playerPos: THREE.Vector3,
@@ -3699,7 +3830,7 @@ export function createBoss(
     playerInvulnerable = false
   ): BossUpdateResult {
     const dt = Math.min(Math.max(delta, 0), 0.05);
-    if (dt <= 0) {
+    if (!bossActive || dt <= 0) {
       return {
         didHitBoss: false,
         didHeavyHit: false,
@@ -3784,23 +3915,8 @@ export function createBoss(
       scene.remove(sceneObjects[i]);
     }
     sceneObjects.length = 0;
-
-    for (let i = 0; i < sparks.length; i++) {
-      scene.remove(sparks[i].mesh);
-      sparks[i].mesh.material.dispose();
-    }
     sparks.length = 0;
-
-    for (let i = 0; i < shockwaves.length; i++) {
-      scene.remove(shockwaves[i].mesh);
-      shockwaves[i].mesh.material.dispose();
-    }
     shockwaves.length = 0;
-
-    for (let i = 0; i < crystalEruptions.length; i++) {
-      scene.remove(crystalEruptions[i].mesh);
-      crystalEruptions[i].mesh.material.dispose();
-    }
     crystalEruptions.length = 0;
 
     for (let i = 0; i < droppedShards.length; i++) {
@@ -3842,6 +3958,7 @@ export function createBoss(
     setObstacles: (obstacles: readonly BossObstacle[]) => {
       worldObstacles = obstacles;
     },
+    setActive,
     dispose,
   };
 }

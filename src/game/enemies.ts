@@ -175,6 +175,7 @@ export interface EnemyManager {
 
 interface EnemyBurstParticle {
   mesh: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>;
+  active: boolean;
   vx: number;
   vy: number;
   vz: number;
@@ -196,6 +197,7 @@ interface DroppedShard {
 
 interface EnemyShockwave {
   mesh: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  active: boolean;
   life: number;
   maxLife: number;
   maxScale: number;
@@ -417,8 +419,59 @@ export function createEnemyManager(
     metalness: 0.25,
   });
 
+  const ENEMY_PARTICLE_POOL_SIZE = 64;
+  const ENEMY_SHOCKWAVE_POOL_SIZE = 12;
+
   const particles: EnemyBurstParticle[] = [];
+  for (let i = 0; i < ENEMY_PARTICLE_POOL_SIZE; i++) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 1,
+    });
+    const mesh = new THREE.Mesh(sharedGeos.particle, mat);
+    mesh.visible = false;
+    scene.add(mesh);
+    particles.push({
+      mesh,
+      active: false,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      life: 0,
+      maxLife: 0.4,
+      gravity: 11,
+    });
+  }
+  let enemyParticleCursor = 0;
+
   const shockwaves: EnemyShockwave[] = [];
+  for (let i = 0; i < ENEMY_SHOCKWAVE_POOL_SIZE; i++) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const mesh = new THREE.Mesh(sharedGeos.shockwave, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.visible = false;
+    scene.add(mesh);
+    shockwaves.push({
+      mesh,
+      active: false,
+      life: 0,
+      maxLife: 0.38,
+      maxScale: 1,
+    });
+  }
+  let enemyShockwaveCursor = 0;
+
   const enemyProjectiles: EnemyProjectile[] = [];
   const droppedShards: DroppedShard[] = [];
   const enemies: EnemyEntity[] = [];
@@ -818,27 +871,28 @@ export function createEnemyManager(
   }
 
   function spawnEnemyShockwave(x: number, y: number, z: number, colorHex: number, maxScale: number): void {
-    const mat = new THREE.MeshBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity: 0.88,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
-    const mesh = new THREE.Mesh(sharedGeos.shockwave, mat);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(x, y + 0.08, z);
-    scene.add(mesh);
-    shockwaves.push({
-      mesh,
-      life: 0.38,
-      maxLife: 0.38,
-      maxScale,
-    });
+    let sw: EnemyShockwave | null = null;
+    for (let i = 0; i < shockwaves.length; i++) {
+      const idx = (enemyShockwaveCursor + i) % shockwaves.length;
+      if (!shockwaves[idx].active) {
+        enemyShockwaveCursor = (idx + 1) % shockwaves.length;
+        sw = shockwaves[idx];
+        break;
+      }
+    }
+    if (!sw) {
+      sw = shockwaves[enemyShockwaveCursor];
+      enemyShockwaveCursor = (enemyShockwaveCursor + 1) % shockwaves.length;
+    }
+    sw.active = true;
+    sw.mesh.visible = true;
+    sw.mesh.position.set(x, y + 0.08, z);
+    sw.mesh.scale.setScalar(0.55);
+    sw.mesh.material.color.setHex(colorHex);
+    sw.mesh.material.opacity = 0.88;
+    sw.life = 0.38;
+    sw.maxLife = 0.38;
+    sw.maxScale = maxScale;
   }
 
   function spawnBurst(
@@ -851,37 +905,47 @@ export function createEnemyManager(
     life = 0.45
   ): void {
     for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: colorHex,
-        transparent: true,
-        opacity: 1,
-      });
-      const mesh = new THREE.Mesh(sharedGeos.particle, mat);
-      mesh.position.set(x, y, z);
+      let p: EnemyBurstParticle | null = null;
+      for (let j = 0; j < particles.length; j++) {
+        const idx = (enemyParticleCursor + j) % particles.length;
+        if (!particles[idx].active) {
+          enemyParticleCursor = (idx + 1) % particles.length;
+          p = particles[idx];
+          break;
+        }
+      }
+      if (!p) {
+        p = particles[enemyParticleCursor];
+        enemyParticleCursor = (enemyParticleCursor + 1) % particles.length;
+      }
+
+      p.active = true;
+      p.mesh.visible = true;
+      p.mesh.position.set(x, y, z);
+      p.mesh.scale.setScalar(1);
+      p.mesh.material.color.setHex(colorHex);
+      p.mesh.material.opacity = 1;
+
       const theta = Math.random() * Math.PI * 2;
       const up = 0.35 + Math.random() * 0.9;
       const spd = speed * (0.45 + Math.random() * 0.75);
-      scene.add(mesh);
-      particles.push({
-        mesh,
-        vx: Math.cos(theta) * spd,
-        vy: up * spd * 0.75,
-        vz: Math.sin(theta) * spd,
-        life,
-        maxLife: life,
-        gravity: 11,
-      });
+      p.vx = Math.cos(theta) * spd;
+      p.vy = up * spd * 0.75;
+      p.vz = Math.sin(theta) * spd;
+      p.life = life;
+      p.maxLife = life;
+      p.gravity = 11;
     }
   }
 
   function updateParticles(dt: number): void {
-    for (let i = particles.length - 1; i >= 0; i--) {
+    for (let i = 0; i < particles.length; i++) {
       const p = particles[i];
+      if (!p.active) continue;
       p.life -= dt;
       if (p.life <= 0) {
-        scene.remove(p.mesh);
-        p.mesh.material.dispose();
-        particles.splice(i, 1);
+        p.active = false;
+        p.mesh.visible = false;
         continue;
       }
       p.vy -= p.gravity * dt;
@@ -898,13 +962,13 @@ export function createEnemyManager(
       p.mesh.material.opacity = t;
     }
 
-    for (let i = shockwaves.length - 1; i >= 0; i--) {
+    for (let i = 0; i < shockwaves.length; i++) {
       const sw = shockwaves[i];
+      if (!sw.active) continue;
       sw.life -= dt;
       if (sw.life <= 0) {
-        scene.remove(sw.mesh);
-        sw.mesh.material.dispose();
-        shockwaves.splice(i, 1);
+        sw.active = false;
+        sw.mesh.visible = false;
         continue;
       }
       const p = 1 - sw.life / sw.maxLife;
@@ -2768,8 +2832,7 @@ export function createEnemyManager(
           const sx = (_projVec.x + 1) * 0.5 * screenW;
           const sy = (-_projVec.y + 1) * 0.5 * screenH;
           en.hpWrap.style.opacity = '1';
-          en.hpWrap.style.left = `${sx.toFixed(1)}px`;
-          en.hpWrap.style.top = `${sy.toFixed(1)}px`;
+          en.hpWrap.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
         }
       } else {
         if (en.hpWrap) {

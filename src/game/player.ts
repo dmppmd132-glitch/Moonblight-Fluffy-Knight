@@ -267,6 +267,7 @@ interface ArrowRainZone {
 
 interface SkillParticle {
   mesh: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>;
+  active: boolean;
   vx: number;
   vy: number;
   vz: number;
@@ -276,6 +277,7 @@ interface SkillParticle {
 
 interface ImpactRing {
   mesh: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  active: boolean;
   life: number;
   maxLife: number;
   startScale: number;
@@ -658,13 +660,65 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   let currentWeapon: WeaponId = 'greatsword';
   let nextAttackId = 1;
 
+  const SKILL_PARTICLE_POOL_SIZE = 64;
+  const IMPACT_RING_POOL_SIZE = 16;
+
   const projectiles: ActiveProjectile[] = [];
   const starfallZones: StarfallZone[] = [];
   const blackHoleZones: BlackHoleZone[] = [];
   const beamZones: BeamZone[] = [];
   const arrowRainZones: ArrowRainZone[] = [];
   const skillParticles: SkillParticle[] = [];
+  for (let i = 0; i < SKILL_PARTICLE_POOL_SIZE; i++) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(sharedGeos.spark, mat);
+    mesh.visible = false;
+    scene.add(mesh);
+    skillParticles.push({
+      mesh,
+      active: false,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      life: 0,
+      maxLife: 0.3,
+    });
+  }
+  let skillParticlePoolCursor = 0;
+
   const impactRings: ImpactRing[] = [];
+  for (let i = 0; i < IMPACT_RING_POOL_SIZE; i++) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const mesh = new THREE.Mesh(sharedGeos.impactRing, mat);
+    mesh.rotation.x = -Math.PI * 0.5;
+    mesh.visible = false;
+    scene.add(mesh);
+    impactRings.push({
+      mesh,
+      active: false,
+      life: 0,
+      maxLife: 0.3,
+      startScale: 1,
+      endScale: 2,
+    });
+  }
+  let impactRingPoolCursor = 0;
   const ultMeteorZones: UltMeteorZone[] = [];
   const ultSlashArcs: UltSlashArc[] = [];
   const ultAfterimages: UltAfterimage[] = [];
@@ -758,6 +812,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     dodgeDuration: 0.22,
     dodgeCooldown: 0,
     dodgeMaxCooldown: 0.95,
+    dodgeBufferTimer: 0,
     dodgeDirX: 0,
     dodgeDirZ: -1,
     invulnTimer: 0,
@@ -947,27 +1002,34 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     life: number
   ): void {
     for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: colorHex,
-        transparent: true,
-        opacity: 0.95,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const mesh = new THREE.Mesh(sharedGeos.spark, mat);
-      mesh.position.set(x, y, z);
+      let sp: SkillParticle | null = null;
+      for (let j = 0; j < skillParticles.length; j++) {
+        const idx = (skillParticlePoolCursor + j) % skillParticles.length;
+        if (!skillParticles[idx].active) {
+          skillParticlePoolCursor = (idx + 1) % skillParticles.length;
+          sp = skillParticles[idx];
+          break;
+        }
+      }
+      if (!sp) {
+        sp = skillParticles[skillParticlePoolCursor];
+        skillParticlePoolCursor = (skillParticlePoolCursor + 1) % skillParticles.length;
+      }
+
+      sp.active = true;
+      sp.mesh.visible = true;
+      sp.mesh.position.set(x, y, z);
+      sp.mesh.scale.setScalar(1);
+      sp.mesh.material.color.setHex(colorHex);
+      sp.mesh.material.opacity = 0.95;
+
       const a = Math.random() * Math.PI * 2;
       const horiz = speed * (0.45 + Math.random() * 0.75);
-      const vy = speed * (0.35 + Math.random() * 0.85);
-      scene.add(mesh);
-      skillParticles.push({
-        mesh,
-        vx: Math.cos(a) * horiz,
-        vy,
-        vz: Math.sin(a) * horiz,
-        life,
-        maxLife: life,
-      });
+      sp.vx = Math.cos(a) * horiz;
+      sp.vy = speed * (0.35 + Math.random() * 0.85);
+      sp.vz = Math.sin(a) * horiz;
+      sp.life = life;
+      sp.maxLife = life;
     }
   }
 
@@ -980,23 +1042,30 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     life: number,
     y = state.currentGroundY + 0.08
   ): void {
-    const mat = new THREE.MeshBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity: 0.88,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
-    const mesh = new THREE.Mesh(sharedGeos.impactRing, mat);
-    mesh.rotation.x = -Math.PI * 0.5;
-    mesh.position.set(x, y, z);
-    mesh.scale.setScalar(startScale);
-    scene.add(mesh);
-    impactRings.push({ mesh, life, maxLife: life, startScale, endScale });
+    let ir: ImpactRing | null = null;
+    for (let i = 0; i < impactRings.length; i++) {
+      const idx = (impactRingPoolCursor + i) % impactRings.length;
+      if (!impactRings[idx].active) {
+        impactRingPoolCursor = (idx + 1) % impactRings.length;
+        ir = impactRings[idx];
+        break;
+      }
+    }
+    if (!ir) {
+      ir = impactRings[impactRingPoolCursor];
+      impactRingPoolCursor = (impactRingPoolCursor + 1) % impactRings.length;
+    }
+
+    ir.active = true;
+    ir.mesh.visible = true;
+    ir.mesh.position.set(x, y, z);
+    ir.mesh.scale.setScalar(startScale);
+    ir.mesh.material.color.setHex(colorHex);
+    ir.mesh.material.opacity = 0.88;
+    ir.life = life;
+    ir.maxLife = life;
+    ir.startScale = startScale;
+    ir.endScale = endScale;
   }
 
   function spawnMagicOrb(
@@ -2417,7 +2486,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
   function triggerLightAttack(): boolean {
     soundManager.unlock();
-    if (state.dodging || state.hp <= 0 || state.ultKatanaTimer > 0) return false;
+    if (state.hp <= 0 || state.ultKatanaTimer > 0) return false;
+    if (state.dodging) {
+      state.queuedInput = 'light';
+      return true;
+    }
 
     if (state.actionMode === 'idle') {
       if (currentWeapon === 'blood_scythe' && state.comboResetTimer > 0 && state.lastActionWasHeavy) {
@@ -2435,7 +2508,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
 
     const progress = state.attackTimer / Math.max(0.01, state.attackDuration);
-    if (progress >= 0.45) {
+    if (progress >= 0.3) {
       if (state.actionMode === 'light' && state.lightStep < 4) {
         state.queuedInput = 'light';
         return true;
@@ -2444,7 +2517,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.queuedInput = 'light';
         return true;
       }
-      // 血月巨鐮：強攻進行 >=45% 時按弱攻，緩衝交替「死神舞步」
+      // 血月巨鐮：強攻進行 >=30% 時按弱攻，緩衝交替「死神舞步」
       if (currentWeapon === 'blood_scythe' && state.actionMode === 'heavy') {
         state.queuedInput = 'light';
         return true;
@@ -2455,7 +2528,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
   function triggerHeavyAttack(): boolean {
     soundManager.unlock();
-    if (state.dodging || state.hp <= 0 || state.ultKatanaTimer > 0) return false;
+    if (state.hp <= 0 || state.ultKatanaTimer > 0) return false;
+    if (state.dodging) {
+      state.queuedInput = 'heavy';
+      return true;
+    }
 
     if (state.actionMode === 'idle') {
       if (state.comboResetTimer <= 0) {
@@ -2469,8 +2546,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
 
     const progress = state.attackTimer / Math.max(0.01, state.attackDuration);
-    // 當動作進行超過 45% 時寫入輸入緩衝，於可取消點自動無縫銜接
-    if (progress >= 0.45) {
+    // 當動作進行超過 30% 時寫入輸入緩衝，於可取消點自動無縫銜接
+    if (progress >= 0.3) {
       state.queuedInput = 'heavy';
       return true;
     }
@@ -2524,8 +2601,15 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
   function triggerDodge(): boolean {
     soundManager.unlock();
-    if (state.dodging || state.dodgeCooldown > 0 || state.hp <= 0) return false;
+    if (state.hp <= 0) return false;
+    if (state.dodging || state.dodgeCooldown > 0) {
+      if (!state.dodging && state.dodgeCooldown <= 0.16) {
+        state.dodgeBufferTimer = 0.16;
+      }
+      return false;
+    }
 
+    state.dodgeBufferTimer = 0;
     state.dodging = true;
     state.gliding = false;
     state.dodgeTimer = 0;
@@ -3575,14 +3659,14 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       }
     }
 
-    // 6. 戰技粒子與地面衝擊環
-    for (let i = skillParticles.length - 1; i >= 0; i--) {
+    // 6. 戰技粒子與地面衝擊環（物件池複用）
+    for (let i = 0; i < skillParticles.length; i++) {
       const sp = skillParticles[i];
+      if (!sp.active) continue;
       sp.life -= dt;
       if (sp.life <= 0) {
-        scene.remove(sp.mesh);
-        sp.mesh.material.dispose();
-        skillParticles.splice(i, 1);
+        sp.active = false;
+        sp.mesh.visible = false;
         continue;
       }
       sp.vy -= 12 * dt;
@@ -3594,13 +3678,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       sp.mesh.material.opacity = r;
     }
 
-    for (let i = impactRings.length - 1; i >= 0; i--) {
+    for (let i = 0; i < impactRings.length; i++) {
       const ir = impactRings[i];
+      if (!ir.active) continue;
       ir.life -= dt;
       if (ir.life <= 0) {
-        scene.remove(ir.mesh);
-        ir.mesh.material.dispose();
-        impactRings.splice(i, 1);
+        ir.active = false;
+        ir.mesh.visible = false;
         continue;
       }
       const p = 1 - ir.life / ir.maxLife;
@@ -3842,6 +3926,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     if (state.dodgeCooldown > 0) {
       state.dodgeCooldown = Math.max(0, state.dodgeCooldown - dt);
     }
+    if (state.dodgeBufferTimer > 0) {
+      state.dodgeBufferTimer = Math.max(0, state.dodgeBufferTimer - dt);
+      if (!state.dodging && state.dodgeCooldown <= 0) {
+        state.dodgeBufferTimer = 0;
+        triggerDodge();
+      }
+    }
     if (state.potionCooldown > 0) {
       state.potionCooldown = Math.max(0, state.potionCooldown - dt);
     }
@@ -4060,6 +4151,18 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       speedRatio = 1.4;
       if (state.dodgeTimer >= state.dodgeDuration) {
         state.dodging = false;
+        if (state.queuedInput) {
+          const queued = state.queuedInput;
+          state.queuedInput = null;
+          if (queued === 'heavy') {
+            const next = resolveNextHeavyFromState();
+            if (next) {
+              startHeavyAction(next.kind, next.chainStep);
+            }
+          } else if (queued === 'light') {
+            startLightStep(1);
+          }
+        }
       }
     } else if (
       state.actionMode === 'heavy' &&

@@ -111,8 +111,10 @@
 
       .enemy-hp-wrap {
         position: absolute;
+        left: 0;
+        top: 0;
         width: 64px;
-        transform: translate(-50%, -100%);
+        transform: translate3d(-9999px, -9999px, 0) translate(-50%, -100%);
         pointer-events: none;
         will-change: transform, opacity;
         transition: opacity 0.12s ease;
