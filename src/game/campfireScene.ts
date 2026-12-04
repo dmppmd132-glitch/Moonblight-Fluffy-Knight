@@ -1723,6 +1723,65 @@ export function createCampfireScene(
     leaningTwinblades.add(dagger);
   }
 
+  // 緋紅太刀靠放模型（微彎刀身斜插泥土 ＋ 圓形鍔 ＋ 緋紅刃紋）
+  const leaningKatana = new THREE.Group();
+  leaningKatana.visible = false;
+  leaningWeaponRoot.add(leaningKatana);
+
+  const katanaLeanShape = new THREE.Shape();
+  katanaLeanShape.moveTo(0, 0);
+  katanaLeanShape.lineTo(0.028, 0.14);
+  katanaLeanShape.quadraticCurveTo(0.055, 0.62, 0.022, 1.15);
+  katanaLeanShape.lineTo(-0.022, 1.15);
+  katanaLeanShape.quadraticCurveTo(0.008, 0.62, 0, 0);
+  katanaLeanShape.closePath();
+
+  const katanaLeanGeo = trackGeo(
+    new THREE.ExtrudeGeometry(katanaLeanShape, {
+      depth: 0.011,
+      bevelEnabled: true,
+      bevelThickness: 0.004,
+      bevelSize: 0.004,
+      bevelSegments: 2,
+    })
+  );
+  katanaLeanGeo.translate(0, 0, -0.0055);
+  const leaningKatanaBlade = new THREE.Mesh(katanaLeanGeo, weaponBladeSteelMat);
+  leaningKatanaBlade.position.y = -0.02;
+  leaningKatanaBlade.castShadow = true;
+  leaningKatana.add(leaningKatanaBlade);
+
+  const leaningKatanaCrimsonMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfb7185,
+      emissive: 0xe11d48,
+      emissiveIntensity: 2.4,
+      roughness: 0.16,
+      metalness: 0.12,
+    })
+  );
+  const leaningKatanaEdge = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.012, 0.96, 0.02)),
+    leaningKatanaCrimsonMat
+  );
+  leaningKatanaEdge.position.set(0.022, 0.6, 0);
+  leaningKatanaEdge.rotation.z = 0.028;
+  leaningKatana.add(leaningKatanaEdge);
+
+  const leaningKatanaTsuba = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.09, 0.09, 0.016, 20)),
+    darkWeaponMetalMat
+  );
+  leaningKatanaTsuba.position.set(0, 1.14, 0);
+  leaningKatana.add(leaningKatanaTsuba);
+
+  const leaningKatanaHilt = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.024, 0.026, 0.34, 10)),
+    crateFrameMat
+  );
+  leaningKatanaHilt.position.set(0, 1.32, 0);
+  leaningKatana.add(leaningKatanaHilt);
+
   // 武器旁微弱青藍符文光點與柔和點光
   const weaponGlowLight = new THREE.PointLight(0x22d3ee, 1.35, 3.2, 1.8);
   weaponGlowLight.position.set(0, 0.55, 0.15);
@@ -1734,6 +1793,8 @@ export function createCampfireScene(
     leaningWeaponRoot.visible = !isWardrobe;
     leaningGreatsword.visible = !isWardrobe && weapon === 'greatsword';
     leaningTwinblades.visible = !isWardrobe && weapon === 'twinblades';
+    leaningKatana.visible = !isWardrobe && weapon === 'katana';
+    weaponGlowLight.color.setHex(weapon === 'katana' ? 0xe11d48 : 0x22d3ee);
 
     if (isWardrobe) {
       rabbit.setWeaponVisual(weapon);
@@ -1744,6 +1805,8 @@ export function createCampfireScene(
       rabbit.staffGroup.visible = false;
       rabbit.scytheGroup.visible = false;
       rabbit.bowGroup.visible = false;
+      rabbit.katanaGroup.visible = false;
+      rabbit.katanaScabbardGroup.visible = false;
     }
   }
 
@@ -2373,9 +2436,10 @@ export function createCampfireScene(
     lanternLight.intensity = 2.85 + Math.sin(elapsed * 4.6) * 0.24 + lanternChimeGlow * 1.4;
     lanternGlowMat.emissiveIntensity = 3.25 + Math.sin(elapsed * 4.6) * 0.3 + lanternChimeGlow * 1.6;
 
-    // 青藍武器符文與蘑菇 Q 彈果凍震盪 + 瞬間閃亮衰減
+    // 青藍／緋紅武器符文與蘑菇 Q 彈果凍震盪 + 瞬間閃亮衰減
     const runePulse = Math.sin(elapsed * 2.4);
     weaponRuneCyanMat.emissiveIntensity = 2.55 + runePulse * 0.45;
+    leaningKatanaCrimsonMat.emissiveIntensity = 2.4 + runePulse * 0.48;
     weaponGlowLight.intensity = 1.28 + runePulse * 0.22;
 
     mushroomGlowBoost = THREE.MathUtils.damp(mushroomGlowBoost, 0, 5.0, dt);
@@ -2540,13 +2604,14 @@ export function createCampfireScene(
     const armBlend = 1 - Math.exp(-12 * dt);
     const isWardrobePreview = cameraMode === 'wardrobe';
     const isBowPreview = isWardrobePreview && currentWeapon === 'starlight_bow';
+    const isKatanaPreview = isWardrobePreview && currentWeapon === 'katana';
 
     const targetRightX = isWardrobePreview ? (isBowPreview ? -0.18 : -0.34) : -0.24;
-    const targetRightY = isWardrobePreview ? (isBowPreview ? 0.56 : 0.62) : 0.45;
-    const targetRightZ = isWardrobePreview ? (isBowPreview ? 0.24 : 0.34) : 0.26;
-    const targetRightRotX = isWardrobePreview ? 0.28 : 0.18;
-    const targetRightRotY = isWardrobePreview ? -0.22 : -0.12;
-    const targetRightRotZ = isWardrobePreview ? 0.44 : 0.14;
+    const targetRightY = isWardrobePreview ? (isBowPreview ? 0.56 : isKatanaPreview ? 0.58 : 0.62) : 0.45;
+    const targetRightZ = isWardrobePreview ? (isBowPreview ? 0.24 : isKatanaPreview ? 0.36 : 0.34) : 0.26;
+    const targetRightRotX = isWardrobePreview ? (isKatanaPreview ? 0.22 : 0.28) : 0.18;
+    const targetRightRotY = isWardrobePreview ? (isKatanaPreview ? -0.26 : -0.22) : -0.12;
+    const targetRightRotZ = isWardrobePreview ? (isKatanaPreview ? 0.48 : 0.44) : 0.14;
 
     rabbit.weaponPivot.position.x = THREE.MathUtils.lerp(rabbit.weaponPivot.position.x, targetRightX, armBlend);
     rabbit.weaponPivot.position.y = THREE.MathUtils.lerp(rabbit.weaponPivot.position.y, targetRightY, armBlend);
@@ -2556,12 +2621,12 @@ export function createCampfireScene(
     rabbit.weaponPivot.rotation.z = THREE.MathUtils.lerp(rabbit.weaponPivot.rotation.z, targetRightRotZ, armBlend);
     alignLimbCylinder(rabbit.rightArmMesh, rabbit.rightShoulderLocal, rabbit.weaponPivot.position);
 
-    const targetLeftX = isWardrobePreview ? (isBowPreview ? 0.3 : 0.34) : 0.24;
-    const targetLeftY = isWardrobePreview ? (isBowPreview ? 0.64 : 0.6) : 0.45;
-    const targetLeftZ = isWardrobePreview ? (isBowPreview ? 0.4 : 0.32) : 0.26;
-    const targetLeftRotX = isWardrobePreview ? (isBowPreview ? 0.04 : 0.32) : 0.18;
-    const targetLeftRotY = isWardrobePreview ? (isBowPreview ? 0.28 : 0.22) : 0.12;
-    const targetLeftRotZ = isWardrobePreview ? (isBowPreview ? 0.05 : -0.38) : -0.14;
+    const targetLeftX = isWardrobePreview ? (isBowPreview ? 0.3 : isKatanaPreview ? 0.31 : 0.34) : 0.24;
+    const targetLeftY = isWardrobePreview ? (isBowPreview ? 0.64 : isKatanaPreview ? 0.44 : 0.6) : 0.45;
+    const targetLeftZ = isWardrobePreview ? (isBowPreview ? 0.4 : isKatanaPreview ? 0.28 : 0.32) : 0.26;
+    const targetLeftRotX = isWardrobePreview ? (isBowPreview ? 0.04 : isKatanaPreview ? 0.14 : 0.32) : 0.18;
+    const targetLeftRotY = isWardrobePreview ? (isBowPreview ? 0.28 : isKatanaPreview ? 0.24 : 0.22) : 0.12;
+    const targetLeftRotZ = isWardrobePreview ? (isBowPreview ? 0.05 : isKatanaPreview ? -0.18 : -0.38) : -0.14;
 
     rabbit.leftHand.position.x = THREE.MathUtils.lerp(rabbit.leftHand.position.x, targetLeftX, armBlend);
     rabbit.leftHand.position.y = THREE.MathUtils.lerp(rabbit.leftHand.position.y, targetLeftY, armBlend);

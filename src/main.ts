@@ -1170,6 +1170,8 @@ function renderCampfireMenu(): void {
           selectedWeapon = saveData.equippedWeapon;
           if (!wasUnlocked) {
             soundManager.playUnlockSkin();
+          } else if (saveData.equippedWeapon === 'katana') {
+            soundManager.playKatanaDraw();
           } else {
             soundManager.playSwitchWeapon();
           }
@@ -1214,9 +1216,18 @@ function renderCampfireMenu(): void {
       },
       onSelectWeapon: (weapon: WeaponType) => {
         soundManager.unlock();
-        selectedWeapon = weapon;
-        campfire?.setWeapon(weapon);
-        soundManager.playSwitchWeapon();
+        const result = saveManager.unlockAndEquipWeapon(weapon);
+        saveData = result.data;
+        if (result.success) {
+          selectedWeapon = saveData.equippedWeapon;
+          campfire?.setWeapon(selectedWeapon);
+          if (selectedWeapon === 'katana') {
+            soundManager.playKatanaDraw();
+          } else {
+            soundManager.playSwitchWeapon();
+          }
+          syncSaveHud();
+        }
         renderCampfireMenu();
       },
       onToggleMute: toggleAudioMute,
@@ -1631,8 +1642,37 @@ function tick(): void {
       session.world.resolveCollisions(pPos, 0.45);
       const hitboxes = session.player.getActiveHitboxes();
       const meleeHitbox = session.player.getSwordHitbox();
-      const worldCombat = session.world.updateCombatInteractions(worldDt, elapsed, pPos, hitboxes);
+      const worldCombat = session.world.updateCombatInteractions(
+        worldDt,
+        elapsed,
+        pPos,
+        hitboxes,
+        session.player.isInvulnerable()
+      );
       session.player.setMoonlightResonance(worldCombat.inMoonlightResonance);
+
+      if (worldCombat.trapDamaged > 0) {
+        const wasHit = session.player.takeDamage(
+          worldCombat.trapDamaged,
+          worldCombat.trapSourcePos ?? undefined,
+          worldCombat.trapKnockbackSpeed
+        );
+        if (wasHit) {
+          const health = session.player.getHealthState();
+          combatState.playerHp = health.hp;
+          combatState.potions = health.potions;
+          cameraState.shakeDuration = Math.max(cameraState.shakeDuration, 0.24);
+          cameraState.shakeTimer = Math.max(cameraState.shakeTimer, 0.24);
+          cameraState.shakeIntensity = Math.max(cameraState.shakeIntensity, 0.34);
+          flashDamageVignette();
+          spawnBurst(pPos.x, pPos.y + 0.85, pPos.z, 0xf97316, 14, 5.2, 0.36);
+          updatePlayerHud();
+
+          if (health.isDead) {
+            settleBattle('defeat');
+          }
+        }
+      }
 
       if (worldCombat.pillarsDestroyedCount > 0) {
         const updatedObstacles = session.world.getObstacles();
@@ -1691,11 +1731,11 @@ function tick(): void {
           comboShardMult
         );
 
-        // 同步怪物座標貼合三層立體地形高度
+        // 同步怪物座標貼合三層立體地形高度（墜落懸崖時保留重力高度）
         const activeEnemies = session.enemyManager.getEnemies();
         for (let i = 0; i < activeEnemies.length; i++) {
           const en = activeEnemies[i];
-          if (en.alive || en.dying) {
+          if ((en.alive || en.dying) && !en.fallingOff) {
             en.root.position.y = session.world.getGroundHeight(
               en.root.position.x,
               en.root.position.z
@@ -1705,6 +1745,28 @@ function tick(): void {
 
         frameHits += combatResult.hitCount;
         if (combatResult.didHit) {
+          let assistTarget: THREE.Vector3 | null =
+            combatState.lockedTarget &&
+            combatState.lockedTarget.kind === 'enemy' &&
+            combatState.lockedTarget.enemy.alive
+              ? combatState.lockedTarget.enemy.root.position
+              : null;
+          if (!assistTarget) {
+            let bestDistSq = 18 * 18;
+            for (let i = 0; i < activeEnemies.length; i++) {
+              const en = activeEnemies[i];
+              if (!en.alive) continue;
+              const dx = en.root.position.x - pPos.x;
+              const dz = en.root.position.z - pPos.z;
+              const dSq = dx * dx + dz * dz;
+              if (dSq < bestDistSq) {
+                bestDistSq = dSq;
+                assistTarget = en.root.position;
+              }
+            }
+          }
+          session.player.notifyCombatHit(assistTarget);
+
           if (combatResult.didHeavyHit || combatResult.guardBrokenCount > 0) {
             combatState.hitstopTimer = Math.max(combatState.hitstopTimer, 0.035);
           }
@@ -1848,6 +1910,7 @@ function tick(): void {
 
         if (bossRes.didHitBoss) {
           frameHits += 1;
+          session.player.notifyCombatHit(session.boss.root.position);
           if (bossRes.didHeavyHit) {
             combatState.hitstopTimer = Math.max(combatState.hitstopTimer, 0.035);
           }

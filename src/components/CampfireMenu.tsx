@@ -105,6 +105,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
   onUpgradeWeapon,
   onToggleMute,
 }) => {
+  const [wardrobeTab, setWardrobeTab] = React.useState<'all' | 'skins' | 'weapons'>('all');
   const equippedWeaponConfig = WEAPON_CONFIGS[saveData.equippedWeapon] ?? WEAPON_CONFIGS.greatsword;
   const equippedWeaponAccent = toHexColor(equippedWeaponConfig.themeColor);
   const currentMaxHp = getMaxHp(saveData);
@@ -160,12 +161,12 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
       {mode === 'menu' && (
         <nav
           aria-label="篝火主選單"
-          className="pointer-events-auto fixed left-6 bottom-6 z-20 flex flex-col gap-2.5 w-[220px]"
+          className="pointer-events-auto fixed left-[max(1.25rem,env(safe-area-inset-left))] bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex flex-col gap-2 w-[224px]"
         >
           <button
             type="button"
             onClick={() => onChangeMode('map_select')}
-            className="group w-full px-4 py-2.5 rounded-xl border border-[#cfa95a]/45 bg-slate-950/84 text-left hover:border-[#e7c87d]/85 hover:bg-slate-900/90 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.55)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+            className="group w-full px-4 py-2.5 rounded-xl border border-[#cfa95a]/45 bg-slate-950/84 text-left hover:border-[#e7c87d]/85 hover:bg-slate-900/90 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.55)] cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold tracking-wide text-amber-100 group-hover:text-white whitespace-nowrap">
@@ -182,8 +183,41 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
 
           <button
             type="button"
-            onClick={() => onChangeMode('wardrobe')}
-            className="group w-full px-4 py-2.5 rounded-xl border border-slate-400/25 bg-slate-950/82 text-left hover:border-sky-400/60 hover:bg-slate-900/90 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.45)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            onClick={() => {
+              setWardrobeTab('weapons');
+              onChangeMode('wardrobe');
+            }}
+            style={{ borderColor: `${equippedWeaponAccent}66` }}
+            className="group w-full px-4 py-2 rounded-xl border bg-slate-950/84 text-left hover:bg-slate-900/90 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.45)] cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2 min-w-0 text-xs sm:text-sm font-semibold tracking-wide text-slate-100">
+                <span
+                  className="inline-block w-2 h-2 rounded-full shrink-0"
+                  style={{
+                    backgroundColor: equippedWeaponAccent,
+                    boxShadow: `0 0 8px ${equippedWeaponAccent}`,
+                  }}
+                  aria-hidden="true"
+                />
+                <span className="truncate">武器 · {equippedWeaponConfig.name}</span>
+              </span>
+              <span
+                aria-hidden="true"
+                className="text-slate-400 group-hover:translate-x-0.5 transition-transform duration-200 text-xs shrink-0"
+              >
+                切換 →
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setWardrobeTab('all');
+              onChangeMode('wardrobe');
+            }}
+            className="group w-full px-4 py-2 rounded-xl border border-slate-400/25 bg-slate-950/82 text-left hover:border-sky-400/60 hover:bg-slate-900/90 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.45)] cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold tracking-wide text-slate-100 group-hover:text-sky-100 whitespace-nowrap">
@@ -201,7 +235,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
           <button
             type="button"
             onClick={() => onChangeMode('forge')}
-            className="group w-full px-4 py-2.5 rounded-xl border border-amber-400/35 bg-slate-950/82 text-left hover:border-amber-300/75 hover:bg-slate-900/90 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.45)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+            className="group w-full px-4 py-2 rounded-xl border border-amber-400/35 bg-slate-950/82 text-left hover:border-amber-300/75 hover:bg-slate-900/90 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.45)] cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold tracking-wide text-amber-100 group-hover:text-amber-50 whitespace-nowrap">
@@ -222,32 +256,63 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
       {mode === 'wardrobe' && (
         <aside
           aria-label="騎士衣櫃面板"
-          className="pointer-events-auto fixed top-[58px] bottom-3 right-3 sm:right-4 z-20 w-[310px] sm:w-[328px] overflow-hidden rounded-2xl border border-slate-400/25 bg-slate-950/88 shadow-[0_20px_50px_rgba(0,0,0,0.7)] flex flex-col transition-all duration-300"
+          className="pointer-events-auto fixed top-[max(3.5rem,calc(env(safe-area-inset-top)+3.25rem))] bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-[max(0.75rem,env(safe-area-inset-right))] z-20 w-[310px] sm:w-[332px] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl border border-slate-400/25 bg-slate-950/88 shadow-[0_20px_50px_rgba(0,0,0,0.7)] flex flex-col transition-all duration-300"
         >
           {/* 頂部固定標題列 */}
-          <div className="shrink-0 px-3.5 py-2.5 border-b border-[#cfa95a]/25 bg-slate-950/95 flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <h2 className="text-sm font-bold tracking-wider text-[#f3d999] truncate">
-                🎭 騎士衣櫃
-              </h2>
-              <p className="text-[11px] text-slate-400 truncate">
-                造型與武器庫切換
-              </p>
+          <div className="shrink-0 px-3.5 py-2 border-b border-[#cfa95a]/25 bg-slate-950/95 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold tracking-wider text-[#f3d999] truncate">
+                  🎭 騎士衣櫃
+                </h2>
+                <p className="text-[11px] text-slate-400 truncate">
+                  造型與武器庫即時切換
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onChangeMode('menu')}
+                aria-label="返回篝火"
+                className="shrink-0 min-h-[38px] px-3 py-1 rounded-lg border border-[#cfa95a]/45 bg-slate-900/90 text-amber-100 hover:border-[#e7c87d]/80 hover:bg-slate-800/95 active:scale-95 transition-all duration-150 shadow-[0_2px_10px_rgba(0,0,0,0.45)] flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>返回</span>
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => onChangeMode('menu')}
-              aria-label="返回篝火"
-              className="shrink-0 min-h-[40px] px-3 py-1.5 rounded-lg border border-[#cfa95a]/45 bg-slate-900/90 text-amber-100 hover:border-[#e7c87d]/80 hover:bg-slate-800/95 active:scale-95 transition-all duration-150 shadow-[0_2px_10px_rgba(0,0,0,0.45)] flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-            >
-              <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>返回</span>
-            </button>
+
+            <div className="grid grid-cols-3 gap-1.5" role="tablist" aria-label="衣櫃分類切換">
+              {(
+                [
+                  { id: 'all', label: '✨ 全部' },
+                  { id: 'weapons', label: '⚔️ 武器庫' },
+                  { id: 'skins', label: '🎭 造型' },
+                ] as const
+              ).map((tab) => {
+                const active = wardrobeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setWardrobeTab(tab.id)}
+                    className={`min-h-[32px] px-2 py-1 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer touch-manipulation whitespace-nowrap ${
+                      active
+                        ? 'border-amber-300/70 bg-amber-500/20 text-amber-100'
+                        : 'border-slate-700/70 bg-slate-900/70 text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* 中間獨立垂直捲動內容區 */}
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 flex flex-col gap-3">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-3 flex flex-col gap-3">
             {/* 造型切換卡片區 */}
+            {(wardrobeTab === 'all' || wardrobeTab === 'skins') && (
             <section className="flex flex-col gap-2">
               <div className="flex items-baseline justify-between">
                 <h2 className="text-sm font-semibold tracking-wider text-slate-200">
@@ -279,7 +344,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                           }
                         : undefined
                     }
-                    className={`w-full p-2.5 rounded-xl border text-left transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                    className={`w-full p-2.5 rounded-xl border text-left transition-all duration-150 cursor-pointer touch-manipulation active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                       isEquipped
                         ? 'bg-slate-900/85'
                         : isUnlocked
@@ -348,8 +413,11 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
               })}
             </section>
 
-            {/* 武器庫：五把武器解鎖、裝備與即時 3D 預覽 */}
-            <section className="pt-3 border-t border-slate-400/15 flex flex-col gap-2">
+            )}
+
+            {/* 武器庫：六把武器解鎖、裝備與即時 3D 預覽 */}
+            {(wardrobeTab === 'all' || wardrobeTab === 'weapons') && (
+            <section className={`${wardrobeTab === 'all' ? 'pt-3 border-t border-slate-400/15 ' : ''}flex flex-col gap-2`}>
               <div className="flex items-baseline justify-between">
                 <h2 className="text-sm font-semibold tracking-wider text-slate-200">
                   武器庫
@@ -364,6 +432,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                   const isUnlocked = saveData.unlockedWeapons.includes(weapon.id);
                   const canAfford = saveData.shards >= weapon.unlockCost;
                   const accentHex = toHexColor(weapon.themeColor);
+                  const isKatana = weapon.id === 'katana';
 
                   return (
                     <button
@@ -378,7 +447,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                             }
                           : undefined
                       }
-                      className={`w-full p-2.5 rounded-xl border text-left transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                      className={`w-full p-2.5 rounded-xl border text-left transition-all duration-150 cursor-pointer touch-manipulation active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                         isEquipped
                           ? 'bg-slate-900/85'
                           : isUnlocked
@@ -391,18 +460,53 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span
-                              className="inline-block w-2 h-2 rounded-full shrink-0"
-                              style={{
-                                backgroundColor: accentHex,
-                                boxShadow: `0 0 8px ${accentHex}`,
-                              }}
-                              aria-hidden="true"
-                            />
+                            {isKatana ? (
+                              <span
+                                className="inline-flex items-center justify-center w-4 h-4 rounded border shrink-0"
+                                style={{
+                                  borderColor: `${accentHex}88`,
+                                  backgroundColor: `${accentHex}24`,
+                                  boxShadow: `0 0 8px ${accentHex}44`,
+                                }}
+                                aria-hidden="true"
+                              >
+                                <svg viewBox="0 0 16 16" className="w-3 h-3" fill="none">
+                                  <path
+                                    d="M13 2C10.5 4.2 7.2 7.6 5.2 10.6L4.2 9.6M5.2 10.6L2.8 13.2"
+                                    stroke={accentHex}
+                                    strokeWidth="1.6"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                  />
+                                </svg>
+                              </span>
+                            ) : (
+                              <span
+                                className="inline-block w-2 h-2 rounded-full shrink-0"
+                                style={{
+                                  backgroundColor: accentHex,
+                                  boxShadow: `0 0 8px ${accentHex}`,
+                                }}
+                                aria-hidden="true"
+                              />
+                            )}
                             <span className="text-xs sm:text-sm font-semibold text-slate-100 truncate">
                               {weapon.name}
                             </span>
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300 shrink-0">
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${
+                                isKatana ? '' : 'bg-slate-800/90 text-slate-300'
+                              }`}
+                              style={
+                                isKatana
+                                  ? {
+                                      backgroundColor: `${accentHex}26`,
+                                      color: '#fecdd3',
+                                      border: `1px solid ${accentHex}55`,
+                                    }
+                                  : undefined
+                              }
+                            >
                               {weapon.styleTag}
                             </span>
                           </div>
@@ -483,6 +587,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                 </ul>
               </div>
             </section>
+            )}
 
           </div>
         </aside>
@@ -492,7 +597,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
       {mode === 'forge' && (
         <aside
           aria-label="月光鍛造台面板"
-          className="pointer-events-auto fixed right-3 sm:right-4 top-[58px] bottom-3 z-20 w-[308px] sm:w-[320px] overflow-hidden rounded-2xl border border-[#cfa95a]/45 bg-slate-950/88 shadow-[0_20px_50px_rgba(0,0,0,0.72)] flex flex-col transition-all duration-300"
+          className="pointer-events-auto fixed right-[max(0.75rem,env(safe-area-inset-right))] top-[max(3.5rem,calc(env(safe-area-inset-top)+3.25rem))] bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-20 w-[308px] sm:w-[320px] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl border border-[#cfa95a]/45 bg-slate-950/88 shadow-[0_20px_50px_rgba(0,0,0,0.72)] flex flex-col transition-all duration-300"
         >
           {/* 頂部固定標題列 */}
           <div className="shrink-0 px-3.5 py-2.5 border-b border-[#cfa95a]/25 bg-slate-950/95 flex items-center justify-between gap-2">
@@ -516,7 +621,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
           </div>
 
           {/* 中間獨立垂直捲動內容區 */}
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3.5 flex flex-col gap-3">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-3.5 flex flex-col gap-3">
             {/* 區塊一：生命上限強化卡 */}
           <section className="rounded-xl border border-rose-400/35 bg-slate-900/75 p-3 flex items-center justify-between gap-2.5">
             <div className="min-w-0">
@@ -544,7 +649,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                 type="button"
                 disabled={!canAffordHp}
                 onClick={() => onUpgradeMaxHp?.()}
-                className={`shrink-0 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold tabular-nums whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                className={`shrink-0 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold tabular-nums whitespace-nowrap touch-manipulation transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
                   canAffordHp
                     ? 'border-amber-300/75 bg-amber-500/20 text-amber-100 hover:bg-amber-500/35 active:scale-95 cursor-pointer'
                     : 'border-slate-700 bg-slate-900/75 text-slate-500 cursor-not-allowed'
@@ -555,7 +660,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
             )}
           </section>
 
-          {/* 區塊二：五把武器鍛造列表 */}
+          {/* 區塊二：六把武器鍛造列表 */}
           <section className="flex flex-col gap-2">
             <div className="flex items-baseline justify-between">
               <h3 className="text-xs font-semibold tracking-wider text-slate-200">
@@ -669,7 +774,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
             </div>
 
             {/* 中間獨立垂直捲動內容區 */}
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 flex flex-col gap-3">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-4 sm:p-5 flex flex-col gap-3">
               {MAP_LIST.map((map) => {
                 const isUnlocked = saveData.unlockedMaps.includes(map.id);
                 const canAfford = saveData.shards >= map.unlockCost;

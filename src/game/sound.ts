@@ -1201,6 +1201,177 @@ class SoundManager {
       osc.stop(t0 + 0.39);
     }
   }
+
+  /**
+   * 緋紅太刀拔刀／納刀「鏘」聲：清脆高頻鋼刃共鳴＋短促出鞘摩擦聲
+   */
+  public playKatanaDraw(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+
+    // 1. 刀鍔扣合短促低沉咔響
+    const clickOsc = ctx.createOscillator();
+    const clickGain = ctx.createGain();
+    clickOsc.type = 'sine';
+    clickOsc.frequency.setValueAtTime(210, now);
+    clickOsc.frequency.exponentialRampToValueAtTime(62, now + 0.045);
+    clickGain.gain.setValueAtTime(0.001, now);
+    clickGain.gain.linearRampToValueAtTime(0.24, now + 0.004);
+    clickGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.05);
+    clickOsc.connect(clickGain).connect(out);
+    clickOsc.start(now);
+    clickOsc.stop(now + 0.055);
+
+    // 2. 清脆金屬刀身出鞘共鳴泛音（「鏘——」）
+    const rings: Array<{ startHz: number; endHz: number; delay: number; dur: number; peak: number }> = [
+      { startHz: 2140, endHz: 2460, delay: 0.012, dur: 0.24, peak: 0.16 },
+      { startHz: 3280, endHz: 3560, delay: 0.018, dur: 0.2, peak: 0.11 },
+      { startHz: 4320, endHz: 4180, delay: 0.024, dur: 0.16, peak: 0.07 },
+    ];
+    for (let i = 0; i < rings.length; i++) {
+      const r = rings[i];
+      const t0 = now + r.delay;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = i === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(r.startHz, t0);
+      osc.frequency.exponentialRampToValueAtTime(r.endHz, t0 + r.dur);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(r.peak, t0 + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0006, t0 + r.dur);
+      osc.connect(g).connect(out);
+      osc.start(t0);
+      osc.stop(t0 + r.dur + 0.01);
+    }
+
+    // 3. 銳利刀刃滑過鯉口的高頻擦風
+    if (this.noiseBuffer) {
+      const slideDur = 0.075;
+      const slideSrc = ctx.createBufferSource();
+      slideSrc.buffer = this.noiseBuffer;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(4.2, now);
+      bp.frequency.setValueAtTime(2400, now);
+      bp.frequency.exponentialRampToValueAtTime(5200, now + slideDur);
+
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, now);
+      nGain.gain.linearRampToValueAtTime(0.18, now + 0.008);
+      nGain.gain.exponentialRampToValueAtTime(0.0008, now + slideDur);
+
+      slideSrc.connect(bp).connect(nGain).connect(out);
+      slideSrc.start(now);
+      slideSrc.stop(now + slideDur + 0.01);
+    }
+  }
+
+  /**
+   * 緋紅太刀銳利破空揮砍聲：高速利刃破風掃頻 ＋ 短促鋼刃嘯鳴
+   */
+  public playKatanaSlash(comboStep = 1): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+    const step = Math.max(1, Math.min(4, comboStep));
+    const dur = step >= 3 ? 0.125 : 0.095;
+
+    if (this.noiseBuffer) {
+      const noiseSrc = ctx.createBufferSource();
+      noiseSrc.buffer = this.noiseBuffer;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(3.6, now);
+      bp.frequency.setValueAtTime(step === 2 ? 3600 : 3200, now);
+      bp.frequency.exponentialRampToValueAtTime(step >= 3 ? 520 : 680, now + dur);
+
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, now);
+      nGain.gain.linearRampToValueAtTime(step >= 3 ? 0.34 : 0.28, now + 0.007);
+      nGain.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+
+      noiseSrc.connect(bp).connect(nGain).connect(out);
+      noiseSrc.start(now);
+      noiseSrc.stop(now + dur + 0.01);
+    }
+
+    // 細刃高速揮斬高頻劍嘯
+    const edgeOsc = ctx.createOscillator();
+    const edgeGain = ctx.createGain();
+    edgeOsc.type = 'triangle';
+    edgeOsc.frequency.setValueAtTime(1650 + step * 140, now);
+    edgeOsc.frequency.exponentialRampToValueAtTime(760, now + 0.075);
+
+    edgeGain.gain.setValueAtTime(0.001, now);
+    edgeGain.gain.linearRampToValueAtTime(0.11, now + 0.005);
+    edgeGain.gain.exponentialRampToValueAtTime(0.0007, now + 0.08);
+
+    edgeOsc.connect(edgeGain).connect(out);
+    edgeOsc.start(now);
+    edgeOsc.stop(now + 0.085);
+  }
+
+  /**
+   * 太刀無雙「居合連續閃斬」高頻劍鳴：瞬閃撕裂空間的高音刃鳴與俐落衝擊
+   */
+  public playKatanaUltFlash(flashIndex = 0): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+    const basePitch = 2480 + (flashIndex % 5) * 165;
+
+    const pingOsc = ctx.createOscillator();
+    const pingGain = ctx.createGain();
+    pingOsc.type = 'sine';
+    pingOsc.frequency.setValueAtTime(basePitch, now);
+    pingOsc.frequency.exponentialRampToValueAtTime(basePitch * 1.42, now + 0.045);
+    pingOsc.frequency.exponentialRampToValueAtTime(basePitch * 0.92, now + 0.16);
+    pingGain.gain.setValueAtTime(0.001, now);
+    pingGain.gain.linearRampToValueAtTime(0.17, now + 0.004);
+    pingGain.gain.exponentialRampToValueAtTime(0.0007, now + 0.17);
+    pingOsc.connect(pingGain).connect(out);
+    pingOsc.start(now);
+    pingOsc.stop(now + 0.18);
+
+    const overtoneOsc = ctx.createOscillator();
+    const overtoneGain = ctx.createGain();
+    overtoneOsc.type = 'triangle';
+    overtoneOsc.frequency.setValueAtTime(basePitch * 1.5, now);
+    overtoneOsc.frequency.exponentialRampToValueAtTime(basePitch * 1.18, now + 0.11);
+    overtoneGain.gain.setValueAtTime(0.001, now);
+    overtoneGain.gain.linearRampToValueAtTime(0.09, now + 0.003);
+    overtoneGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.12);
+    overtoneOsc.connect(overtoneGain).connect(out);
+    overtoneOsc.start(now);
+    overtoneOsc.stop(now + 0.13);
+
+    if (this.noiseBuffer) {
+      const sliceDur = 0.075;
+      const sliceSrc = ctx.createBufferSource();
+      sliceSrc.buffer = this.noiseBuffer;
+
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.Q.setValueAtTime(3.8, now);
+      hp.frequency.setValueAtTime(4200, now);
+      hp.frequency.exponentialRampToValueAtTime(1100, now + sliceDur);
+
+      const sGain = ctx.createGain();
+      sGain.gain.setValueAtTime(0.001, now);
+      sGain.gain.linearRampToValueAtTime(0.24, now + 0.004);
+      sGain.gain.exponentialRampToValueAtTime(0.0008, now + sliceDur);
+
+      sliceSrc.connect(hp).connect(sGain).connect(out);
+      sliceSrc.start(now);
+      sliceSrc.stop(now + sliceDur + 0.01);
+    }
+  }
 }
 
 export const soundManager = new SoundManager();

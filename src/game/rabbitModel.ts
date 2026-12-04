@@ -1235,6 +1235,8 @@ export interface RabbitModelRefs {
   staffGroup: THREE.Group;
   scytheGroup: THREE.Group;
   bowGroup: THREE.Group;
+  katanaGroup: THREE.Group;
+  katanaScabbardGroup: THREE.Group;
   rightShoulderLocal: THREE.Vector3;
   rightArmMesh: THREE.Mesh;
   leftHand: THREE.Mesh;
@@ -1245,6 +1247,9 @@ export interface RabbitModelRefs {
   lowerGripAnchor: THREE.Object3D;
   bladeBaseAnchor: THREE.Object3D;
   bladeTipAnchor: THREE.Object3D;
+  katanaLowerGripAnchor: THREE.Object3D;
+  katanaBaseAnchor: THREE.Object3D;
+  katanaTipAnchor: THREE.Object3D;
   contactShadow: THREE.Mesh;
   slashPivot: THREE.Group;
   slashVfx: THREE.Mesh;
@@ -4077,7 +4082,189 @@ export function buildRabbitModel(
   }
 
   // =========================================================================
-  // 7.8 武器漂浮月光符文粒子（大劍 / 雙刀 / 法杖 / 血月巨鐮 / 獵月弓）
+  // 7.75 第六武器：緋紅太刀（katanaGroup ＋ 左腰部刀鞘 katanaScabbardGroup）
+  // =========================================================================
+  const katanaGroup = new THREE.Group();
+  katanaGroup.position.set(0, 0, 0);
+  katanaGroup.visible = false;
+  weaponPivot.add(katanaGroup);
+
+  const katanaBladeSteelMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1c2230,
+      metalness: 0.94,
+      roughness: 0.2,
+      emissive: 0x2b0912,
+      emissiveIntensity: 0.35,
+    })
+  );
+  const katanaCrimsonMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfb7185,
+      emissive: 0xe11d48,
+      emissiveIntensity: 2.35,
+      roughness: 0.16,
+      metalness: 0.12,
+    })
+  );
+  const katanaGoldMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd4af37,
+      metalness: 0.88,
+      roughness: 0.24,
+    })
+  );
+  const katanaSayaMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x11131a,
+      metalness: 0.45,
+      roughness: 0.32,
+    })
+  );
+
+  // 修長微彎太刀刀身（比例比雙刀長、比大劍纖細，帶優雅弧度與鋒利切先）
+  const katanaBladeShape = new THREE.Shape();
+  katanaBladeShape.moveTo(-0.022, 0);
+  katanaBladeShape.lineTo(0.022, 0);
+  katanaBladeShape.quadraticCurveTo(0.004, 0.62, -0.058, 1.22);
+  katanaBladeShape.lineTo(-0.075, 1.275);
+  katanaBladeShape.lineTo(-0.104, 1.175);
+  katanaBladeShape.quadraticCurveTo(-0.044, 0.62, -0.022, 0);
+  katanaBladeShape.closePath();
+
+  const katanaBladeGeo = trackGeo(
+    new THREE.ExtrudeGeometry(katanaBladeShape, {
+      depth: 0.009,
+      bevelEnabled: true,
+      bevelThickness: 0.0045,
+      bevelSize: 0.0045,
+      bevelSegments: 2,
+    })
+  );
+  katanaBladeGeo.translate(0, 0, -0.0045);
+
+  const katanaBladeMesh = new THREE.Mesh(katanaBladeGeo, katanaBladeSteelMat);
+  katanaBladeMesh.position.set(0, 0.2, 0);
+  katanaBladeMesh.castShadow = true;
+  katanaGroup.add(katanaBladeMesh);
+
+  // 沿著刃口延伸的緋紅刃紋微光（TubeGeometry 貼合彎曲弧線）
+  const katanaHamonCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.022, 0.22, 0),
+    new THREE.Vector3(-0.036, 0.54, 0),
+    new THREE.Vector3(-0.062, 0.92, 0),
+    new THREE.Vector3(-0.098, 1.36, 0),
+    new THREE.Vector3(-0.075, 1.465, 0),
+  ]);
+  const katanaHamonGeo = trackGeo(new THREE.TubeGeometry(katanaHamonCurve, 22, 0.0062, 6, false));
+  const katanaHamonMesh = new THREE.Mesh(katanaHamonGeo, katanaCrimsonMat);
+  katanaGroup.add(katanaHamonMesh);
+
+  // 銅金鎺（刀根吞口）
+  const katanaHabaki = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.05, 0.036, 0.025)),
+    katanaGoldMat
+  );
+  katanaHabaki.position.set(0, 0.205, 0);
+  katanaGroup.add(katanaHabaki);
+
+  // 圓形鍔（護手）＋ 金邊裝飾環
+  const katanaTsuba = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.088, 0.088, 0.014, 24)),
+    darkMetalMat
+  );
+  katanaTsuba.position.set(0, 0.178, 0);
+  katanaTsuba.castShadow = true;
+  katanaGroup.add(katanaTsuba);
+
+  const katanaTsubaRim = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.086, 0.007, 6, 24)),
+    katanaGoldMat
+  );
+  katanaTsubaRim.rotation.x = Math.PI * 0.5;
+  katanaTsubaRim.position.set(0, 0.178, 0);
+  katanaGroup.add(katanaTsubaRim);
+
+  // 深色纏柄（柄卷與菱格織帶＋柄頭）
+  const katanaTsuka = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.022, 0.024, 0.35, 10)),
+    hiltLeatherMat
+  );
+  katanaTsuka.position.set(0, -0.005, 0);
+  katanaGroup.add(katanaTsuka);
+
+  const tsukaItoGeo = trackGeo(new THREE.TorusGeometry(0.0245, 0.0044, 5, 10));
+  for (let i = 0; i < 4; i++) {
+    const wrapBand = new THREE.Mesh(tsukaItoGeo, katanaCrimsonMat);
+    wrapBand.position.set(0, -0.12 + i * 0.072, 0);
+    wrapBand.rotation.x = Math.PI * 0.5 + (i % 2 === 0 ? 0.28 : -0.28);
+    katanaGroup.add(wrapBand);
+  }
+
+  const katanaKashira = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.025, 0.021, 0.032, 10)),
+    katanaGoldMat
+  );
+  katanaKashira.position.set(0, -0.186, 0);
+  katanaGroup.add(katanaKashira);
+
+  const katanaLowerGripAnchor = new THREE.Object3D();
+  katanaLowerGripAnchor.position.set(0, -0.1, 0);
+  katanaGroup.add(katanaLowerGripAnchor);
+
+  const katanaBaseAnchor = new THREE.Object3D();
+  katanaBaseAnchor.position.set(0, 0.2, 0);
+  katanaGroup.add(katanaBaseAnchor);
+
+  const katanaTipAnchor = new THREE.Object3D();
+  katanaTipAnchor.position.set(-0.075, 1.475, 0);
+  katanaGroup.add(katanaTipAnchor);
+
+  // 左腰佩帶刀鞘（僅於裝備緋紅太刀時顯示，懸空斜掛於腰間不拖地）
+  const katanaScabbardGroup = new THREE.Group();
+  katanaScabbardGroup.position.set(0.28, 0.24, -0.02);
+  katanaScabbardGroup.rotation.set(-0.42, 0.2, 0.14);
+  katanaScabbardGroup.visible = false;
+  bodyPivot.add(katanaScabbardGroup);
+
+  const sayaCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.18, 0.28),
+    new THREE.Vector3(0, 0.06, -0.15),
+    new THREE.Vector3(0, -0.02, -0.62),
+    new THREE.Vector3(0, -0.06, -0.98),
+  ]);
+  const sayaBody = new THREE.Mesh(
+    trackGeo(new THREE.TubeGeometry(sayaCurve, 18, 0.026, 8, false)),
+    katanaSayaMat
+  );
+  sayaBody.castShadow = true;
+  katanaScabbardGroup.add(sayaBody);
+
+  const sayaKoiguchi = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.03, 0.0068, 6, 16)),
+    katanaGoldMat
+  );
+  sayaKoiguchi.position.set(0, 0.18, 0.28);
+  sayaKoiguchi.rotation.x = 0.28;
+  katanaScabbardGroup.add(sayaKoiguchi);
+
+  const sayaSageoGeo = trackGeo(new THREE.TorusGeometry(0.028, 0.0062, 6, 14));
+  for (let i = 0; i < 2; i++) {
+    const sageo = new THREE.Mesh(sayaSageoGeo, katanaCrimsonMat);
+    sageo.position.set(0, 0.1 - i * 0.03, 0.04 - i * 0.08);
+    sageo.rotation.x = 0.25;
+    katanaScabbardGroup.add(sageo);
+  }
+
+  const sayaKojiri = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.027, 8, 8)),
+    katanaGoldMat
+  );
+  sayaKojiri.position.set(0, -0.06, -0.98);
+  katanaScabbardGroup.add(sayaKojiri);
+
+  // =========================================================================
+  // 7.8 武器漂浮月光符文粒子（大劍 / 雙刀 / 太刀 / 法杖 / 血月巨鐮 / 獵月弓）
   // =========================================================================
   const swordRuneMat = trackMat(
     new THREE.PointsMaterial({
@@ -4194,6 +4381,9 @@ export function buildRabbitModel(
   const bowMotes = createRuneMoteField(6, -0.5, 0.5, 0.12, 0.21, bowRuneMat);
   bowGroup.add(bowMotes.points);
 
+  const katanaMotes = createRuneMoteField(6, 0.24, 1.4, 0.09, 0.17, scytheRuneMat);
+  katanaGroup.add(katanaMotes.points);
+
   function updateMoteField(
     field: { attr: THREE.BufferAttribute; configs: OrbitingRuneConfig[] },
     elapsed: number
@@ -4233,6 +4423,10 @@ export function buildRabbitModel(
       updateMoteField(bowMotes, elapsed);
       bowRuneMat.opacity = 0.78 + Math.sin(elapsed * 4.6) * 0.2;
       bowArrowMat.emissiveIntensity = 2.5 + Math.sin(elapsed * 4.0) * 0.38;
+    } else if (katanaGroup.visible) {
+      updateMoteField(katanaMotes, elapsed);
+      scytheRuneMat.opacity = 0.78 + Math.sin(elapsed * 5.2) * 0.2;
+      katanaCrimsonMat.emissiveIntensity = 2.25 + Math.sin(elapsed * 4.2) * 0.35;
     }
     if (astralBodyGroup.visible) {
       const wingFlap = Math.sin(elapsed * 3.4) * 0.14;
@@ -4258,6 +4452,8 @@ export function buildRabbitModel(
     staffGroup.visible = weapon === 'moon_staff';
     scytheGroup.visible = weapon === 'blood_scythe';
     bowGroup.visible = weapon === 'starlight_bow';
+    katanaGroup.visible = weapon === 'katana';
+    katanaScabbardGroup.visible = weapon === 'katana';
   }
 
   // =========================================================================
@@ -4474,6 +4670,8 @@ export function buildRabbitModel(
     staffGroup,
     scytheGroup,
     bowGroup,
+    katanaGroup,
+    katanaScabbardGroup,
     rightShoulderLocal,
     rightArmMesh,
     leftHand,
@@ -4484,6 +4682,9 @@ export function buildRabbitModel(
     lowerGripAnchor,
     bladeBaseAnchor,
     bladeTipAnchor,
+    katanaLowerGripAnchor,
+    katanaBaseAnchor,
+    katanaTipAnchor,
     contactShadow,
     slashPivot,
     slashVfx,

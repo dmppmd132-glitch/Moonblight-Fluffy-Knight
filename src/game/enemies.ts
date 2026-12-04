@@ -2,11 +2,17 @@ import * as THREE from 'three';
 import { MAP_CONFIGS, type MapConfig } from './maps';
 import { soundManager } from './sound';
 import type { SwordHitbox } from './player';
+import { isMythicWalkablePoint } from './world';
 
 export interface EnemyObstacle {
   x: number;
   z: number;
   radius: number;
+  y?: number;
+  height?: number;
+  halfWidth?: number;
+  halfDepth?: number;
+  yaw?: number;
 }
 
 export interface EnemyUpdateResult {
@@ -30,14 +36,31 @@ export interface EnemyUpdateResult {
   collectedShards: number;
 }
 
-export type EnemyArchetype = 'melee' | 'dasher' | 'slammer';
-export type EnemyAttackState = 'none' | 'dash_windup' | 'dash_execute' | 'slam_windup';
+export type EnemyArchetype = 'melee' | 'ranged' | 'shielded' | 'dasher' | 'slammer';
+export type EnemyAttackState =
+  | 'none'
+  | 'dash_windup'
+  | 'dash_execute'
+  | 'slam_windup'
+  | 'ranged_windup'
+  | 'shield_bash_windup';
 
 export interface EnemySlamTelegraph {
   group: THREE.Group;
   outerRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
   baseCircle: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>;
   fillCircle: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>;
+}
+
+export interface EnemyLineTelegraph {
+  group: THREE.Group;
+  originRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  baseStrip: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  fillStrip: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  borderLeft: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  borderRight: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  length: number;
+  width: number;
 }
 
 export interface EnemyEntity {
@@ -54,6 +77,12 @@ export interface EnemyEntity {
   auraRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
   eliteRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial> | null;
   eliteCrown: THREE.Mesh<THREE.TorusGeometry, THREE.MeshStandardMaterial> | null;
+  shieldGroup: THREE.Group | null;
+  shieldCoreMat: THREE.MeshStandardMaterial | null;
+  shieldFlashTimer: number;
+  staffPivot: THREE.Group | null;
+  staffOrbMat: THREE.MeshStandardMaterial | null;
+  extraMats: THREE.Material[];
   hpWrap: HTMLDivElement | null;
   hpFill: HTMLDivElement | null;
   poiseFill: HTMLDivElement | null;
@@ -83,12 +112,19 @@ export interface EnemyEntity {
   slamTargetX: number;
   slamTargetY: number;
   slamTargetZ: number;
+  slamRadius: number;
   slamTelegraph: EnemySlamTelegraph | null;
+  lineTelegraph: EnemyLineTelegraph | null;
   patrolAnchorX: number;
   patrolAnchorZ: number;
   patrolTargetX: number;
   patrolTargetZ: number;
   patrolWaitTimer: number;
+  fallingOff: boolean;
+  fallVy: number;
+  lastSafeX: number;
+  lastSafeY: number;
+  lastSafeZ: number;
   noRespawn?: boolean;
   tag?: string;
 }
@@ -165,14 +201,40 @@ interface EnemyShockwave {
   maxScale: number;
 }
 
-const ENEMY_DASH_WINDUP_TIME = 0.55;
-const ENEMY_DASH_EXECUTE_TIME = 0.3;
-const ENEMY_DASH_SPEED = 19.5;
-const ENEMY_DASH_COOLDOWN = 3.8;
+interface EnemyProjectile {
+  group: THREE.Group;
+  coreMat: THREE.MeshBasicMaterial;
+  glowMat: THREE.MeshBasicMaterial;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vz: number;
+  damage: number;
+  life: number;
+  maxLife: number;
+  ownerId: number;
+}
+
+const ENEMY_DASH_WINDUP_TIME = 0.65;
+const ENEMY_DASH_EXECUTE_TIME = 0.32;
+const ENEMY_DASH_SPEED = 20.5;
+const ENEMY_DASH_LANE_WIDTH = 1.75;
+const ENEMY_DASH_COOLDOWN = 3.6;
 
 const ENEMY_SLAM_WINDUP_TIME = 0.85;
 const ENEMY_SLAM_RADIUS = 3.75;
 const ENEMY_SLAM_COOLDOWN = 4.5;
+
+const ENEMY_RANGED_WINDUP_TIME = 0.78;
+const ENEMY_RANGED_LOCK_WINDOW = 0.34;
+const ENEMY_RANGED_COOLDOWN = 2.8;
+const ENEMY_PROJECTILE_SPEED = 14.8;
+const ENEMY_PROJECTILE_RANGE = 15.0;
+
+const ENEMY_SHIELD_BASH_WINDUP_TIME = 0.72;
+const ENEMY_SHIELD_BASH_RADIUS = 2.65;
+const ENEMY_SHIELD_BASH_COOLDOWN = 3.7;
 
 const _projVec = new THREE.Vector3();
 const _tmpSlamPos = new THREE.Vector3();
@@ -316,6 +378,27 @@ export function createEnemyManager(
     lootShard: new THREE.OctahedronGeometry(0.14, 0),
     slamRing: new THREE.RingGeometry(ENEMY_SLAM_RADIUS - 0.16, ENEMY_SLAM_RADIUS, 44),
     slamDisc: new THREE.CircleGeometry(ENEMY_SLAM_RADIUS, 44),
+    rangedRing: new THREE.RingGeometry(0.66, 0.84, 28),
+    unitLane: (() => {
+      const geo = new THREE.PlaneGeometry(1, 1);
+      geo.rotateX(-Math.PI / 2);
+      geo.translate(0, 0, 0.5);
+      return geo;
+    })(),
+    laneBorder: (() => {
+      const geo = new THREE.PlaneGeometry(0.085, 1);
+      geo.rotateX(-Math.PI / 2);
+      geo.translate(0, 0, 0.5);
+      return geo;
+    })(),
+    shieldRim: new THREE.BoxGeometry(1.16, 1.38, 0.08),
+    shieldBody: new THREE.BoxGeometry(1.04, 1.24, 0.12),
+    shieldEmblem: new THREE.OctahedronGeometry(0.2, 0),
+    staffShaft: new THREE.CylinderGeometry(0.036, 0.05, 1.25, 6),
+    staffOrb: new THREE.OctahedronGeometry(0.19, 1),
+    dashFin: new THREE.ConeGeometry(0.13, 0.76, 4),
+    projCore: new THREE.OctahedronGeometry(0.2, 1),
+    projGlow: new THREE.SphereGeometry(0.36, 10, 8),
     shockwave: new THREE.RingGeometry(0.65, 1.0, 36),
   };
 
@@ -336,12 +419,29 @@ export function createEnemyManager(
 
   const particles: EnemyBurstParticle[] = [];
   const shockwaves: EnemyShockwave[] = [];
+  const enemyProjectiles: EnemyProjectile[] = [];
   const droppedShards: DroppedShard[] = [];
   const enemies: EnemyEntity[] = [];
   const hpBarCanvases = new Map<
     EnemyEntity,
     { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture }
   >();
+
+  function getBaseAuraColor(en: EnemyEntity): number {
+    if (en.isElite) return 0xa855f7;
+    if (en.archetype === 'ranged') return 0xf97316;
+    if (en.archetype === 'shielded') return 0xf59e0b;
+    if (en.archetype === 'dasher') return 0xf43f5e;
+    return activeMapConfig.crystalColor;
+  }
+
+  function getBaseEyeColor(en: EnemyEntity): number {
+    if (en.isElite) return 0xfacc15;
+    if (en.archetype === 'ranged') return 0xfb923c;
+    if (en.archetype === 'shielded') return 0xfbbf24;
+    if (en.archetype === 'dasher') return 0xf43f5e;
+    return activeMapConfig.crystalColor;
+  }
 
   function clearEnemySlamTelegraph(en: EnemyEntity): void {
     if (!en.slamTelegraph) return;
@@ -353,15 +453,42 @@ export function createEnemyManager(
     en.slamTelegraph = null;
   }
 
-  function spawnEnemySlamTelegraph(en: EnemyEntity, cx: number, cy: number, cz: number): void {
+  function clearEnemyLineTelegraph(en: EnemyEntity): void {
+    if (!en.lineTelegraph) return;
+    const t = en.lineTelegraph;
+    scene.remove(t.group);
+    t.originRing.material.dispose();
+    t.baseStrip.material.dispose();
+    t.fillStrip.material.dispose();
+    t.borderLeft.material.dispose();
+    t.borderRight.material.dispose();
+    en.lineTelegraph = null;
+  }
+
+  function clearEnemyTelegraphs(en: EnemyEntity): void {
+    clearEnemySlamTelegraph(en);
+    clearEnemyLineTelegraph(en);
+  }
+
+  function spawnEnemySlamTelegraph(
+    en: EnemyEntity,
+    cx: number,
+    cy: number,
+    cz: number,
+    radius = ENEMY_SLAM_RADIUS,
+    colorHex = 0xef4444
+  ): void {
     clearEnemySlamTelegraph(en);
     const group = new THREE.Group();
     group.position.set(cx, cy, cz);
+    const radiusScale = Math.max(0.2, radius / ENEMY_SLAM_RADIUS);
+    group.scale.set(radiusScale, 1, radiusScale);
+    en.slamRadius = radius;
 
     const outerRing = new THREE.Mesh(
       sharedGeos.slamRing,
       new THREE.MeshBasicMaterial({
-        color: 0xff2244,
+        color: colorHex === 0xf97316 ? 0xfb923c : 0xff2244,
         transparent: true,
         opacity: 0.92,
         side: THREE.DoubleSide,
@@ -378,9 +505,9 @@ export function createEnemyManager(
     const baseCircle = new THREE.Mesh(
       sharedGeos.slamDisc,
       new THREE.MeshBasicMaterial({
-        color: 0xb91c1c,
+        color: colorHex === 0xf97316 ? 0xc2410c : 0xb91c1c,
         transparent: true,
-        opacity: 0.18,
+        opacity: 0.2,
         side: THREE.DoubleSide,
         depthWrite: false,
         polygonOffset: true,
@@ -395,9 +522,9 @@ export function createEnemyManager(
     const fillCircle = new THREE.Mesh(
       sharedGeos.slamDisc,
       new THREE.MeshBasicMaterial({
-        color: 0xef4444,
+        color: colorHex,
         transparent: true,
-        opacity: 0.44,
+        opacity: 0.45,
         side: THREE.DoubleSide,
         depthWrite: false,
         polygonOffset: true,
@@ -417,6 +544,277 @@ export function createEnemyManager(
       baseCircle,
       fillCircle,
     };
+  }
+
+  function updateEnemyLineTelegraphTransform(
+    en: EnemyEntity,
+    dirX: number,
+    dirZ: number
+  ): void {
+    const t = en.lineTelegraph;
+    if (!t) return;
+    const sx = en.root.position.x;
+    const sy = en.root.position.y;
+    const sz = en.root.position.z;
+    const endY = sampleGroundY(sx + dirX * t.length, sz + dirZ * t.length);
+    t.group.position.set(sx, sy, sz);
+    t.group.rotation.order = 'YXZ';
+    t.group.rotation.y = Math.atan2(dirX, dirZ);
+    t.group.rotation.x = -Math.atan2(endY - sy, Math.max(0.5, t.length));
+  }
+
+  function spawnEnemyLineTelegraph(
+    en: EnemyEntity,
+    dirX: number,
+    dirZ: number,
+    length: number,
+    width: number,
+    colorHex: number,
+    borderHex: number
+  ): void {
+    clearEnemyLineTelegraph(en);
+    const group = new THREE.Group();
+
+    const originRing = new THREE.Mesh(
+      sharedGeos.rangedRing,
+      new THREE.MeshBasicMaterial({
+        color: borderHex,
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+    originRing.rotation.x = -Math.PI / 2;
+    originRing.position.y = 0.06;
+    group.add(originRing);
+
+    const baseStrip = new THREE.Mesh(
+      sharedGeos.unitLane,
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.18,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+    baseStrip.position.y = 0.06;
+    baseStrip.scale.set(width, 1, length);
+    group.add(baseStrip);
+
+    const fillStrip = new THREE.Mesh(
+      sharedGeos.unitLane,
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.52,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+    fillStrip.position.y = 0.08;
+    fillStrip.scale.set(width, 1, 0.05);
+    group.add(fillStrip);
+
+    const borderMatL = new THREE.MeshBasicMaterial({
+      color: borderHex,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const borderLeft = new THREE.Mesh(sharedGeos.laneBorder, borderMatL);
+    borderLeft.position.set(-width * 0.5, 0.07, 0);
+    borderLeft.scale.set(1, 1, length);
+    group.add(borderLeft);
+
+    const borderMatR = new THREE.MeshBasicMaterial({
+      color: borderHex,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const borderRight = new THREE.Mesh(sharedGeos.laneBorder, borderMatR);
+    borderRight.position.set(width * 0.5, 0.07, 0);
+    borderRight.scale.set(1, 1, length);
+    group.add(borderRight);
+
+    scene.add(group);
+    en.lineTelegraph = {
+      group,
+      originRing,
+      baseStrip,
+      fillStrip,
+      borderLeft,
+      borderRight,
+      length,
+      width,
+    };
+    updateEnemyLineTelegraphTransform(en, dirX, dirZ);
+  }
+
+  function spawnEnemyProjectile(
+    ownerId: number,
+    x: number,
+    y: number,
+    z: number,
+    dirX: number,
+    dirZ: number,
+    damage: number
+  ): void {
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.98,
+    });
+    const core = new THREE.Mesh(sharedGeos.projCore, coreMat);
+    group.add(core);
+
+    const glowMat = new THREE.MeshBasicMaterial({
+      color: 0xf97316,
+      transparent: true,
+      opacity: 0.62,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const glow = new THREE.Mesh(sharedGeos.projGlow, glowMat);
+    group.add(glow);
+
+    scene.add(group);
+    enemyProjectiles.push({
+      group,
+      coreMat,
+      glowMat,
+      x,
+      y,
+      z,
+      vx: dirX * ENEMY_PROJECTILE_SPEED,
+      vz: dirZ * ENEMY_PROJECTILE_SPEED,
+      damage,
+      life: ENEMY_PROJECTILE_RANGE / ENEMY_PROJECTILE_SPEED,
+      maxLife: ENEMY_PROJECTILE_RANGE / ENEMY_PROJECTILE_SPEED,
+      ownerId,
+    });
+  }
+
+  function updateEnemyProjectiles(
+    dt: number,
+    playerPos: THREE.Vector3,
+    playerInvulnerable: boolean
+  ): { damage: number; attackerPos: THREE.Vector3 | null } {
+    let damage = 0;
+    let attackerPos: THREE.Vector3 | null = null;
+
+    for (let i = enemyProjectiles.length - 1; i >= 0; i--) {
+      const proj = enemyProjectiles[i];
+      proj.life -= dt;
+      proj.x += proj.vx * dt;
+      proj.z += proj.vz * dt;
+      const floorY = sampleGroundY(proj.x, proj.z);
+      proj.y = THREE.MathUtils.lerp(proj.y, floorY + 1.02, 12 * dt);
+
+      proj.group.position.set(proj.x, proj.y, proj.z);
+      proj.group.rotation.y += dt * 9.0;
+      proj.group.rotation.x += dt * 6.5;
+
+      let hitObstacle = false;
+      let hitCover = false;
+      for (let o = 0; o < worldObstacles.length; o++) {
+        const ob = worldObstacles[o];
+        if (ob.y !== undefined && ob.height !== undefined) {
+          if (proj.y < ob.y - 0.35 || proj.y > ob.y + ob.height + 0.45) {
+            continue;
+          }
+        }
+        if (ob.halfWidth !== undefined && ob.halfDepth !== undefined) {
+          const yaw = ob.yaw ?? 0;
+          const cos = Math.cos(yaw);
+          const sin = Math.sin(yaw);
+          const odx = proj.x - ob.x;
+          const odz = proj.z - ob.z;
+          const lx = odx * cos - odz * sin;
+          const lz = odx * sin + odz * cos;
+          const cx = Math.max(-ob.halfWidth, Math.min(ob.halfWidth, lx));
+          const cz = Math.max(-ob.halfDepth, Math.min(ob.halfDepth, lz));
+          const ex = lx - cx;
+          const ez = lz - cz;
+          if (ex * ex + ez * ez <= 0.32 * 0.32) {
+            hitObstacle = true;
+            hitCover = true;
+            break;
+          }
+        } else {
+          const odx = proj.x - ob.x;
+          const odz = proj.z - ob.z;
+          if (odx * odx + odz * odz <= (ob.radius + 0.28) * (ob.radius + 0.28)) {
+            hitObstacle = true;
+            hitCover = ob.height !== undefined;
+            break;
+          }
+        }
+      }
+
+      if (hitObstacle) {
+        spawnBurst(proj.x, proj.y, proj.z, 0xf97316, 8, 4.2, 0.28);
+        if (hitCover) {
+          spawnBurst(proj.x, proj.y, proj.z, 0xcbd5e1, 5, 3.2, 0.26);
+        }
+        scene.remove(proj.group);
+        proj.coreMat.dispose();
+        proj.glowMat.dispose();
+        enemyProjectiles.splice(i, 1);
+        continue;
+      }
+
+      const pdx = playerPos.x - proj.x;
+      const pdz = playerPos.z - proj.z;
+      const distXZ = Math.hypot(pdx, pdz);
+      if (
+        !playerInvulnerable &&
+        distXZ <= 0.86 &&
+        Math.abs(proj.y - (playerPos.y + 0.82)) <= 1.15
+      ) {
+        damage += proj.damage;
+        if (!attackerPos) {
+          attackerPos = new THREE.Vector3(proj.x, proj.y, proj.z);
+        }
+        spawnBurst(playerPos.x, playerPos.y + 0.85, playerPos.z, 0xf97316, 12, 4.8, 0.34);
+        scene.remove(proj.group);
+        proj.coreMat.dispose();
+        proj.glowMat.dispose();
+        enemyProjectiles.splice(i, 1);
+        continue;
+      }
+
+      if (proj.life <= 0) {
+        scene.remove(proj.group);
+        proj.coreMat.dispose();
+        proj.glowMat.dispose();
+        enemyProjectiles.splice(i, 1);
+      }
+    }
+
+    return { damage, attackerPos };
   }
 
   function spawnEnemyShockwave(x: number, y: number, z: number, colorHex: number, maxScale: number): void {
@@ -644,10 +1042,18 @@ export function createEnemyManager(
 
   function pickPatrolTarget(en: EnemyEntity): void {
     const ang = Math.random() * Math.PI * 2;
-    const rad = 1.4 + Math.random() * 2.2;
+    const isBridgePost = en.tag === 'cliff_bridge';
+    const rad = isBridgePost ? 0.55 + Math.random() * 0.95 : 1.4 + Math.random() * 2.2;
     if (resolveWorldCollision) {
-      en.patrolTargetX = en.patrolAnchorX + Math.cos(ang) * rad;
-      en.patrolTargetZ = en.patrolAnchorZ + Math.sin(ang) * rad;
+      const tx = en.patrolAnchorX + Math.cos(ang) * rad;
+      const tz = en.patrolAnchorZ + Math.sin(ang) * rad;
+      if (isMythicWalkablePoint(tx, tz, 0.85)) {
+        en.patrolTargetX = tx;
+        en.patrolTargetZ = tz;
+      } else {
+        en.patrolTargetX = en.patrolAnchorX;
+        en.patrolTargetZ = en.patrolAnchorZ;
+      }
     } else {
       en.patrolTargetX = THREE.MathUtils.clamp(en.patrolAnchorX + Math.cos(ang) * rad, -19.5, 19.5);
       en.patrolTargetZ = THREE.MathUtils.clamp(en.patrolAnchorZ + Math.sin(ang) * rad, -19.5, 19.5);
@@ -677,6 +1083,20 @@ export function createEnemyManager(
     const pos = en.root.position;
     const entityRadius = 0.58;
     if (resolveWorldCollision) {
+      const knockSpeed = Math.hypot(en.vx, en.vz);
+      if (knockSpeed > 4.6 && !isMythicWalkablePoint(pos.x, pos.z, 0.08)) {
+        en.fallingOff = true;
+        en.fallVy = 2.6;
+        en.attackState = 'none';
+        en.stateTimer = 0;
+        en.dashHitDealt = false;
+        en.telegraphTimer = 0;
+        clearEnemyTelegraphs(en);
+        if (en.hpWrap) en.hpWrap.style.opacity = '0';
+        en.hpBarSprite.visible = false;
+        spawnBurst(pos.x, pos.y + 0.6, pos.z, getBaseAuraColor(en), 10, 4.5, 0.35);
+        return;
+      }
       resolveWorldCollision(pos, entityRadius);
     } else {
       const maxArenaRadius = 21.5;
@@ -704,7 +1124,7 @@ export function createEnemyManager(
     // 怪物彼此軟性推擠，避免重疊
     for (let i = 0; i < enemies.length; i++) {
       const other = enemies[i];
-      if (other === en || !other.alive || other.dying) continue;
+      if (other === en || !other.alive || other.dying || other.fallingOff) continue;
       const dx = pos.x - other.root.position.x;
       const dz = pos.z - other.root.position.z;
       const dist = Math.hypot(dx, dz);
@@ -717,26 +1137,46 @@ export function createEnemyManager(
     }
 
     pos.y = sampleGroundY(pos.x, pos.z);
+    if (!resolveWorldCollision || isMythicWalkablePoint(pos.x, pos.z, 0.75)) {
+      en.lastSafeX = pos.x;
+      en.lastSafeY = pos.y;
+      en.lastSafeZ = pos.z;
+    }
   }
 
   function createShadowFiend(
     id: number,
     spawnX: number,
     spawnZ: number,
-    waveOpts?: { tag?: string; noRespawn?: boolean; isElite?: boolean }
+    waveOpts?: {
+      tag?: string;
+      noRespawn?: boolean;
+      isElite?: boolean;
+      archetype?: EnemyArchetype;
+    }
   ): EnemyEntity {
     const isElite = Boolean(waveOpts?.isElite);
-    const archetypeCycle: readonly EnemyArchetype[] = ['melee', 'dasher', 'slammer'];
-    const archetype: EnemyArchetype = isElite
-      ? 'slammer'
-      : archetypeCycle[(id - 1) % archetypeCycle.length];
+    const archetypeCycle: readonly EnemyArchetype[] = [
+      'melee',
+      'ranged',
+      'shielded',
+      'dasher',
+      'slammer',
+    ];
+    const archetype: EnemyArchetype =
+      waveOpts?.archetype ??
+      (isElite ? 'slammer' : archetypeCycle[(id - 1) % archetypeCycle.length]);
     const baseScale = isElite
       ? 1.4
       : archetype === 'slammer'
         ? 1.24
-        : archetype === 'dasher'
-          ? 0.94
-          : 1.0;
+        : archetype === 'shielded'
+          ? 1.14
+          : archetype === 'ranged'
+            ? 0.96
+            : archetype === 'dasher'
+              ? 0.94
+              : 1.0;
 
     const root = new THREE.Group();
     root.position.set(spawnX, sampleGroundY(spawnX, spawnZ), spawnZ);
@@ -747,8 +1187,18 @@ export function createEnemyManager(
     root.add(bodyPivot);
 
     const armorMat = new THREE.MeshStandardMaterial({
-      color: isElite ? new THREE.Color(0x1e102e) : coreBaseColor,
-      emissive: isElite ? new THREE.Color(0x6b21a8) : coreBaseEmissive,
+      color: isElite
+        ? new THREE.Color(0x1e102e)
+        : archetype === 'ranged'
+          ? new THREE.Color(0x1f142b)
+          : archetype === 'shielded'
+            ? new THREE.Color(0x231d22)
+            : coreBaseColor,
+      emissive: isElite
+        ? new THREE.Color(0x6b21a8)
+        : archetype === 'ranged'
+          ? new THREE.Color(0x9a3412)
+          : coreBaseEmissive,
       emissiveIntensity: isElite ? 1.55 : coreBaseEmissiveIntensity,
       roughness: isElite ? 0.28 : 0.35,
       metalness: isElite ? 0.85 : 0.75,
@@ -758,18 +1208,32 @@ export function createEnemyManager(
         ? 0x4a1d66
         : archetype === 'slammer'
           ? 0x2d1624
-          : archetype === 'dasher'
-            ? 0x162436
-            : 0x1c192b,
+          : archetype === 'shielded'
+            ? 0x3b2f2f
+            : archetype === 'ranged'
+              ? 0x3a1d42
+              : archetype === 'dasher'
+                ? 0x2e1726
+                : 0x1c192b,
       roughness: 0.25,
       metalness: 0.88,
     });
+    const baseEyeHex = isElite
+      ? 0xfacc15
+      : archetype === 'ranged'
+        ? 0xfb923c
+        : archetype === 'shielded'
+          ? 0xfbbf24
+          : archetype === 'dasher'
+            ? 0xf43f5e
+            : activeMapConfig.crystalColor;
     const eyeMat = new THREE.MeshStandardMaterial({
       color: isElite ? 0xfef08a : eyeBrightColor,
-      emissive: isElite ? 0xfacc15 : activeMapConfig.crystalColor,
-      emissiveIntensity: isElite ? 4.2 : 3.1,
+      emissive: baseEyeHex,
+      emissiveIntensity: isElite ? 4.2 : 3.2,
       roughness: 0.15,
     });
+    const extraMats: THREE.Material[] = [];
 
     const core = new THREE.Mesh(sharedGeos.core, armorMat);
     core.castShadow = true;
@@ -810,6 +1274,99 @@ export function createEnemyManager(
     eyeR.position.set(0.16, 0.08, 0.41);
     bodyPivot.add(eyeR);
 
+    // 衝鋒型：向後掠出的雙翼銳刺鰭片
+    if (archetype === 'dasher') {
+      const finMat = new THREE.MeshStandardMaterial({
+        color: 0x4c0519,
+        emissive: 0xe11d48,
+        emissiveIntensity: 1.1,
+        metalness: 0.78,
+        roughness: 0.28,
+      });
+      extraMats.push(finMat);
+      for (const side of [-1, 1]) {
+        const fin = new THREE.Mesh(sharedGeos.dashFin, finMat);
+        fin.position.set(side * 0.48, 0.24, -0.26);
+        fin.rotation.set(-0.95, 0, side * -0.42);
+        bodyPivot.add(fin);
+      }
+    }
+
+    // 持盾型：前方重型暗鐵盾牌與符文核心
+    let shieldGroup: THREE.Group | null = null;
+    let shieldCoreMat: THREE.MeshStandardMaterial | null = null;
+    if (archetype === 'shielded') {
+      shieldGroup = new THREE.Group();
+      shieldGroup.position.set(0, -0.06, 0.66);
+
+      const shieldRimMat = new THREE.MeshStandardMaterial({
+        color: 0x475569,
+        metalness: 0.88,
+        roughness: 0.26,
+      });
+      const shieldBodyMat = new THREE.MeshStandardMaterial({
+        color: 0x1e1620,
+        emissive: 0x451a03,
+        emissiveIntensity: 0.65,
+        metalness: 0.72,
+        roughness: 0.38,
+      });
+      shieldCoreMat = new THREE.MeshStandardMaterial({
+        color: 0xfde68a,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 2.1,
+        metalness: 0.35,
+        roughness: 0.2,
+      });
+      extraMats.push(shieldRimMat, shieldBodyMat, shieldCoreMat);
+
+      const rim = new THREE.Mesh(sharedGeos.shieldRim, shieldRimMat);
+      rim.castShadow = true;
+      shieldGroup.add(rim);
+
+      const body = new THREE.Mesh(sharedGeos.shieldBody, shieldBodyMat);
+      body.position.z = 0.02;
+      body.castShadow = true;
+      shieldGroup.add(body);
+
+      const emblem = new THREE.Mesh(sharedGeos.shieldEmblem, shieldCoreMat);
+      emblem.position.z = 0.09;
+      shieldGroup.add(emblem);
+
+      bodyPivot.add(shieldGroup);
+    }
+
+    // 遠程投射型：懸浮符文法杖與蓄力火晶球
+    let staffPivot: THREE.Group | null = null;
+    let staffOrbMat: THREE.MeshStandardMaterial | null = null;
+    if (archetype === 'ranged') {
+      staffPivot = new THREE.Group();
+      staffPivot.position.set(0.62, 0.08, 0.38);
+
+      const shaftMat = new THREE.MeshStandardMaterial({
+        color: 0x2e1065,
+        metalness: 0.72,
+        roughness: 0.32,
+      });
+      staffOrbMat = new THREE.MeshStandardMaterial({
+        color: 0xfed7aa,
+        emissive: 0xf97316,
+        emissiveIntensity: 2.8,
+        roughness: 0.15,
+      });
+      extraMats.push(shaftMat, staffOrbMat);
+
+      const shaft = new THREE.Mesh(sharedGeos.staffShaft, shaftMat);
+      shaft.rotation.x = 0.24;
+      staffPivot.add(shaft);
+
+      const orb = new THREE.Mesh(sharedGeos.staffOrb, staffOrbMat);
+      orb.position.set(0, 0.74, 0.18);
+      staffPivot.add(orb);
+
+      bodyPivot.add(staffPivot);
+    }
+
     let eliteCrown: THREE.Mesh<THREE.TorusGeometry, THREE.MeshStandardMaterial> | null = null;
     if (isElite) {
       const crownMat = new THREE.MeshStandardMaterial({
@@ -831,12 +1388,22 @@ export function createEnemyManager(
     contactShadow.scale.setScalar(baseScale);
     root.add(contactShadow);
 
+    const baseAuraHex = isElite
+      ? 0xa855f7
+      : archetype === 'ranged'
+        ? 0xf97316
+        : archetype === 'shielded'
+          ? 0xf59e0b
+          : archetype === 'dasher'
+            ? 0xf43f5e
+            : activeMapConfig.crystalColor;
+
     const auraRing = new THREE.Mesh(
       sharedGeos.aura,
       new THREE.MeshBasicMaterial({
-        color: isElite ? 0xa855f7 : activeMapConfig.crystalColor,
+        color: baseAuraHex,
         transparent: true,
-        opacity: isElite ? 0.54 : 0.32,
+        opacity: isElite ? 0.54 : 0.36,
         side: THREE.DoubleSide,
         depthWrite: false,
         polygonOffset: true,
@@ -871,15 +1438,22 @@ export function createEnemyManager(
       root.add(eliteRing);
     }
 
-    const maxHpForEntity = isElite ? Math.round(scaledMaxHp * 2.25) : scaledMaxHp;
-    const maxPoiseForEntity = isElite ? 100 : 0;
+    const maxHpForEntity = isElite
+      ? Math.round(scaledMaxHp * 2.25)
+      : archetype === 'shielded'
+        ? Math.round(scaledMaxHp * 1.45)
+        : archetype === 'ranged'
+          ? Math.round(scaledMaxHp * 0.85)
+          : scaledMaxHp;
+    const maxPoiseForEntity = isElite ? 105 : archetype === 'shielded' ? 65 : 0;
+    const hasPoiseBar = maxPoiseForEntity > 0;
 
     // 3D 頭頂公告板血條（當未提供 camera 進行 DOM 投影時自動顯示）
     const hpCanvas = document.createElement('canvas');
     hpCanvas.width = 128;
-    hpCanvas.height = isElite ? 26 : 18;
+    hpCanvas.height = hasPoiseBar ? 26 : 18;
     const hpCtx = hpCanvas.getContext('2d')!;
-    drawWorldHpBar(hpCtx, hpCanvas, 1, isElite ? 1 : undefined);
+    drawWorldHpBar(hpCtx, hpCanvas, 1, hasPoiseBar ? 1 : undefined);
     const hpTex = new THREE.CanvasTexture(hpCanvas);
     hpTex.colorSpace = THREE.SRGBColorSpace;
     const hpSpriteMat = new THREE.SpriteMaterial({
@@ -889,7 +1463,7 @@ export function createEnemyManager(
     });
     const hpBarSprite = new THREE.Sprite(hpSpriteMat);
     hpBarSprite.position.set(0, 1.05 * baseScale + 1.03 * baseScale, 0);
-    hpBarSprite.scale.set(isElite ? 1.55 : 1.25, isElite ? 0.25 : 0.18, 1);
+    hpBarSprite.scale.set(isElite ? 1.55 : 1.25, hasPoiseBar ? 0.25 : 0.18, 1);
     hpBarSprite.visible = activeCamera === null;
     root.add(hpBarSprite);
 
@@ -901,9 +1475,13 @@ export function createEnemyManager(
     if (enemyHudLayer) {
       hpWrap = document.createElement('div');
       hpWrap.className = isElite ? 'enemy-hp-wrap is-elite' : 'enemy-hp-wrap';
-      hpWrap.innerHTML = isElite
-        ? `<div class="enemy-elite-tag">👑 小隊長</div><div class="enemy-hp-track"><div class="enemy-hp-fill"></div></div><div class="enemy-poise-track"><div class="enemy-poise-fill"></div></div>`
-        : `<div class="enemy-hp-track"><div class="enemy-hp-fill"></div></div>`;
+      if (isElite) {
+        hpWrap.innerHTML = `<div class="enemy-elite-tag">👑 小隊長</div><div class="enemy-hp-track"><div class="enemy-hp-fill"></div></div><div class="enemy-poise-track"><div class="enemy-poise-fill"></div></div>`;
+      } else if (hasPoiseBar) {
+        hpWrap.innerHTML = `<div class="enemy-hp-track"><div class="enemy-hp-fill"></div></div><div class="enemy-poise-track"><div class="enemy-poise-fill"></div></div>`;
+      } else {
+        hpWrap.innerHTML = `<div class="enemy-hp-track"><div class="enemy-hp-fill"></div></div>`;
+      }
       hpWrap.style.opacity = activeCamera ? '1' : '0';
       enemyHudLayer.appendChild(hpWrap);
       hpFill = hpWrap.querySelector('.enemy-hp-fill') as HTMLDivElement;
@@ -924,6 +1502,12 @@ export function createEnemyManager(
       auraRing,
       eliteRing,
       eliteCrown,
+      shieldGroup,
+      shieldCoreMat,
+      shieldFlashTimer: 0,
+      staffPivot,
+      staffOrbMat,
+      extraMats,
       hpWrap,
       hpFill,
       poiseFill,
@@ -946,19 +1530,26 @@ export function createEnemyManager(
       slowTimer: 0,
       attackState: 'none',
       stateTimer: 0,
-      specialCooldown: 1.0 + Math.random() * 1.1,
+      specialCooldown: 0.9 + Math.random() * 1.1,
       lockedDirX: 0,
       lockedDirZ: 1,
       dashHitDealt: false,
       slamTargetX: spawnX,
       slamTargetY: root.position.y,
       slamTargetZ: spawnZ,
+      slamRadius: ENEMY_SLAM_RADIUS,
       slamTelegraph: null,
+      lineTelegraph: null,
       patrolAnchorX: spawnX,
       patrolAnchorZ: spawnZ,
       patrolTargetX: spawnX,
       patrolTargetZ: spawnZ,
       patrolWaitTimer: 0.4 + Math.random() * 0.8,
+      fallingOff: false,
+      fallVy: 0,
+      lastSafeX: spawnX,
+      lastSafeY: root.position.y,
+      lastSafeZ: spawnZ,
       noRespawn: waveOpts?.noRespawn,
       tag: waveOpts?.tag,
     };
@@ -976,15 +1567,24 @@ export function createEnemyManager(
   ): EnemyEntity[] {
     const radius = opts.radius ?? 7.5;
     const spawned: EnemyEntity[] = [];
+    const waveSupportRoles: readonly EnemyArchetype[] = [
+      'ranged',
+      'shielded',
+      'dasher',
+      'melee',
+    ];
     for (let i = 0; i < count; i++) {
       const ang = (i / Math.max(1, count)) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
       const dist = radius * (0.45 + Math.random() * 0.45);
       const sx = centerX + Math.cos(ang) * dist;
       const sz = centerZ + Math.sin(ang) * dist;
+      const archetype: EnemyArchetype =
+        i === 0 ? 'slammer' : waveSupportRoles[(i - 1) % waveSupportRoles.length];
       const en = createShadowFiend(nextEnemyId++, sx, sz, {
         tag: opts.tag,
         noRespawn: opts.noRespawn ?? true,
         isElite: i === 0,
+        archetype,
       });
       resolveCollisions(en);
       spawnBurst(
@@ -1016,6 +1616,16 @@ export function createEnemyManager(
     ? options.spawnPoints.length
     : Math.max(1, Math.floor(activeMapConfig.enemyCount));
   const eliteSpawnIndex = targetEnemyCount >= 3 ? 2 : 0;
+  const initialMix: readonly EnemyArchetype[] = [
+    'melee',
+    'ranged',
+    'slammer',
+    'shielded',
+    'dasher',
+    'ranged',
+    'shielded',
+    'dasher',
+  ];
   for (let i = 0; i < targetEnemyCount; i++) {
     let sx: number;
     let sz: number;
@@ -1026,11 +1636,44 @@ export function createEnemyManager(
       sx = Math.cos(ang) * 13.5;
       sz = Math.sin(ang) * 13.5;
     }
+    const isElite = i === eliteSpawnIndex;
     enemies.push(
       createShadowFiend(nextEnemyId++, sx, sz, {
-        isElite: i === eliteSpawnIndex,
+        isElite,
+        archetype: isElite ? 'slammer' : initialMix[i % initialMix.length],
       })
     );
+  }
+
+  // 在三層戰場的「懸崖邊緣與窄橋通道」配置複合威脅守衛（擊退摔落懸崖可直接消滅）
+  if (resolveWorldCollision) {
+    const cliffBridgePlacements: ReadonlyArray<{
+      x: number;
+      z: number;
+      archetype: EnemyArchetype;
+    }> = [
+      { x: -4.8, z: 43.0, archetype: 'dasher' },
+      { x: -16.5, z: 6.2, archetype: 'ranged' },
+      { x: 16.5, z: 17.8, archetype: 'melee' },
+      { x: -4.4, z: -14.5, archetype: 'melee' },
+      { x: 0.0, z: -21.5, archetype: 'dasher' },
+      { x: -5.2, z: -32.2, archetype: 'ranged' },
+      { x: 5.2, z: -32.2, archetype: 'shielded' },
+    ];
+    const bridgeCount = Math.min(
+      cliffBridgePlacements.length,
+      Math.max(5, Math.min(7, activeMapConfig.enemyCount - 1))
+    );
+    for (let i = 0; i < bridgeCount; i++) {
+      const bp = cliffBridgePlacements[i];
+      enemies.push(
+        createShadowFiend(nextEnemyId++, bp.x, bp.z, {
+          archetype: bp.archetype,
+          tag: 'cliff_bridge',
+          noRespawn: true,
+        })
+      );
+    }
   }
 
   function applyDamageToEnemy(
@@ -1040,8 +1683,37 @@ export function createEnemyManager(
     dz: number,
     dist: number
   ): { killed: boolean; guardBroken: boolean } {
-    const isStaggered = en.isElite && en.staggerTimer > 0;
-    const finalDamage = isStaggered ? Math.ceil(hitbox.damage * 1.5) : hitbox.damage;
+    const isStaggered = en.maxPoise > 0 && en.staggerTimer > 0;
+    const ex = en.root.position.x;
+    const ez = en.root.position.z;
+
+    // 計算攻擊來源相對於敵人正面的方向（供持盾型正面減傷與繞背完整傷害判定）
+    const toSrcX = hitbox.origin.x - ex;
+    const toSrcZ = hitbox.origin.z - ez;
+    const toSrcLen = Math.hypot(toSrcX, toSrcZ);
+    const srcNx = toSrcLen > 0.25 ? toSrcX / toSrcLen : -hitbox.forward.x;
+    const srcNz = toSrcLen > 0.25 ? toSrcZ / toSrcLen : -hitbox.forward.z;
+    const enemyFwdX = Math.sin(en.root.rotation.y);
+    const enemyFwdZ = Math.cos(en.root.rotation.y);
+    const frontDot = enemyFwdX * srcNx + enemyFwdZ * srcNz;
+
+    const shieldBlocked =
+      en.archetype === 'shielded' &&
+      en.staggerTimer <= 0 &&
+      frontDot > 0.3 &&
+      !hitbox.isRadial;
+    const isFlankOrBack = en.archetype === 'shielded' && !shieldBlocked;
+
+    let dmgMultiplier = 1.0;
+    if (isStaggered) {
+      dmgMultiplier = 1.5;
+    } else if (shieldBlocked) {
+      dmgMultiplier = hitbox.isHeavyOrUlt ? 0.45 : 0.3;
+    } else if (isFlankOrBack && frontDot < -0.35) {
+      dmgMultiplier = 1.25; // 繞背命中持盾敵人額外傷害獎勵
+    }
+
+    const finalDamage = Math.max(1, Math.round(hitbox.damage * dmgMultiplier));
     en.hp = Math.max(0, en.hp - finalDamage);
 
     const nx = dist > 0.01 ? dx / dist : hitbox.forward.x;
@@ -1050,14 +1722,26 @@ export function createEnemyManager(
     const knockPower = baseKnock * (hitbox.knockbackScale ?? 1);
 
     let guardBroken = false;
-    const hasHyperArmor = en.isElite && en.poise > 0 && en.staggerTimer <= 0;
+    const hasHyperArmor = en.maxPoise > 0 && en.poise > 0 && en.staggerTimer <= 0;
 
     if (hasHyperArmor) {
-      // 精英怪霸體未歸零前不被普通攻擊打斷，僅承受輕微後仰並扣除黃色霸體條
-      en.vx = nx * knockPower * 0.18;
-      en.vz = nz * knockPower * 0.18;
-      const poiseDmg = hitbox.poiseDamage ?? (hitbox.comboStep >= 3 ? 42 : 16);
+      // 霸體或舉盾期間不會輕易被普通攻擊打斷，依正面格擋或繞背計算削韌
+      en.vx = nx * knockPower * (shieldBlocked ? 0.12 : 0.22);
+      en.vz = nz * knockPower * (shieldBlocked ? 0.12 : 0.22);
+      const basePoiseDmg = hitbox.poiseDamage ?? (hitbox.comboStep >= 3 ? 42 : 16);
+      const poiseDmg = shieldBlocked
+        ? Math.max(4, Math.round(basePoiseDmg * 0.45))
+        : isFlankOrBack
+          ? Math.round(basePoiseDmg * 2.2)
+          : basePoiseDmg;
       en.poise = Math.max(0, en.poise - poiseDmg);
+
+      if (shieldBlocked && en.shieldCoreMat) {
+        en.shieldFlashTimer = 0.16;
+        en.shieldCoreMat.emissive.setHex(0xfef08a);
+        en.shieldCoreMat.emissiveIntensity = 5.2;
+      }
+
       if (en.poise <= 0) {
         guardBroken = true;
         en.staggerTimer = 2.0;
@@ -1065,42 +1749,38 @@ export function createEnemyManager(
         en.stateTimer = 0;
         en.dashHitDealt = false;
         en.telegraphTimer = 0;
-        clearEnemySlamTelegraph(en);
+        clearEnemyTelegraphs(en);
         en.vx = nx * knockPower * 1.15;
         en.vz = nz * knockPower * 1.15;
         en.bodyPivot.scale.setScalar(en.baseScale);
+        en.bodyPivot.position.z = 0;
         soundManager.playGuardBreak();
-        spawnEnemyShockwave(
-          en.root.position.x,
-          en.root.position.y,
-          en.root.position.z,
-          0xfacc15,
-          2.9
-        );
-        spawnBurst(
-          en.root.position.x,
-          en.root.position.y + 1.25,
-          en.root.position.z,
-          0xfacc15,
-          20,
-          7.8,
-          0.46
-        );
+        spawnEnemyShockwave(ex, en.root.position.y, ez, 0xfacc15, 2.9);
+        spawnBurst(ex, en.root.position.y + 1.25, ez, 0xfacc15, 20, 7.8, 0.46);
       }
     } else {
       en.vx = nx * knockPower;
       en.vz = nz * knockPower;
       en.telegraphTimer = 0;
-      if (en.attackState === 'dash_windup' || en.attackState === 'dash_execute') {
+      if (
+        en.attackState === 'dash_windup' ||
+        en.attackState === 'dash_execute' ||
+        en.attackState === 'ranged_windup'
+      ) {
         en.attackState = 'none';
         en.stateTimer = 0;
         en.dashHitDealt = false;
+        clearEnemyTelegraphs(en);
         en.bodyPivot.scale.setScalar(en.baseScale);
         en.bodyPivot.rotation.x = 0;
-      } else if (en.attackState === 'slam_windup' && hitbox.comboStep === 3) {
+        en.bodyPivot.position.z = 0;
+      } else if (
+        (en.attackState === 'slam_windup' || en.attackState === 'shield_bash_windup') &&
+        hitbox.comboStep === 3
+      ) {
         en.attackState = 'none';
         en.stateTimer = 0;
-        clearEnemySlamTelegraph(en);
+        clearEnemyTelegraphs(en);
         en.bodyPivot.scale.setScalar(en.baseScale);
         en.bodyPivot.rotation.x = 0;
       }
@@ -1111,27 +1791,40 @@ export function createEnemyManager(
     if (hitbox.slowDuration && hitbox.slowDuration > 0) {
       en.slowTimer = Math.max(en.slowTimer, hitbox.slowDuration);
     }
-    en.eyeMat.emissive.setHex(en.isElite ? 0xfacc15 : activeMapConfig.crystalColor);
-    en.eyeMat.emissiveIntensity = en.isElite ? 4.2 : 3.1;
-    en.auraRing.material.color.setHex(en.isElite ? 0xa855f7 : activeMapConfig.crystalColor);
-    en.auraRing.material.opacity = en.isElite ? 0.54 : 0.32;
+    en.eyeMat.emissive.setHex(getBaseEyeColor(en));
+    en.eyeMat.emissiveIntensity = en.isElite ? 4.2 : 3.2;
+    en.auraRing.material.color.setHex(getBaseAuraColor(en));
+    en.auraRing.material.opacity = en.isElite ? 0.54 : 0.36;
 
-    // 受擊閃白回饋
-    en.flashTimer = 0.13;
-    en.armorMat.emissive.setHex(0xffffff);
-    en.armorMat.emissiveIntensity = 2.8;
-    en.spikeMat.emissive.setHex(0xffffff);
-    en.spikeMat.emissiveIntensity = 2.8;
+    if (shieldBlocked && !guardBroken) {
+      // 盾牌格擋閃光與火花位置落在前方盾面
+      spawnBurst(
+        ex + enemyFwdX * 0.72,
+        en.root.position.y + 1.05,
+        ez + enemyFwdZ * 0.72,
+        0xfbbf24,
+        10,
+        5.5,
+        0.28
+      );
+    } else {
+      // 有效命中閃白回饋
+      en.flashTimer = 0.13;
+      en.armorMat.emissive.setHex(0xffffff);
+      en.armorMat.emissiveIntensity = 2.8;
+      en.spikeMat.emissive.setHex(0xffffff);
+      en.spikeMat.emissiveIntensity = 2.8;
 
-    spawnBurst(
-      en.root.position.x,
-      en.root.position.y + 1.05,
-      en.root.position.z,
-      isStaggered ? 0xfde047 : 0x7dd3fc,
-      hitbox.comboStep === 3 ? 18 : 13,
-      6.8,
-      0.38
-    );
+      spawnBurst(
+        ex,
+        en.root.position.y + 1.05,
+        ez,
+        isStaggered || isFlankOrBack ? 0xfde047 : 0x7dd3fc,
+        hitbox.comboStep === 3 ? 18 : 13,
+        6.8,
+        0.38
+      );
+    }
 
     soundManager.playHit();
 
@@ -1143,32 +1836,25 @@ export function createEnemyManager(
       en.attackState = 'none';
       en.stateTimer = 0;
       en.dashHitDealt = false;
-      clearEnemySlamTelegraph(en);
+      clearEnemyTelegraphs(en);
       en.bodyPivot.rotation.set(0, 0, 0);
+      en.bodyPivot.position.z = 0;
       if (en.hpWrap) {
         en.hpWrap.style.opacity = '0';
       }
       en.hpBarSprite.visible = false;
 
       spawnBurst(
-        en.root.position.x,
+        ex,
         en.root.position.y + 1.05,
-        en.root.position.z,
-        en.isElite ? 0xfacc15 : activeMapConfig.crystalColor,
+        ez,
+        en.isElite ? 0xfacc15 : getBaseAuraColor(en),
         en.isElite ? 26 : 18,
         7.8,
         0.58
       );
-      spawnBurst(
-        en.root.position.x,
-        en.root.position.y + 1.05,
-        en.root.position.z,
-        0x1e1b4b,
-        12,
-        5.0,
-        0.5
-      );
-      spawnDroppedShards(en.root.position.x, en.root.position.z, en.isElite);
+      spawnBurst(ex, en.root.position.y + 1.05, ez, 0x1e1b4b, 12, 5.0, 0.5);
+      spawnDroppedShards(ex, ez, en.isElite);
       return { killed: true, guardBroken };
     }
 
@@ -1215,7 +1901,7 @@ export function createEnemyManager(
       for (let i = 0; i < enemies.length; i++) {
         if (!hb.active) break;
         const en = enemies[i];
-        if (!en.alive || en.dying || hitSet.has(en)) continue;
+        if (!en.alive || en.dying || en.fallingOff || hitSet.has(en)) continue;
 
         const ex = en.root.position.x;
         const ez = en.root.position.z;
@@ -1297,6 +1983,8 @@ export function createEnemyManager(
     const hitRes = checkSwordHits(swordHitbox);
     let playerDamaged = 0;
     let attackerPos: THREE.Vector3 | null = null;
+    let ringOutKilledCount = 0;
+    let ringOutEliteKilledCount = 0;
 
     const screenW = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const screenH = typeof window !== 'undefined' ? window.innerHeight : 720;
@@ -1304,6 +1992,52 @@ export function createEnemyManager(
     // 2. 更新每隻怪物的死亡消散、重生、巡邏／追擊 AI 與血條 UI
     for (let i = 0; i < enemies.length; i++) {
       const en = enemies[i];
+
+      // 擊落懸崖墜落演出：高速摔落至深淵並於安全邊緣結算碎片與擊殺
+      if (en.fallingOff) {
+        en.fallVy -= 26 * dt;
+        en.root.position.x += en.vx * dt;
+        en.root.position.z += en.vz * dt;
+        en.root.position.y += en.fallVy * dt;
+        const airDrag = Math.exp(-1.5 * dt);
+        en.vx *= airDrag;
+        en.vz *= airDrag;
+        en.bodyPivot.rotation.x += 7.5 * dt;
+        en.bodyPivot.rotation.z += 5.2 * dt;
+        if (en.hpWrap) en.hpWrap.style.opacity = '0';
+        en.hpBarSprite.visible = false;
+
+        if (en.root.position.y < en.lastSafeY - 5.5) {
+          en.fallingOff = false;
+          en.hp = 0;
+          en.dying = false;
+          en.alive = false;
+          en.root.visible = false;
+          en.respawnTimer = en.noRespawn ? -1 : 3.5;
+          en.vx = 0;
+          en.vz = 0;
+          clearEnemyTelegraphs(en);
+          en.bodyPivot.scale.setScalar(en.baseScale);
+          en.bodyPivot.rotation.set(0, 0, 0);
+          en.bodyPivot.position.z = 0;
+          syncHpUi(en);
+          spawnBurst(
+            en.root.position.x,
+            en.root.position.y + 0.5,
+            en.root.position.z,
+            en.isElite ? 0xfacc15 : getBaseAuraColor(en),
+            16,
+            6.2,
+            0.45
+          );
+          spawnDroppedShards(en.lastSafeX, en.lastSafeZ, en.isElite);
+          ringOutKilledCount += 1;
+          if (en.isElite) {
+            ringOutEliteKilledCount += 1;
+          }
+        }
+        continue;
+      }
 
       // 死亡消散演出
       if (en.dying) {
@@ -1327,17 +2061,18 @@ export function createEnemyManager(
           en.alive = false;
           en.root.visible = false;
           en.respawnTimer = en.noRespawn ? -1 : 3.5;
-          clearEnemySlamTelegraph(en);
+          clearEnemyTelegraphs(en);
           en.bodyPivot.scale.setScalar(en.baseScale);
           en.bodyPivot.rotation.set(0, 0, 0);
+          en.bodyPivot.position.z = 0;
           en.armorMat.emissive.copy(coreBaseEmissive);
           en.armorMat.emissiveIntensity = coreBaseEmissiveIntensity;
           en.spikeMat.emissive.setHex(0x000000);
           en.spikeMat.emissiveIntensity = 0;
-          en.eyeMat.emissive.setHex(activeMapConfig.crystalColor);
-          en.eyeMat.emissiveIntensity = 3.1;
-          en.auraRing.material.color.setHex(en.isElite ? 0xa855f7 : activeMapConfig.crystalColor);
-          en.auraRing.material.opacity = en.isElite ? 0.54 : 0.32;
+          en.eyeMat.emissive.setHex(getBaseEyeColor(en));
+          en.eyeMat.emissiveIntensity = en.isElite ? 4.2 : 3.2;
+          en.auraRing.material.color.setHex(getBaseAuraColor(en));
+          en.auraRing.material.opacity = en.isElite ? 0.54 : 0.36;
         }
         continue;
       }
@@ -1376,28 +2111,35 @@ export function createEnemyManager(
           syncHpUi(en);
           en.vx = 0;
           en.vz = 0;
+          en.fallingOff = false;
+          en.fallVy = 0;
+          en.lastSafeX = en.root.position.x;
+          en.lastSafeY = en.root.position.y;
+          en.lastSafeZ = en.root.position.z;
           en.flashTimer = 0;
+          en.shieldFlashTimer = 0;
           en.telegraphTimer = 0;
           en.slowTimer = 0;
           en.attackState = 'none';
           en.stateTimer = 0;
           en.specialCooldown = 1.0 + Math.random() * 1.0;
           en.dashHitDealt = false;
-          clearEnemySlamTelegraph(en);
+          clearEnemyTelegraphs(en);
           en.attackCooldown = 0.6;
-          en.eyeMat.emissive.setHex(en.isElite ? 0xfacc15 : activeMapConfig.crystalColor);
-          en.eyeMat.emissiveIntensity = en.isElite ? 4.2 : 3.1;
-          en.auraRing.material.color.setHex(en.isElite ? 0xa855f7 : activeMapConfig.crystalColor);
-          en.auraRing.material.opacity = en.isElite ? 0.54 : 0.32;
+          en.eyeMat.emissive.setHex(getBaseEyeColor(en));
+          en.eyeMat.emissiveIntensity = en.isElite ? 4.2 : 3.2;
+          en.auraRing.material.color.setHex(getBaseAuraColor(en));
+          en.auraRing.material.opacity = en.isElite ? 0.54 : 0.36;
           en.bodyPivot.scale.setScalar(en.baseScale);
           en.bodyPivot.rotation.set(0, 0, 0);
+          en.bodyPivot.position.z = 0;
           en.alive = true;
           en.root.visible = true;
           spawnBurst(
             en.root.position.x,
             en.root.position.y + 0.9,
             en.root.position.z,
-            en.isElite ? 0xfacc15 : activeMapConfig.crystalColor,
+            getBaseAuraColor(en),
             12,
             4.5,
             0.4
@@ -1406,18 +2148,31 @@ export function createEnemyManager(
         continue;
       }
 
-      // 閃光計時歸位（涵蓋受擊閃白與攻擊紅光閃爍）
+      // 閃光計時歸位（涵蓋受擊閃白、格擋盾光與攻擊紅光閃爍）
+      if (en.shieldFlashTimer > 0) {
+        en.shieldFlashTimer = Math.max(0, en.shieldFlashTimer - dt);
+        if (en.shieldFlashTimer <= 0 && en.shieldCoreMat) {
+          en.shieldCoreMat.emissive.setHex(0xf59e0b);
+          en.shieldCoreMat.emissiveIntensity = 2.1;
+        }
+      }
       if (en.flashTimer > 0) {
         en.flashTimer -= dt;
         if (en.flashTimer <= 0) {
-          en.armorMat.emissive.setHex(en.isElite ? 0x6b21a8 : coreBaseEmissive.getHex());
+          en.armorMat.emissive.setHex(
+            en.isElite
+              ? 0x6b21a8
+              : en.archetype === 'ranged'
+                ? 0x9a3412
+                : coreBaseEmissive.getHex()
+          );
           en.armorMat.emissiveIntensity = en.isElite ? 1.55 : coreBaseEmissiveIntensity;
           en.spikeMat.emissive.setHex(0x000000);
           en.spikeMat.emissiveIntensity = 0;
-          en.eyeMat.emissive.setHex(en.isElite ? 0xfacc15 : activeMapConfig.crystalColor);
-          en.eyeMat.emissiveIntensity = en.isElite ? 4.2 : 3.1;
-          en.auraRing.material.color.setHex(en.isElite ? 0xa855f7 : activeMapConfig.crystalColor);
-          en.auraRing.material.opacity = en.isElite ? 0.54 : 0.32;
+          en.eyeMat.emissive.setHex(getBaseEyeColor(en));
+          en.eyeMat.emissiveIntensity = en.isElite ? 4.2 : 3.2;
+          en.auraRing.material.color.setHex(getBaseAuraColor(en));
+          en.auraRing.material.opacity = en.isElite ? 0.54 : 0.36;
         }
       }
 
@@ -1431,7 +2186,7 @@ export function createEnemyManager(
         en.specialCooldown = Math.max(0, en.specialCooldown - dt);
       }
 
-      // 懸浮呼吸與暗影披風／精英暗紫金光環旋轉
+      // 懸浮呼吸與暗影披風／精英暗紫金光環／盾牌／法杖動畫
       en.mantlePivot.rotation.y += dt * (en.attackState === 'none' ? 1.4 : 4.2);
       if (en.eliteCrown) {
         en.eliteCrown.rotation.z += dt * 1.8;
@@ -1439,16 +2194,46 @@ export function createEnemyManager(
       if (en.eliteRing) {
         en.eliteRing.rotation.z -= dt * 1.25;
       }
+      if (en.shieldGroup) {
+        const targetShieldRotY = en.staggerTimer > 0 ? 0.95 : 0;
+        const targetShieldRotZ = en.staggerTimer > 0 ? -0.55 : 0;
+        const targetShieldZ = en.attackState === 'shield_bash_windup' ? 0.82 : 0.66;
+        en.shieldGroup.rotation.y = THREE.MathUtils.lerp(
+          en.shieldGroup.rotation.y,
+          targetShieldRotY,
+          10 * dt
+        );
+        en.shieldGroup.rotation.z = THREE.MathUtils.lerp(
+          en.shieldGroup.rotation.z,
+          targetShieldRotZ,
+          10 * dt
+        );
+        en.shieldGroup.position.z = THREE.MathUtils.lerp(
+          en.shieldGroup.position.z,
+          targetShieldZ,
+          10 * dt
+        );
+      }
+      if (en.staffPivot) {
+        en.staffPivot.position.y = 0.08 + Math.sin(elapsed * 3.4 + en.phase) * 0.09;
+        en.staffPivot.rotation.z = Math.sin(elapsed * 1.8 + en.phase) * 0.1;
+        if (en.staffOrbMat && en.attackState !== 'ranged_windup') {
+          en.staffOrbMat.emissive.setHex(0xf97316);
+          en.staffOrbMat.emissiveIntensity = 2.6 + Math.sin(elapsed * 4.2 + en.phase) * 0.5;
+        }
+      }
 
       const dx = playerPos.x - en.root.position.x;
       const dz = playerPos.z - en.root.position.z;
       const dist = Math.hypot(dx, dz);
+      const aggroRange = en.archetype === 'ranged' ? 21.0 : 16.5;
 
       if (en.staggerTimer > 0) {
-        // 精英怪破防 2 秒大硬直：無法移動／攻擊，承受 1.5 倍易傷
+        // 破防 2 秒大硬直：無法移動／攻擊，承受 1.5 倍易傷
         en.staggerTimer = Math.max(0, en.staggerTimer - dt);
         en.bodyPivot.rotation.x = THREE.MathUtils.lerp(en.bodyPivot.rotation.x, 0.36, 12 * dt);
         en.bodyPivot.position.y = 0.84 * en.baseScale;
+        en.bodyPivot.position.z = 0;
         if (en.flashTimer <= 0) {
           en.eyeMat.emissive.setHex(0xfacc15);
           en.eyeMat.emissiveIntensity = 2.0 + Math.sin(elapsed * 18) * 1.2;
@@ -1458,23 +2243,28 @@ export function createEnemyManager(
         if (en.staggerTimer <= 0) {
           en.poise = en.maxPoise;
           en.bodyPivot.rotation.x = 0;
-          en.auraRing.material.color.setHex(0xa855f7);
-          en.auraRing.material.opacity = 0.54;
+          en.auraRing.material.color.setHex(getBaseAuraColor(en));
+          en.auraRing.material.opacity = en.isElite ? 0.54 : 0.36;
           syncHpUi(en);
         }
       } else if (en.attackState === 'dash_windup') {
-        // 迅捷突進前搖：壓低蓄力並微幅後撤、眼瞳與光環閃耀紅光
+        // 衝鋒型蓄力：鎖定直線路徑並在地面動態填充紅色衝鋒預警帶
         en.stateTimer -= dt;
         const p = 1 - Math.max(0, en.stateTimer) / ENEMY_DASH_WINDUP_TIME;
         en.bodyPivot.position.y = 1.05 * en.baseScale - Math.sin(p * Math.PI * 0.5) * 0.24;
-        en.bodyPivot.rotation.x = THREE.MathUtils.lerp(0, -0.32, p);
+        en.bodyPivot.position.z = -p * 0.34;
+        en.bodyPivot.rotation.x = THREE.MathUtils.lerp(0, -0.34, p);
         en.bodyPivot.scale.set(
           en.baseScale * (1 + p * 0.14),
           en.baseScale * (1 - p * 0.18),
           en.baseScale * (1 + p * 0.16)
         );
-        en.root.position.x -= en.lockedDirX * 1.45 * dt;
-        en.root.position.z -= en.lockedDirZ * 1.45 * dt;
+        if (en.lineTelegraph) {
+          en.lineTelegraph.fillStrip.scale.z = Math.max(0.05, p * en.lineTelegraph.length);
+          en.lineTelegraph.fillStrip.material.opacity = 0.36 + p * 0.38;
+          en.lineTelegraph.borderLeft.material.opacity = 0.72 + Math.sin(p * Math.PI * 8) * 0.22;
+          en.lineTelegraph.borderRight.material.opacity = en.lineTelegraph.borderLeft.material.opacity;
+        }
         if (en.flashTimer <= 0) {
           en.armorMat.emissive.setHex(0xef4444);
           en.armorMat.emissiveIntensity = 1.4 + p * 2.4;
@@ -1485,9 +2275,11 @@ export function createEnemyManager(
         }
 
         if (en.stateTimer <= 0) {
+          clearEnemyLineTelegraph(en);
           en.attackState = 'dash_execute';
           en.stateTimer = ENEMY_DASH_EXECUTE_TIME;
           en.dashHitDealt = false;
+          en.bodyPivot.position.z = 0;
           en.bodyPivot.scale.set(
             en.baseScale * 0.88,
             en.baseScale * 0.9,
@@ -1506,7 +2298,7 @@ export function createEnemyManager(
           soundManager.playDodge();
         }
       } else if (en.attackState === 'dash_execute') {
-        // 高速直線突進衝鋒，路徑命中玩家造成傷害與硬直
+        // 高速直線突進衝鋒，路徑命中玩家造成傷害與擊退
         en.stateTimer -= dt;
         const dashSpeed = en.slowTimer > 0 ? ENEMY_DASH_SPEED * 0.66 : ENEMY_DASH_SPEED;
         en.root.position.x += en.lockedDirX * dashSpeed * dt;
@@ -1527,11 +2319,11 @@ export function createEnemyManager(
         if (
           !en.dashHitDealt &&
           !playerInvulnerable &&
-          dist < 1.32 &&
+          dist < 1.38 &&
           playerPos.y - en.root.position.y < 0.95
         ) {
           en.dashHitDealt = true;
-          playerDamaged += Math.round(enemyAttackDamage * 1.15);
+          playerDamaged += Math.round(enemyAttackDamage * 1.2);
           if (!attackerPos) {
             attackerPos = en.root.position.clone();
           }
@@ -1550,25 +2342,85 @@ export function createEnemyManager(
           en.attackState = 'none';
           en.stateTimer = 0;
           en.attackCooldown = 1.15;
-          en.vx = en.lockedDirX * 3.2;
-          en.vz = en.lockedDirZ * 3.2;
+          en.vx = en.lockedDirX * 3.4;
+          en.vz = en.lockedDirZ * 3.4;
           en.bodyPivot.scale.setScalar(en.baseScale);
           en.bodyPivot.rotation.x = 0;
           if (en.flashTimer <= 0) {
             en.armorMat.emissive.copy(coreBaseEmissive);
             en.armorMat.emissiveIntensity = coreBaseEmissiveIntensity;
-            en.eyeMat.emissive.setHex(activeMapConfig.crystalColor);
-            en.eyeMat.emissiveIntensity = 3.1;
-            en.auraRing.material.color.setHex(activeMapConfig.crystalColor);
-            en.auraRing.material.opacity = 0.32;
+            en.eyeMat.emissive.setHex(getBaseEyeColor(en));
+            en.eyeMat.emissiveIntensity = en.isElite ? 4.2 : 3.2;
+            en.auraRing.material.color.setHex(getBaseAuraColor(en));
+            en.auraRing.material.opacity = en.isElite ? 0.54 : 0.36;
           }
         }
-      } else if (en.attackState === 'slam_windup') {
-        // 重裝砸地蓄力：高高躍起蓄力並在地面動態填充紅色預警圈
+      } else if (en.attackState === 'ranged_windup') {
+        // 遠程投射蓄力：前半段微幅追蹤瞄準、末段鎖定射線並填滿地面警示軌跡
         en.stateTimer -= dt;
-        const p = 1 - Math.max(0, en.stateTimer) / ENEMY_SLAM_WINDUP_TIME;
-        en.bodyPivot.position.y = 1.05 * en.baseScale + Math.sin(p * Math.PI * 0.5) * 0.95;
-        en.bodyPivot.rotation.x = -0.35 * p;
+        const p = 1 - Math.max(0, en.stateTimer) / ENEMY_RANGED_WINDUP_TIME;
+        if (en.stateTimer > ENEMY_RANGED_LOCK_WINDOW && dist > 0.1) {
+          const aimX = dx / dist;
+          const aimZ = dz / dist;
+          en.lockedDirX = THREE.MathUtils.lerp(en.lockedDirX, aimX, 9 * dt);
+          en.lockedDirZ = THREE.MathUtils.lerp(en.lockedDirZ, aimZ, 9 * dt);
+          const nLen = Math.hypot(en.lockedDirX, en.lockedDirZ) || 1;
+          en.lockedDirX /= nLen;
+          en.lockedDirZ /= nLen;
+          en.root.rotation.y = Math.atan2(en.lockedDirX, en.lockedDirZ);
+          updateEnemyLineTelegraphTransform(en, en.lockedDirX, en.lockedDirZ);
+        }
+
+        en.bodyPivot.position.y = 1.05 * en.baseScale + Math.sin(p * Math.PI) * 0.22;
+        if (en.staffOrbMat) {
+          en.staffOrbMat.emissive.setHex(p > 0.6 ? 0xef4444 : 0xf97316);
+          en.staffOrbMat.emissiveIntensity = 3.2 + p * 4.5;
+        }
+        if (en.lineTelegraph) {
+          en.lineTelegraph.fillStrip.scale.z = Math.max(0.05, p * en.lineTelegraph.length);
+          en.lineTelegraph.fillStrip.material.opacity = 0.3 + p * 0.42;
+          en.lineTelegraph.originRing.rotation.z += dt * 4.2;
+        }
+        if (en.flashTimer <= 0) {
+          en.eyeMat.emissive.setHex(0xf97316);
+          en.eyeMat.emissiveIntensity = 4.5 + p * 3.5;
+          en.auraRing.material.color.setHex(0xf97316);
+          en.auraRing.material.opacity = 0.55 + p * 0.35;
+        }
+
+        if (en.stateTimer <= 0) {
+          clearEnemyLineTelegraph(en);
+          en.attackState = 'none';
+          en.stateTimer = 0;
+          en.attackCooldown = 1.1;
+
+          const launchX = en.root.position.x + en.lockedDirX * 0.72;
+          const launchZ = en.root.position.z + en.lockedDirZ * 0.72;
+          const launchY = en.root.position.y + 1.05;
+          spawnEnemyProjectile(
+            en.id,
+            launchX,
+            launchY,
+            launchZ,
+            en.lockedDirX,
+            en.lockedDirZ,
+            Math.round(enemyAttackDamage * 0.95)
+          );
+          spawnBurst(launchX, launchY, launchZ, 0xf97316, 10, 4.6, 0.3);
+          soundManager.playMagicCast();
+        }
+      } else if (en.attackState === 'slam_windup' || en.attackState === 'shield_bash_windup') {
+        // 重裝砸地 / 持盾重擊蓄力：地面紅色/橘紅預警圈動態填滿
+        const windupDur =
+          en.attackState === 'shield_bash_windup'
+            ? ENEMY_SHIELD_BASH_WINDUP_TIME
+            : ENEMY_SLAM_WINDUP_TIME;
+        const isBash = en.attackState === 'shield_bash_windup';
+        en.stateTimer -= dt;
+        const p = 1 - Math.max(0, en.stateTimer) / windupDur;
+        en.bodyPivot.position.y =
+          1.05 * en.baseScale + Math.sin(p * Math.PI * 0.5) * (isBash ? 0.32 : 0.95);
+        en.bodyPivot.rotation.x = (isBash ? -0.18 : -0.35) * p;
 
         if (en.slamTelegraph) {
           const fillScale = Math.max(0.01, p);
@@ -1577,42 +2429,44 @@ export function createEnemyManager(
           en.slamTelegraph.outerRing.material.opacity = 0.78 + Math.sin(p * Math.PI * 8) * 0.16;
         }
         if (en.flashTimer <= 0) {
-          en.armorMat.emissive.setHex(0xef4444);
+          const warnHex = isBash ? 0xf97316 : 0xef4444;
+          en.armorMat.emissive.setHex(warnHex);
           en.armorMat.emissiveIntensity = 1.5 + p * 2.5;
           en.eyeMat.emissive.setHex(0xff1e42);
           en.eyeMat.emissiveIntensity = 5.5 + p * 2.5;
-          en.auraRing.material.color.setHex(0xef4444);
+          en.auraRing.material.color.setHex(warnHex);
           en.auraRing.material.opacity = 0.55 + p * 0.35;
         }
 
         if (en.stateTimer <= 0) {
+          const impactRadius = en.slamRadius;
           clearEnemySlamTelegraph(en);
           en.attackState = 'none';
           en.stateTimer = 0;
-          en.attackCooldown = 1.35;
+          en.attackCooldown = isBash ? 1.2 : 1.35;
 
           en.root.position.x = THREE.MathUtils.lerp(en.root.position.x, en.slamTargetX, 0.45);
           en.root.position.z = THREE.MathUtils.lerp(en.root.position.z, en.slamTargetZ, 0.45);
           en.bodyPivot.position.y = 0.78 * en.baseScale;
           en.bodyPivot.rotation.x = 0.25;
           en.flashTimer = 0.24;
-          en.armorMat.emissive.setHex(0xef4444);
+          en.armorMat.emissive.setHex(isBash ? 0xf97316 : 0xef4444);
           en.armorMat.emissiveIntensity = 3.2;
 
           spawnEnemyShockwave(
             en.slamTargetX,
             en.slamTargetY,
             en.slamTargetZ,
-            0xef4444,
-            ENEMY_SLAM_RADIUS * 1.06
+            isBash ? 0xf97316 : 0xef4444,
+            impactRadius * 1.06
           );
           spawnBurst(
             en.slamTargetX,
             en.slamTargetY + 0.3,
             en.slamTargetZ,
-            0xff2a3c,
-            18,
-            7.4,
+            isBash ? 0xfb923c : 0xff2a3c,
+            isBash ? 14 : 18,
+            isBash ? 6.4 : 7.4,
             0.42
           );
           soundManager.playBossSlam();
@@ -1620,19 +2474,21 @@ export function createEnemyManager(
           const slamDist = Math.hypot(playerPos.x - en.slamTargetX, playerPos.z - en.slamTargetZ);
           if (
             !playerInvulnerable &&
-            slamDist <= ENEMY_SLAM_RADIUS &&
+            slamDist <= impactRadius &&
             playerPos.y - en.slamTargetY < 1.15
           ) {
-            playerDamaged += Math.round(enemyAttackDamage * (en.isElite ? 1.8 : 1.55));
+            const mult = isBash ? 1.3 : en.isElite ? 1.8 : 1.55;
+            playerDamaged += Math.round(enemyAttackDamage * mult);
             if (!attackerPos) {
               attackerPos = new THREE.Vector3(en.slamTargetX, en.slamTargetY, en.slamTargetZ);
             }
           }
         }
-      } else if (dist < 16) {
-        // 一般追擊 + 特殊攻擊觸發 + 近戰普通揮擊
+      } else if (dist < aggroRange) {
+        // 一般追擊 / 站位走位 + 特殊攻擊觸發 + 近戰普通揮擊
         en.bodyPivot.position.y =
           1.05 * en.baseScale + Math.sin(elapsed * 2.6 + en.phase) * 0.16;
+        en.bodyPivot.position.z = THREE.MathUtils.lerp(en.bodyPivot.position.z, 0, 10 * dt);
         en.bodyPivot.rotation.x = THREE.MathUtils.lerp(en.bodyPivot.rotation.x, 0, 10 * dt);
         const curS = en.bodyPivot.scale.x;
         if (Math.abs(curS - en.baseScale) > 0.005) {
@@ -1644,23 +2500,69 @@ export function createEnemyManager(
         const dirZ = dist > 0.05 ? dz / dist : Math.cos(en.root.rotation.y);
         if (dist > 0.05) {
           const targetYaw = Math.atan2(dx, dz);
-          en.root.rotation.y = lerpAngle(en.root.rotation.y, targetYaw, 1 - Math.exp(-6 * dt));
+          // 持盾型轉向速度較慢，鼓勵玩家側翼或繞背進攻
+          const turnRate = en.archetype === 'shielded' ? 1.65 : 6.0;
+          en.root.rotation.y = lerpAngle(en.root.rotation.y, targetYaw, 1 - Math.exp(-turnRate * dt));
         }
 
-        if (dist > 1.15) {
-          const baseChase = en.archetype === 'dasher' ? 2.65 : en.archetype === 'slammer' ? 2.05 : 2.35;
+        if (en.archetype === 'ranged') {
+          const slowScale = en.slowTimer > 0 ? 0.45 : 1.0;
+          if (dist > 12.5) {
+            en.root.position.x += dirX * 2.0 * slowScale * dt;
+            en.root.position.z += dirZ * 2.0 * slowScale * dt;
+          } else if (dist < 5.2) {
+            en.root.position.x -= dirX * 1.65 * slowScale * dt;
+            en.root.position.z -= dirZ * 1.65 * slowScale * dt;
+          } else {
+            const strafe = Math.sin(elapsed * 1.35 + en.phase) * 1.25 * slowScale;
+            en.root.position.x += -dirZ * strafe * dt;
+            en.root.position.z += dirX * strafe * dt;
+          }
+        } else if (dist > 1.15) {
+          const baseChase =
+            en.archetype === 'dasher'
+              ? 2.65
+              : en.archetype === 'slammer'
+                ? 2.05
+                : en.archetype === 'shielded'
+                  ? 1.78
+                  : 2.35;
           const chaseSpeed = en.slowTimer > 0 ? baseChase * 0.45 : baseChase;
           en.root.position.x += dirX * chaseSpeed * dt;
           en.root.position.z += dirZ * chaseSpeed * dt;
         }
 
         if (
+          en.archetype === 'ranged' &&
+          en.specialCooldown <= 0 &&
+          dist >= 3.8 &&
+          dist <= 17.5
+        ) {
+          // 遠程投射型蓄力 + 地面橘紅瞄準警示線
+          en.attackState = 'ranged_windup';
+          en.stateTimer = ENEMY_RANGED_WINDUP_TIME;
+          en.specialCooldown = ENEMY_RANGED_COOLDOWN + Math.random() * 0.8;
+          en.lockedDirX = dirX;
+          en.lockedDirZ = dirZ;
+          en.root.rotation.y = Math.atan2(dirX, dirZ);
+          en.vx = 0;
+          en.vz = 0;
+          spawnEnemyLineTelegraph(
+            en,
+            dirX,
+            dirZ,
+            ENEMY_PROJECTILE_RANGE,
+            0.64,
+            0xf97316,
+            0xfef08a
+          );
+        } else if (
           en.archetype === 'dasher' &&
           en.specialCooldown <= 0 &&
           dist >= 2.8 &&
-          dist <= 8.5
+          dist <= 9.5
         ) {
-          // 進入迅捷突進前搖 (0.55s)
+          // 衝鋒型前搖 + 地面紅色直線衝鋒警示帶
           en.attackState = 'dash_windup';
           en.stateTimer = ENEMY_DASH_WINDUP_TIME;
           en.specialCooldown = ENEMY_DASH_COOLDOWN + Math.random() * 0.8;
@@ -1669,6 +2571,15 @@ export function createEnemyManager(
           en.root.rotation.y = Math.atan2(dirX, dirZ);
           en.vx = 0;
           en.vz = 0;
+          spawnEnemyLineTelegraph(
+            en,
+            dirX,
+            dirZ,
+            ENEMY_DASH_SPEED * ENEMY_DASH_EXECUTE_TIME + 0.5,
+            ENEMY_DASH_LANE_WIDTH,
+            0xef4444,
+            0xff4d6d
+          );
           spawnBurst(
             en.root.position.x,
             en.root.position.y + 0.9,
@@ -1679,11 +2590,43 @@ export function createEnemyManager(
             0.3
           );
         } else if (
+          en.archetype === 'shielded' &&
+          en.specialCooldown <= 0 &&
+          dist <= 3.1
+        ) {
+          // 持盾重擊前搖 + 前方地面橘紅圓圈預警
+          en.attackState = 'shield_bash_windup';
+          en.stateTimer = ENEMY_SHIELD_BASH_WINDUP_TIME;
+          en.specialCooldown = ENEMY_SHIELD_BASH_COOLDOWN + Math.random() * 0.8;
+          const fwdX = Math.sin(en.root.rotation.y);
+          const fwdZ = Math.cos(en.root.rotation.y);
+          _tmpSlamPos.set(
+            en.root.position.x + fwdX * 1.15,
+            en.root.position.y,
+            en.root.position.z + fwdZ * 1.15
+          );
+          if (resolveWorldCollision) {
+            resolveWorldCollision(_tmpSlamPos, 0.75);
+          }
+          en.slamTargetX = _tmpSlamPos.x;
+          en.slamTargetZ = _tmpSlamPos.z;
+          en.slamTargetY = sampleGroundY(en.slamTargetX, en.slamTargetZ);
+          en.vx = 0;
+          en.vz = 0;
+          spawnEnemySlamTelegraph(
+            en,
+            en.slamTargetX,
+            en.slamTargetY,
+            en.slamTargetZ,
+            ENEMY_SHIELD_BASH_RADIUS,
+            0xf97316
+          );
+        } else if (
           en.archetype === 'slammer' &&
           en.specialCooldown <= 0 &&
-          dist <= 4.2
+          dist <= 4.3
         ) {
-          // 進入重裝砸地蓄力 (0.85s) 並生成地面紅圈預警
+          // 重裝砸地蓄力 (0.85s) 並生成地面紅圈預警
           en.attackState = 'slam_windup';
           en.stateTimer = ENEMY_SLAM_WINDUP_TIME;
           en.specialCooldown = ENEMY_SLAM_COOLDOWN + Math.random() * 0.9;
@@ -1702,20 +2645,27 @@ export function createEnemyManager(
           en.root.rotation.y = Math.atan2(dirX, dirZ);
           en.vx = 0;
           en.vz = 0;
-          spawnEnemySlamTelegraph(en, en.slamTargetX, en.slamTargetY, en.slamTargetZ);
-        } else if (dist < 1.35) {
+          spawnEnemySlamTelegraph(
+            en,
+            en.slamTargetX,
+            en.slamTargetY,
+            en.slamTargetZ,
+            ENEMY_SLAM_RADIUS,
+            0xef4444
+          );
+        } else if (en.archetype !== 'ranged' && dist < 1.35) {
           if (en.attackCooldown > 0 && en.attackCooldown <= 0.25 && en.flashTimer <= 0) {
             en.eyeMat.emissiveIntensity = 5.2;
             en.auraRing.material.opacity = 0.62;
           }
 
           if (en.attackCooldown <= 0) {
-            en.attackCooldown = 1.4;
+            en.attackCooldown = en.archetype === 'shielded' ? 1.65 : 1.4;
             en.telegraphTimer = 0;
 
             // 既有近戰普通揮擊：向前微幅突刺並發出紅光閃爍
-            en.vx = dirX * 5.6;
-            en.vz = dirZ * 5.6;
+            en.vx = dirX * 5.2;
+            en.vz = dirZ * 5.2;
             en.flashTimer = 0.22;
             en.armorMat.emissive.setHex(0xef4444);
             en.armorMat.emissiveIntensity = 3.2;
@@ -1745,29 +2695,30 @@ export function createEnemyManager(
             }
           }
         } else if (en.flashTimer <= 0) {
-          en.eyeMat.emissiveIntensity = 3.1;
-          en.auraRing.material.opacity = 0.32;
+          en.eyeMat.emissiveIntensity = en.isElite ? 4.2 : 3.2;
+          en.auraRing.material.opacity = en.isElite ? 0.54 : 0.36;
         }
       } else {
         // 巡邏模式：在重生區域附近緩慢巡邏遊走
         en.bodyPivot.position.y =
           1.05 * en.baseScale + Math.sin(elapsed * 2.6 + en.phase) * 0.16;
+        en.bodyPivot.position.z = THREE.MathUtils.lerp(en.bodyPivot.position.z, 0, 8 * dt);
         en.bodyPivot.rotation.x = THREE.MathUtils.lerp(en.bodyPivot.rotation.x, 0, 8 * dt);
         en.bodyPivot.scale.setScalar(en.baseScale);
 
         if (en.attackState !== 'none') {
           en.attackState = 'none';
           en.stateTimer = 0;
-          clearEnemySlamTelegraph(en);
+          clearEnemyTelegraphs(en);
         }
 
         if (en.telegraphTimer > 0) {
           en.telegraphTimer = 0;
           if (en.flashTimer <= 0) {
-            en.eyeMat.emissive.setHex(activeMapConfig.crystalColor);
-            en.eyeMat.emissiveIntensity = 3.1;
-            en.auraRing.material.color.setHex(activeMapConfig.crystalColor);
-            en.auraRing.material.opacity = 0.32;
+            en.eyeMat.emissive.setHex(getBaseEyeColor(en));
+            en.eyeMat.emissiveIntensity = en.isElite ? 4.2 : 3.2;
+            en.auraRing.material.color.setHex(getBaseAuraColor(en));
+            en.auraRing.material.opacity = en.isElite ? 0.54 : 0.36;
           }
         }
 
@@ -1829,6 +2780,14 @@ export function createEnemyManager(
       }
     }
 
+    const projHit = updateEnemyProjectiles(dt, playerPos, playerInvulnerable);
+    if (projHit.damage > 0) {
+      playerDamaged += projHit.damage;
+      if (!attackerPos && projHit.attackerPos) {
+        attackerPos = projHit.attackerPos;
+      }
+    }
+
     updateParticles(dt);
     const collectedShards = updateDroppedShards(dt, playerPos);
 
@@ -1836,8 +2795,8 @@ export function createEnemyManager(
       didHit: hitRes.didHit,
       didHeavyHit: hitRes.didHeavyHit,
       hitCount: hitRes.hitCount,
-      killedCount: hitRes.killedCount,
-      eliteKilledCount: hitRes.eliteKilledCount,
+      killedCount: hitRes.killedCount + ringOutKilledCount,
+      eliteKilledCount: hitRes.eliteKilledCount + ringOutEliteKilledCount,
       guardBrokenCount: hitRes.guardBrokenCount,
       playerDamaged,
       attackerPos,
@@ -1846,22 +2805,49 @@ export function createEnemyManager(
   }
 
   function getImminentAttackerPos(playerPos: THREE.Vector3): THREE.Vector3 | null {
+    for (let i = 0; i < enemyProjectiles.length; i++) {
+      const proj = enemyProjectiles[i];
+      if (
+        Math.hypot(playerPos.x - proj.x, playerPos.z - proj.z) <= 3.8 &&
+        Math.abs(proj.y - (playerPos.y + 0.85)) <= 1.35
+      ) {
+        return new THREE.Vector3(proj.x, proj.y, proj.z);
+      }
+    }
+
     for (let i = 0; i < enemies.length; i++) {
       const en = enemies[i];
-      if (!en.alive || en.dying || en.staggerTimer > 0) continue;
+      if (!en.alive || en.dying || en.fallingOff || en.staggerTimer > 0) continue;
 
       const dist = Math.hypot(playerPos.x - en.root.position.x, playerPos.z - en.root.position.z);
-      if (en.attackState === 'dash_execute' && dist <= 4.5) {
+      if (en.attackState === 'dash_execute' && dist <= 4.8) {
         return en.root.position.clone();
       }
-      if (en.attackState === 'dash_windup' && en.stateTimer <= 0.24 && dist <= 7.5) {
+      if (en.attackState === 'dash_windup' && en.stateTimer <= 0.28 && dist <= 8.5) {
         return en.root.position.clone();
       }
       if (
-        en.attackState === 'slam_windup' &&
-        en.stateTimer <= 0.26 &&
+        en.attackState === 'ranged_windup' &&
+        en.stateTimer <= 0.28 &&
+        dist <= ENEMY_PROJECTILE_RANGE
+      ) {
+        const laneDist = distanceToSegmentXZ(
+          playerPos.x,
+          playerPos.z,
+          en.root.position.x,
+          en.root.position.z,
+          en.root.position.x + en.lockedDirX * ENEMY_PROJECTILE_RANGE,
+          en.root.position.z + en.lockedDirZ * ENEMY_PROJECTILE_RANGE
+        );
+        if (laneDist <= 1.65) {
+          return en.root.position.clone();
+        }
+      }
+      if (
+        (en.attackState === 'slam_windup' || en.attackState === 'shield_bash_windup') &&
+        en.stateTimer <= 0.28 &&
         Math.hypot(playerPos.x - en.slamTargetX, playerPos.z - en.slamTargetZ) <=
-          ENEMY_SLAM_RADIUS + 0.65
+          en.slamRadius + 0.7
       ) {
         return en.root.position.clone();
       }
@@ -1875,7 +2861,7 @@ export function createEnemyManager(
   function dispose(): void {
     for (let i = 0; i < enemies.length; i++) {
       const en = enemies[i];
-      clearEnemySlamTelegraph(en);
+      clearEnemyTelegraphs(en);
       scene.remove(en.root);
       en.armorMat.dispose();
       en.spikeMat.dispose();
@@ -1883,6 +2869,9 @@ export function createEnemyManager(
       en.auraRing.material.dispose();
       if (en.eliteRing) en.eliteRing.material.dispose();
       if (en.eliteCrown) en.eliteCrown.material.dispose();
+      for (let m = 0; m < en.extraMats.length; m++) {
+        en.extraMats[m].dispose();
+      }
       (en.hpBarSprite.material as THREE.SpriteMaterial).dispose();
       const barData = hpBarCanvases.get(en);
       if (barData) {
@@ -1894,6 +2883,14 @@ export function createEnemyManager(
     }
     hpBarCanvases.clear();
     enemies.length = 0;
+
+    for (let i = 0; i < enemyProjectiles.length; i++) {
+      const proj = enemyProjectiles[i];
+      scene.remove(proj.group);
+      proj.coreMat.dispose();
+      proj.glowMat.dispose();
+    }
+    enemyProjectiles.length = 0;
 
     for (let i = 0; i < particles.length; i++) {
       const p = particles[i];

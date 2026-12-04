@@ -3,7 +3,8 @@ export type WeaponId =
   | 'twinblades'
   | 'moon_staff'
   | 'blood_scythe'
-  | 'starlight_bow';
+  | 'starlight_bow'
+  | 'katana';
 
 export interface WeaponComboEntry {
   input: string;
@@ -102,11 +103,28 @@ export const WEAPON_CONFIGS: Record<WeaponId, WeaponConfig> = {
       { input: 'C5 (輕×4 → 強)', name: '日蝕軌道光砲', desc: '最高滯空轟出毀滅光束砲' },
     ],
   },
+  katana: {
+    id: 'katana',
+    name: '緋紅太刀',
+    styleTag: '高爆破防居合',
+    skillName: '居合連續閃斬',
+    skillCooldown: 5.5,
+    unlockCost: 0,
+    themeColor: 0xe11d48,
+    mechanicTip: '高暴擊＋高破防！快節奏踏前斬貼身破盾，接強攻納刀觸發高削韌拔刀與次元連斬',
+    combos: [
+      { input: 'L1~L4 (輕)', name: '居合踏前連斬', desc: '踏步突進貼近敵人並穿身疾斬' },
+      { input: 'C1 (強)', name: '納刀·一閃突進', desc: '收刀蓄勢後極速拔刀貫穿敵陣' },
+      { input: 'C3 (輕×2 → 強)', name: '緋紅破盾居合破', desc: '高暴擊超高削韌，瞬間撕裂持盾防禦' },
+      { input: 'C5 (輕×4 → 強)', name: '無銘·緋紅次元斬', desc: '無敵瞬閃穿身並綻放交錯次元刀氣' },
+    ],
+  },
 };
 
 export const WEAPON_LIST: WeaponConfig[] = [
   WEAPON_CONFIGS.greatsword,
   WEAPON_CONFIGS.twinblades,
+  WEAPON_CONFIGS.katana,
   WEAPON_CONFIGS.moon_staff,
   WEAPON_CONFIGS.blood_scythe,
   WEAPON_CONFIGS.starlight_bow,

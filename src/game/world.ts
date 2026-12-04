@@ -7,6 +7,11 @@ export interface WorldObstacle {
   x: number;
   z: number;
   radius: number;
+  y?: number;
+  height?: number;
+  halfWidth?: number;
+  halfDepth?: number;
+  yaw?: number;
 }
 
 export interface WorldOutpost {
@@ -33,6 +38,12 @@ export interface WorldCombatResult {
   crystalExplosionHitboxes: readonly SwordHitbox[];
   /** 本幀被擊碎的黑蝕水晶柱數量（用於同步刷新障礙物與觸發微震） */
   pillarsDestroyedCount: number;
+  /** 本幀週期噴火陷阱對玩家造成的傷害 */
+  trapDamaged: number;
+  /** 觸發傷害的噴火陷阱中心座標（用於擊退方向） */
+  trapSourcePos: THREE.Vector3 | null;
+  /** 噴火陷阱造成的擊退初速度 */
+  trapKnockbackSpeed: number;
 }
 
 export interface WorldController {
@@ -40,12 +51,13 @@ export interface WorldController {
   readonly moonLight: THREE.DirectionalLight;
   /** 每幀更新神環旋轉、水面微光、飄浮微塵、燈籠／據點方尖碑發光與陰影跟隨目標 */
   update: (delta: number, elapsed: number, followTarget?: THREE.Vector3) => void;
-  /** 每幀更新戰場互動地形（可破壞黑蝕水晶柱受擊／連鎖爆破與地面月光共鳴陣） */
+  /** 每幀更新戰場互動地形（可破壞黑蝕水晶柱、地面月光共鳴陣與週期噴火陷阱） */
   updateCombatInteractions: (
     delta: number,
     elapsed: number,
     playerPos: THREE.Vector3,
-    hitboxes: readonly SwordHitbox[]
+    hitboxes: readonly SwordHitbox[],
+    playerInvulnerable?: boolean
   ) => WorldCombatResult;
   /** 依據三層戰場平台與兩段斜坡計算精確地形高度 Y */
   getGroundHeight: (x: number, z: number) => number;
@@ -124,6 +136,31 @@ const WALKABLE_REGIONS: readonly WalkableRegion[] = [
   // 第三層：奧林帕斯月蝕神殿本陣 (0, 9, -56), R=25
   { kind: 'circle', cx: TIER3_CENTER_X, cz: TIER3_CENTER_Z, r: TIER3_RADIUS },
 ];
+
+/**
+ * 檢查指定世界座標 (x, z) 是否位於三層平台、據點或斜坡通道的可行走範圍內。
+ */
+export function isMythicWalkablePoint(x: number, z: number, margin = 0): boolean {
+  for (let i = 0; i < WALKABLE_REGIONS.length; i++) {
+    const reg = WALKABLE_REGIONS[i];
+    if (reg.kind === 'circle') {
+      const effR = Math.max(0.25, reg.r - margin);
+      const dx = x - reg.cx;
+      const dz = z - reg.cz;
+      if (dx * dx + dz * dz <= effR * effR) {
+        return true;
+      }
+    } else if (
+      x >= reg.minX + margin &&
+      x <= reg.maxX - margin &&
+      z >= reg.minZ + margin &&
+      z <= reg.maxZ - margin
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * 依據世界座標 (x, z) 計算三層平台與兩段斜坡的精確地表高度 Y。
@@ -696,14 +733,57 @@ export function createWorld(
     addToScene(cliff);
   }
 
-  const internalObstacles: Array<{ x: number; y: number; z: number; radius: number }> = [];
+  const internalObstacles: Array<{
+    x: number;
+    y: number;
+    z: number;
+    radius: number;
+    height: number;
+    halfWidth?: number;
+    halfDepth?: number;
+    yaw?: number;
+  }> = [];
   const publicObstacles: WorldObstacle[] = [];
-  function registerObstacle(x: number, y: number, z: number, radius: number): {
-    internal: { x: number; y: number; z: number; radius: number };
+  function registerObstacle(
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    opts?: { height?: number; halfWidth?: number; halfDepth?: number; yaw?: number }
+  ): {
+    internal: {
+      x: number;
+      y: number;
+      z: number;
+      radius: number;
+      height: number;
+      halfWidth?: number;
+      halfDepth?: number;
+      yaw?: number;
+    };
     pub: WorldObstacle;
   } {
-    const internal = { x, y, z, radius };
-    const pub: WorldObstacle = { x, z, radius };
+    const height = opts?.height ?? 4.0;
+    const internal = {
+      x,
+      y,
+      z,
+      radius,
+      height,
+      halfWidth: opts?.halfWidth,
+      halfDepth: opts?.halfDepth,
+      yaw: opts?.yaw,
+    };
+    const pub: WorldObstacle = {
+      x,
+      z,
+      radius,
+      y,
+      height,
+      halfWidth: opts?.halfWidth,
+      halfDepth: opts?.halfDepth,
+      yaw: opts?.yaw,
+    };
     internalObstacles.push(internal);
     publicObstacles.push(pub);
     return { internal, pub };
@@ -1462,7 +1542,16 @@ export function createWorld(
     flashTimer: number;
     shakeTimer: number;
     hitAttackIds: Set<number>;
-    obstacleInternal: { x: number; y: number; z: number; radius: number };
+    obstacleInternal: {
+      x: number;
+      y: number;
+      z: number;
+      radius: number;
+      height: number;
+      halfWidth?: number;
+      halfDepth?: number;
+      yaw?: number;
+    };
     obstaclePublic: WorldObstacle;
   }
 
@@ -1613,7 +1702,7 @@ export function createWorld(
     group.add(haloRing);
 
     scene.add(group);
-    const obRefs = registerObstacle(pos.x, pos.y, pos.z, 1.05);
+    const obRefs = registerObstacle(pos.x, pos.y, pos.z, 1.05, { height: 3.3 });
 
     crystalPillars.push({
       group,
@@ -1634,6 +1723,249 @@ export function createWorld(
       obstacleInternal: obRefs.internal,
       obstaclePublic: obRefs.pub,
     });
+  }
+
+  // 3 座戰場「可破壞神殿石柱與低矮殘牆」（掩護玩家擋下遠程彈幕，約 3 次普攻或 1 次重擊／無雙即可擊碎釋放空間）
+  interface DestructibleCoverStructure {
+    kind: 'wall' | 'pillar';
+    group: THREE.Group;
+    visualPivot: THREE.Group;
+    crackGroup: THREE.Group;
+    stoneMat: THREE.MeshStandardMaterial;
+    trimMat: THREE.MeshStandardMaterial;
+    crackMat: THREE.MeshBasicMaterial;
+    x: number;
+    y: number;
+    z: number;
+    radius: number;
+    height: number;
+    halfWidth?: number;
+    halfDepth?: number;
+    yaw: number;
+    hitsTaken: number;
+    maxHits: number;
+    destroyed: boolean;
+    flashTimer: number;
+    shakeTimer: number;
+    hitAttackIds: Set<number>;
+    obstacleInternal: {
+      x: number;
+      y: number;
+      z: number;
+      radius: number;
+      height: number;
+      halfWidth?: number;
+      halfDepth?: number;
+      yaw?: number;
+    };
+    obstaclePublic: WorldObstacle;
+  }
+
+  const destructibleCovers: DestructibleCoverStructure[] = [];
+  const coverPlacements: ReadonlyArray<{
+    kind: 'wall' | 'pillar';
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+  }> = [
+    // 1. 中層中央十字廣場北翼低矮殘牆（擋住橋口與神橋高台遠程火力）
+    { kind: 'wall', x: 5.4, y: TIER2_Y, z: 3.8, yaw: 0.18 },
+    // 2. 中層西側石橋掩體殘牆（面向西側朱紅鳥居遠程怪掩護）
+    { kind: 'wall', x: -12.6, y: TIER2_Y, z: 13.8, yaw: 1.42 },
+    // 3. 第三層奧林帕斯神殿前庭斷裂石柱（不遮視角且可擋彈幕）
+    { kind: 'pillar', x: -9.8, y: TIER3_Y, z: -43.5, yaw: -0.25 },
+  ];
+
+  const coverWallPlinthGeo = trackGeo(new THREE.BoxGeometry(3.05, 0.28, 0.92));
+  const coverWallBodyGeo = trackGeo(new THREE.BoxGeometry(2.74, 1.06, 0.68));
+  const coverWallCapLGeo = trackGeo(new THREE.BoxGeometry(0.98, 0.36, 0.66));
+  const coverWallCapRGeo = trackGeo(new THREE.BoxGeometry(0.84, 0.28, 0.64));
+  const coverWallTrimGeo = trackGeo(new THREE.BoxGeometry(2.8, 0.09, 0.74));
+  const coverWallCrackGeo = trackGeo(new THREE.PlaneGeometry(0.92, 0.085));
+
+  const coverPillarBaseGeo = trackGeo(new THREE.CylinderGeometry(0.94, 1.1, 0.34, 8));
+  const coverPillarShaftGeo = trackGeo(new THREE.CylinderGeometry(0.64, 0.74, 1.64, 10));
+  const coverPillarCapGeo = trackGeo(new THREE.CylinderGeometry(0.42, 0.63, 0.38, 8));
+  const coverPillarCollarGeo = trackGeo(new THREE.TorusGeometry(0.71, 0.065, 6, 16));
+  const coverPillarCrackGeo = trackGeo(new THREE.BoxGeometry(0.08, 1.02, 0.08));
+
+  for (let i = 0; i < coverPlacements.length; i++) {
+    const cp = coverPlacements[i];
+    const group = new THREE.Group();
+    group.position.set(cp.x, cp.y, cp.z);
+    group.rotation.y = cp.yaw;
+
+    const visualPivot = new THREE.Group();
+    group.add(visualPivot);
+
+    const stoneMat = new THREE.MeshStandardMaterial({
+      color: cp.kind === 'wall' ? 0x475569 : 0x64748b,
+      roughness: 0.84,
+      metalness: 0.14,
+      flatShading: true,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: 0xa16207,
+      emissive: 0x451a03,
+      emissiveIntensity: 0.32,
+      roughness: 0.36,
+      metalness: 0.76,
+    });
+    const crackMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+
+    const crackGroup = new THREE.Group();
+    crackGroup.visible = false;
+
+    if (cp.kind === 'wall') {
+      const plinth = new THREE.Mesh(coverWallPlinthGeo, stoneMat);
+      plinth.position.y = 0.14;
+      plinth.castShadow = enableShadows;
+      plinth.receiveShadow = true;
+      visualPivot.add(plinth);
+
+      const mainBlock = new THREE.Mesh(coverWallBodyGeo, stoneMat);
+      mainBlock.position.y = 0.28 + 0.53;
+      mainBlock.castShadow = enableShadows;
+      mainBlock.receiveShadow = true;
+      visualPivot.add(mainBlock);
+
+      const trimBand = new THREE.Mesh(coverWallTrimGeo, trimMat);
+      trimBand.position.y = 0.33;
+      visualPivot.add(trimBand);
+
+      const capL = new THREE.Mesh(coverWallCapLGeo, stoneMat);
+      capL.position.set(-0.78, 1.48, 0);
+      capL.rotation.z = -0.06;
+      capL.castShadow = enableShadows;
+      visualPivot.add(capL);
+
+      const capR = new THREE.Mesh(coverWallCapRGeo, stoneMat);
+      capR.position.set(0.84, 1.42, 0.01);
+      capR.rotation.z = 0.08;
+      capR.castShadow = enableShadows;
+      visualPivot.add(capR);
+
+      const crackTransforms: Array<[number, number, number, number, number]> = [
+        [-0.45, 0.92, 0.352, 0, 0.52],
+        [0.38, 0.86, 0.352, 0, -0.64],
+        [-0.42, 0.9, -0.352, Math.PI, -0.5],
+        [0.4, 0.88, -0.352, Math.PI, 0.62],
+      ];
+      for (let c = 0; c < crackTransforms.length; c++) {
+        const [cx, cy, cz, ry, rz] = crackTransforms[c];
+        const crack = new THREE.Mesh(coverWallCrackGeo, crackMat);
+        crack.position.set(cx, cy, cz);
+        crack.rotation.set(0, ry, rz);
+        crackGroup.add(crack);
+      }
+      visualPivot.add(crackGroup);
+
+      scene.add(group);
+      const obRefs = registerObstacle(cp.x, cp.y, cp.z, 1.52, {
+        height: 1.75,
+        halfWidth: 1.5,
+        halfDepth: 0.45,
+        yaw: cp.yaw,
+      });
+
+      destructibleCovers.push({
+        kind: 'wall',
+        group,
+        visualPivot,
+        crackGroup,
+        stoneMat,
+        trimMat,
+        crackMat,
+        x: cp.x,
+        y: cp.y,
+        z: cp.z,
+        radius: 1.52,
+        height: 1.75,
+        halfWidth: 1.5,
+        halfDepth: 0.45,
+        yaw: cp.yaw,
+        hitsTaken: 0,
+        maxHits: 3,
+        destroyed: false,
+        flashTimer: 0,
+        shakeTimer: 0,
+        hitAttackIds: new Set<number>(),
+        obstacleInternal: obRefs.internal,
+        obstaclePublic: obRefs.pub,
+      });
+    } else {
+      const pedestal = new THREE.Mesh(coverPillarBaseGeo, stoneMat);
+      pedestal.position.y = 0.17;
+      pedestal.castShadow = enableShadows;
+      pedestal.receiveShadow = true;
+      visualPivot.add(pedestal);
+
+      const shaft = new THREE.Mesh(coverPillarShaftGeo, stoneMat);
+      shaft.position.y = 0.34 + 0.82;
+      shaft.castShadow = enableShadows;
+      shaft.receiveShadow = true;
+      visualPivot.add(shaft);
+
+      const collar = new THREE.Mesh(coverPillarCollarGeo, trimMat);
+      collar.rotation.x = Math.PI / 2;
+      collar.position.y = 0.42;
+      visualPivot.add(collar);
+
+      const brokenCap = new THREE.Mesh(coverPillarCapGeo, stoneMat);
+      brokenCap.position.set(0.06, 2.08, 0);
+      brokenCap.rotation.z = 0.24;
+      brokenCap.castShadow = enableShadows;
+      visualPivot.add(brokenCap);
+
+      for (let c = 0; c < 3; c++) {
+        const ang = (c / 3) * Math.PI * 2 + 0.4;
+        const crack = new THREE.Mesh(coverPillarCrackGeo, crackMat);
+        crack.position.set(Math.cos(ang) * 0.69, 1.22, Math.sin(ang) * 0.69);
+        crack.rotation.set(0.26 * Math.sin(ang), -ang, -0.26 * Math.cos(ang));
+        crackGroup.add(crack);
+      }
+      visualPivot.add(crackGroup);
+
+      scene.add(group);
+      const obRefs = registerObstacle(cp.x, cp.y, cp.z, 0.95, {
+        height: 2.35,
+      });
+
+      destructibleCovers.push({
+        kind: 'pillar',
+        group,
+        visualPivot,
+        crackGroup,
+        stoneMat,
+        trimMat,
+        crackMat,
+        x: cp.x,
+        y: cp.y,
+        z: cp.z,
+        radius: 0.95,
+        height: 2.35,
+        yaw: cp.yaw,
+        hitsTaken: 0,
+        maxHits: 3,
+        destroyed: false,
+        flashTimer: 0,
+        shakeTimer: 0,
+        hitAttackIds: new Set<number>(),
+        obstacleInternal: obRefs.internal,
+        obstaclePublic: obRefs.pub,
+      });
+    }
   }
 
   // 2 座「地面月光共鳴陣」（位於中層南側廣場迎賓點 & 第三層神殿入口開闊區，半徑 4.5）
@@ -1719,6 +2051,227 @@ export function createWorld(
       z: rp.z,
       radius: 4.5,
       activeBlend: 0,
+    });
+  }
+
+  // 3 座戰場「週期噴火陷阱」（貼地低矮炙炎火孔，不阻擋移動動線；冷卻 → 地面紅圈蓄力預警 → 噴發火柱）
+  const FIRE_TRAP_COOLDOWN = 2.5;
+  const FIRE_TRAP_WARNING = 1.1;
+  const FIRE_TRAP_ERUPT = 0.9;
+  const FIRE_TRAP_CYCLE = FIRE_TRAP_COOLDOWN + FIRE_TRAP_WARNING + FIRE_TRAP_ERUPT;
+  type FireTrapState = 'cooldown' | 'warning' | 'erupting';
+
+  interface PeriodicFireTrap {
+    group: THREE.Group;
+    grateMat: THREE.MeshStandardMaterial;
+    warnOuterRing: THREE.Mesh;
+    warnOuterMat: THREE.MeshBasicMaterial;
+    warnBaseDisc: THREE.Mesh;
+    warnBaseMat: THREE.MeshBasicMaterial;
+    warnFillDisc: THREE.Mesh;
+    warnFillMat: THREE.MeshBasicMaterial;
+    flameGroup: THREE.Group;
+    flamePillar: THREE.Mesh;
+    flamePillarMat: THREE.MeshBasicMaterial;
+    flameCore: THREE.Mesh;
+    flameCoreMat: THREE.MeshBasicMaterial;
+    tonguesGroup: THREE.Group;
+    tongueMat: THREE.MeshBasicMaterial;
+    x: number;
+    y: number;
+    z: number;
+    radius: number;
+    cycleTime: number;
+    state: FireTrapState;
+  }
+
+  const fireTraps: PeriodicFireTrap[] = [];
+  const trapPlacements: ReadonlyArray<{
+    x: number;
+    y: number;
+    z: number;
+    radius: number;
+    phaseOffset: number;
+  }> = [
+    { x: 0, y: TIER1_Y, z: 54.8, radius: 2.65, phaseOffset: 0.2 },
+    { x: 0, y: TIER2_Y, z: 12.0, radius: 2.75, phaseOffset: 1.6 },
+    { x: 0, y: TIER2_Y, z: -2.4, radius: 2.65, phaseOffset: 3.1 },
+  ];
+
+  const trapRimGeo = trackGeo(new THREE.RingGeometry(0.88, 1.24, 24));
+  const trapGrateGeo = trackGeo(new THREE.CircleGeometry(0.88, 24));
+  const trapRimMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1e1922,
+      roughness: 0.72,
+      metalness: 0.68,
+    })
+  );
+  const trapWarnOuterGeo = trackGeo(new THREE.RingGeometry(0.92, 1.0, 40));
+  const trapWarnDiscGeo = trackGeo(new THREE.CircleGeometry(1.0, 40));
+  const trapPillarGeo = trackGeo(new THREE.CylinderGeometry(0.46, 0.92, 4.4, 14, 1, true));
+  trapPillarGeo.translate(0, 2.2, 0);
+  const trapCoreGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.48, 3.9, 10, 1, true));
+  trapCoreGeo.translate(0, 1.95, 0);
+  const trapTongueGeo = trackGeo(new THREE.ConeGeometry(0.28, 1.65, 5));
+  trapTongueGeo.translate(0, 0.82, 0);
+
+  for (let i = 0; i < trapPlacements.length; i++) {
+    const tp = trapPlacements[i];
+    const tGroup = new THREE.Group();
+    tGroup.position.set(tp.x, tp.y, tp.z);
+
+    const rimMesh = new THREE.Mesh(trapRimGeo, trapRimMat);
+    rimMesh.rotation.x = -Math.PI / 2;
+    rimMesh.position.y = 0.03;
+    tGroup.add(rimMesh);
+
+    const grateMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x2b110c,
+        emissive: 0xea580c,
+        emissiveIntensity: 0.45,
+        roughness: 0.45,
+        metalness: 0.35,
+      })
+    );
+    const grateMesh = new THREE.Mesh(trapGrateGeo, grateMat);
+    grateMesh.rotation.x = -Math.PI / 2;
+    grateMesh.position.y = 0.024;
+    tGroup.add(grateMesh);
+
+    const warnOuterMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xff3b1f,
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+    const warnOuterRing = new THREE.Mesh(trapWarnOuterGeo, warnOuterMat);
+    warnOuterRing.rotation.x = -Math.PI / 2;
+    warnOuterRing.position.y = 0.06;
+    warnOuterRing.scale.setScalar(tp.radius);
+    warnOuterRing.visible = false;
+    tGroup.add(warnOuterRing);
+
+    const warnBaseMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xb91c1c,
+        transparent: true,
+        opacity: 0.22,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+    const warnBaseDisc = new THREE.Mesh(trapWarnDiscGeo, warnBaseMat);
+    warnBaseDisc.rotation.x = -Math.PI / 2;
+    warnBaseDisc.position.y = 0.06;
+    warnBaseDisc.scale.setScalar(tp.radius);
+    warnBaseDisc.visible = false;
+    tGroup.add(warnBaseDisc);
+
+    const warnFillMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xf97316,
+        transparent: true,
+        opacity: 0.48,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      })
+    );
+    const warnFillDisc = new THREE.Mesh(trapWarnDiscGeo, warnFillMat);
+    warnFillDisc.rotation.x = -Math.PI / 2;
+    warnFillDisc.position.y = 0.08;
+    warnFillDisc.scale.setScalar(0.05);
+    warnFillDisc.visible = false;
+    tGroup.add(warnFillDisc);
+
+    const flameGroup = new THREE.Group();
+    flameGroup.visible = false;
+
+    const flamePillarMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xf97316,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const flamePillar = new THREE.Mesh(trapPillarGeo, flamePillarMat);
+    flamePillar.scale.set(tp.radius * 0.62, 1, tp.radius * 0.62);
+    flameGroup.add(flamePillar);
+
+    const flameCoreMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const flameCore = new THREE.Mesh(trapCoreGeo, flameCoreMat);
+    flameCore.scale.set(tp.radius * 0.56, 1, tp.radius * 0.56);
+    flameGroup.add(flameCore);
+
+    const tonguesGroup = new THREE.Group();
+    const tongueMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xef4444,
+        transparent: true,
+        opacity: 0.76,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    for (let t = 0; t < 4; t++) {
+      const ang = (t / 4) * Math.PI * 2;
+      const tongue = new THREE.Mesh(trapTongueGeo, tongueMat);
+      tongue.position.set(Math.cos(ang) * (tp.radius * 0.45), 0.04, Math.sin(ang) * (tp.radius * 0.45));
+      tongue.rotation.z = -Math.cos(ang) * 0.22;
+      tongue.rotation.x = Math.sin(ang) * 0.22;
+      tonguesGroup.add(tongue);
+    }
+    flameGroup.add(tonguesGroup);
+    tGroup.add(flameGroup);
+
+    addToScene(tGroup);
+    fireTraps.push({
+      group: tGroup,
+      grateMat,
+      warnOuterRing,
+      warnOuterMat,
+      warnBaseDisc,
+      warnBaseMat,
+      warnFillDisc,
+      warnFillMat,
+      flameGroup,
+      flamePillar,
+      flamePillarMat,
+      flameCore,
+      flameCoreMat,
+      tonguesGroup,
+      tongueMat,
+      x: tp.x,
+      y: tp.y,
+      z: tp.z,
+      radius: tp.radius,
+      cycleTime: tp.phaseOffset % FIRE_TRAP_CYCLE,
+      state: 'cooldown',
     });
   }
 
@@ -1829,6 +2382,123 @@ export function createWorld(
         magnetized: false,
         pullSpeed: 6.2,
       });
+    }
+  }
+
+  function spawnStoneCoverEffects(
+    px: number,
+    py: number,
+    pz: number,
+    fullShatter: boolean
+  ): void {
+    if (fullShatter) {
+      const outerGeo = new THREE.RingGeometry(0.7, 1.15, 32);
+      const outerMat = new THREE.MeshBasicMaterial({
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
+      const outerMesh = new THREE.Mesh(outerGeo, outerMat);
+      outerMesh.rotation.x = -Math.PI / 2;
+      outerMesh.position.set(px, py + 0.06, pz);
+      scene.add(outerMesh);
+
+      const innerGeo = new THREE.RingGeometry(0.35, 0.72, 24);
+      const innerMat = new THREE.MeshBasicMaterial({
+        color: 0xe2e8f0,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      });
+      const innerMesh = new THREE.Mesh(innerGeo, innerMat);
+      innerMesh.rotation.x = -Math.PI / 2;
+      innerMesh.position.set(px, py + 0.08, pz);
+      scene.add(innerMesh);
+
+      crystalShockwaves.push({
+        outerMesh,
+        outerGeo,
+        outerMat,
+        innerMesh,
+        innerGeo,
+        innerMat,
+        life: 0.38,
+        maxLife: 0.38,
+      });
+    }
+
+    const chunkCount = fullShatter ? 14 : 6;
+    const rubbleGeo = new THREE.DodecahedronGeometry(fullShatter ? 0.24 : 0.14, 0);
+    const rubbleMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      emissive: 0xf59e0b,
+      emissiveIntensity: fullShatter ? 0.65 : 0.45,
+      roughness: 0.78,
+      metalness: 0.18,
+      transparent: true,
+      opacity: 0.96,
+    });
+    const shards: CrystalDebrisBurst['shards'] = [];
+    for (let i = 0; i < chunkCount; i++) {
+      const mesh = new THREE.Mesh(rubbleGeo, rubbleMat);
+      const ang = (i / chunkCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
+      const spd = (fullShatter ? 3.8 : 2.4) + Math.random() * (fullShatter ? 4.2 : 2.2);
+      const baseScale = (fullShatter ? 0.72 : 0.55) + Math.random() * 0.65;
+      mesh.position.set(
+        px + Math.cos(ang) * 0.42,
+        py + 0.45 + Math.random() * 1.15,
+        pz + Math.sin(ang) * 0.42
+      );
+      mesh.scale.setScalar(baseScale);
+      scene.add(mesh);
+      shards.push({
+        mesh,
+        vx: Math.cos(ang) * spd,
+        vy: (fullShatter ? 3.6 : 2.4) + Math.random() * 3.4,
+        vz: Math.sin(ang) * spd,
+        rotX: (Math.random() - 0.5) * 14,
+        rotY: (Math.random() - 0.5) * 14,
+        baseScale,
+      });
+    }
+    crystalDebrisBursts.push({
+      shards,
+      geo: rubbleGeo,
+      mat: rubbleMat,
+      life: fullShatter ? 0.62 : 0.36,
+      maxLife: fullShatter ? 0.62 : 0.36,
+    });
+
+    if (fullShatter) {
+      for (let i = 0; i < 2; i++) {
+        const ang = (i / 2) * Math.PI * 2 + Math.random() * 0.8;
+        const outSpeed = 2.2 + Math.random() * 1.4;
+        const sMesh = new THREE.Mesh(collectibleShardGeo, collectibleShardMat);
+        sMesh.position.set(px, py + 0.85, pz);
+        sMesh.scale.set(0.85, 1.25, 0.85);
+        scene.add(sMesh);
+        crystalShards.push({
+          mesh: sMesh,
+          vx: Math.cos(ang) * outSpeed,
+          vy: 3.6 + Math.random() * 1.4,
+          vz: Math.sin(ang) * outSpeed,
+          phase: Math.random() * Math.PI * 2,
+          grounded: false,
+          magnetized: false,
+          pullSpeed: 6.2,
+        });
+      }
     }
   }
 
@@ -1956,18 +2626,54 @@ export function createWorld(
       position.z = bestZ;
     }
 
-    // 2. 障礙物圓柱碰撞推擠（石柱、鳥居柱腳、據點方尖碑、火盆）
+    // 2. 障礙物圓柱與殘牆碰撞推擠（石柱、殘牆、鳥居柱腳、據點方尖碑、火盆）
     for (let i = 0; i < internalObstacles.length; i++) {
       const ob = internalObstacles[i];
       if (Math.abs(position.y - ob.y) > 3.8) continue;
-      const dx = position.x - ob.x;
-      const dz = position.z - ob.z;
-      const dist = Math.hypot(dx, dz);
-      const minDist = ob.radius + radius;
-      if (dist < minDist && dist > 0.0001) {
-        const push = (minDist - dist) / dist;
-        position.x += dx * push;
-        position.z += dz * push;
+
+      if (ob.halfWidth !== undefined && ob.halfDepth !== undefined) {
+        const yaw = ob.yaw ?? 0;
+        const cos = Math.cos(yaw);
+        const sin = Math.sin(yaw);
+        const dx = position.x - ob.x;
+        const dz = position.z - ob.z;
+        const lx = dx * cos - dz * sin;
+        const lz = dx * sin + dz * cos;
+
+        const cx = Math.max(-ob.halfWidth, Math.min(ob.halfWidth, lx));
+        const cz = Math.max(-ob.halfDepth, Math.min(ob.halfDepth, lz));
+        const ex = lx - cx;
+        const ez = lz - cz;
+        const dist = Math.hypot(ex, ez);
+
+        if (dist < radius) {
+          let pushedX = lx;
+          let pushedZ = lz;
+          if (dist > 0.0001) {
+            pushedX = cx + (ex / dist) * radius;
+            pushedZ = cz + (ez / dist) * radius;
+          } else {
+            const overlapX = ob.halfWidth + radius - Math.abs(lx);
+            const overlapZ = ob.halfDepth + radius - Math.abs(lz);
+            if (overlapX < overlapZ) {
+              pushedX = (lx >= 0 ? 1 : -1) * (ob.halfWidth + radius);
+            } else {
+              pushedZ = (lz >= 0 ? 1 : -1) * (ob.halfDepth + radius);
+            }
+          }
+          position.x = ob.x + pushedX * cos + pushedZ * sin;
+          position.z = ob.z - pushedX * sin + pushedZ * cos;
+        }
+      } else {
+        const dx = position.x - ob.x;
+        const dz = position.z - ob.z;
+        const dist = Math.hypot(dx, dz);
+        const minDist = ob.radius + radius;
+        if (dist < minDist && dist > 0.0001) {
+          const push = (minDist - dist) / dist;
+          position.x += dx * push;
+          position.z += dz * push;
+        }
       }
     }
   }
@@ -1976,11 +2682,15 @@ export function createWorld(
     delta: number,
     elapsed: number,
     playerPos: THREE.Vector3,
-    hitboxes: readonly SwordHitbox[]
+    hitboxes: readonly SwordHitbox[],
+    playerInvulnerable = false
   ): WorldCombatResult {
     const dt = Math.min(Math.max(delta, 0), 0.05);
     const crystalExplosionHitboxes: SwordHitbox[] = [];
     let pillarsDestroyedCount = 0;
+    let trapDamaged = 0;
+    let trapSourcePos: THREE.Vector3 | null = null;
+    let trapKnockbackSpeed = 0;
 
     // 1. 更新可破壞黑蝕水晶柱受擊判定、白閃震動與碎裂爆發
     for (let i = 0; i < crystalPillars.length; i++) {
@@ -2092,6 +2802,153 @@ export function createWorld(
 
       cp.haloRing.rotation.z = elapsed * 0.55 + i;
       cp.haloMat.opacity = 0.44 + Math.sin(elapsed * 2.6 + i) * 0.12;
+    }
+
+    // 1.5 更新可破壞「神殿石柱與低矮殘牆」受擊判定、閃白／微晃／裂痕提示與碎裂釋放空間
+    for (let i = 0; i < destructibleCovers.length; i++) {
+      const cov = destructibleCovers[i];
+      if (cov.destroyed) continue;
+
+      const cos = Math.cos(cov.yaw);
+      const sin = Math.sin(cov.yaw);
+
+      for (let h = 0; h < hitboxes.length; h++) {
+        const hb = hitboxes[h];
+        if (!hb.active || cov.hitAttackIds.has(hb.attackId)) continue;
+
+        const sameTier =
+          Math.abs(hb.origin.y - cov.y) < 3.6 || Math.abs(hb.bladeTip.y - cov.y) < 3.6;
+        if (!sameTier) continue;
+
+        let isHit = false;
+        if (cov.halfWidth !== undefined && cov.halfDepth !== undefined) {
+          const hw = cov.halfWidth;
+          const hd = cov.halfDepth;
+          const ox = hb.origin.x - cov.x;
+          const oz = hb.origin.z - cov.z;
+          const lox = ox * cos - oz * sin;
+          const loz = ox * sin + oz * cos;
+          const originBoxDist = Math.hypot(
+            Math.max(0, Math.abs(lox) - hw),
+            Math.max(0, Math.abs(loz) - hd)
+          );
+          const dx = cov.x - hb.origin.x;
+          const dz = cov.z - hb.origin.z;
+          const cDist = Math.hypot(dx, dz);
+          const dot = cDist > 0.01 ? (dx * hb.forward.x + dz * hb.forward.z) / cDist : 1;
+          const hitByArc =
+            hb.reach > 0 && originBoxDist < hb.reach + 0.35 && (hb.isRadial ? true : dot > -0.3);
+
+          const ax = hb.bladeBase.x - cov.x;
+          const az = hb.bladeBase.z - cov.z;
+          const bx = hb.bladeTip.x - cov.x;
+          const bz = hb.bladeTip.z - cov.z;
+          const lax = ax * cos - az * sin;
+          const laz = ax * sin + az * cos;
+          const lbx = bx * cos - bz * sin;
+          const lbz = bx * sin + bz * cos;
+          let minBladeBoxDist = Infinity;
+          for (let s = 0; s <= 2; s++) {
+            const t = s * 0.5;
+            const sx = lax + (lbx - lax) * t;
+            const sz = laz + (lbz - laz) * t;
+            const dBox = Math.hypot(
+              Math.max(0, Math.abs(sx) - hw),
+              Math.max(0, Math.abs(sz) - hd)
+            );
+            if (dBox < minBladeBoxDist) minBladeBoxDist = dBox;
+          }
+          const hitByBlade = minBladeBoxDist < hb.radius + 0.38;
+          isHit = hitByArc || hitByBlade;
+        } else {
+          const dx = cov.x - hb.origin.x;
+          const dz = cov.z - hb.origin.z;
+          const dist = Math.hypot(dx, dz);
+          const bladeDist = distanceToSegmentXZ(
+            cov.x,
+            cov.z,
+            hb.bladeBase.x,
+            hb.bladeBase.z,
+            hb.bladeTip.x,
+            hb.bladeTip.z
+          );
+          const dot = dist > 0.01 ? (dx * hb.forward.x + dz * hb.forward.z) / dist : 1;
+          const hitByArc =
+            hb.reach > 0 &&
+            dist < hb.reach + cov.radius * 0.72 &&
+            (hb.isRadial ? true : dot > -0.25);
+          const hitByBlade = bladeDist < hb.radius + cov.radius + 0.35;
+          isHit = hitByArc || hitByBlade;
+        }
+
+        if (isHit) {
+          cov.hitAttackIds.add(hb.attackId);
+          if (cov.hitAttackIds.size > 48) {
+            const oldest = cov.hitAttackIds.values().next().value;
+            if (oldest !== undefined) cov.hitAttackIds.delete(oldest);
+          }
+
+          hb.onHit?.(cov.x, cov.z);
+          const hitPoints = hb.isHeavyOrUlt || hb.comboStep >= 3 || hb.damage >= 110 ? 3 : 1;
+          cov.hitsTaken += hitPoints;
+          cov.flashTimer = 0.12;
+          cov.shakeTimer = 0.22;
+
+          if (cov.hitsTaken >= cov.maxHits) {
+            cov.destroyed = true;
+            pillarsDestroyedCount += 1;
+
+            scene.remove(cov.group);
+            cov.stoneMat.dispose();
+            cov.trimMat.dispose();
+            cov.crackMat.dispose();
+            const intIdx = internalObstacles.indexOf(cov.obstacleInternal);
+            if (intIdx >= 0) internalObstacles.splice(intIdx, 1);
+            const pubIdx = publicObstacles.indexOf(cov.obstaclePublic);
+            if (pubIdx >= 0) publicObstacles.splice(pubIdx, 1);
+
+            soundManager.playCrystalShatter();
+            spawnStoneCoverEffects(cov.x, cov.y, cov.z, true);
+            break;
+          } else {
+            cov.crackGroup.visible = true;
+            soundManager.playHit();
+            spawnStoneCoverEffects(cov.x, cov.y + 0.4, cov.z, false);
+          }
+        }
+      }
+
+      if (cov.destroyed) continue;
+
+      if (cov.flashTimer > 0) {
+        cov.flashTimer = Math.max(0, cov.flashTimer - dt);
+        cov.stoneMat.emissive.setHex(0xffffff);
+        cov.stoneMat.emissiveIntensity = 1.85;
+        cov.trimMat.emissive.setHex(0xffffff);
+        cov.trimMat.emissiveIntensity = 1.65;
+      } else {
+        cov.stoneMat.emissive.setHex(0x000000);
+        cov.stoneMat.emissiveIntensity = 0;
+        cov.trimMat.emissive.setHex(0x451a03);
+        cov.trimMat.emissiveIntensity = 0.32;
+      }
+
+      if (cov.hitsTaken > 0) {
+        const dmgRatio = Math.min(1, cov.hitsTaken / cov.maxHits);
+        cov.crackMat.opacity = 0.45 + dmgRatio * 0.45 + Math.sin(elapsed * 7.5 + i) * 0.08;
+      }
+
+      if (cov.shakeTimer > 0) {
+        cov.shakeTimer = Math.max(0, cov.shakeTimer - dt);
+        const amp = (cov.shakeTimer / 0.22) * 0.075;
+        cov.visualPivot.position.set(
+          (Math.random() - 0.5) * 2 * amp,
+          0,
+          (Math.random() - 0.5) * 2 * amp
+        );
+      } else {
+        cov.visualPivot.position.set(0, 0, 0);
+      }
     }
 
     // 2. 更新紫金衝擊波並於結束時移除與釋放資源
@@ -2228,11 +3085,88 @@ export function createWorld(
       rc.group.scale.set(scalePulse, 1, scalePulse);
     }
 
+    // 6. 更新「週期噴火陷阱」冷卻、地面紅圈蓄力預警、烈焰噴發與傷害判定
+    for (let i = 0; i < fireTraps.length; i++) {
+      const ft = fireTraps[i];
+      ft.cycleTime = (ft.cycleTime + dt) % FIRE_TRAP_CYCLE;
+      const prevState = ft.state;
+
+      if (ft.cycleTime < FIRE_TRAP_COOLDOWN) {
+        ft.state = 'cooldown';
+        ft.warnOuterRing.visible = false;
+        ft.warnBaseDisc.visible = false;
+        ft.warnFillDisc.visible = false;
+        ft.flameGroup.visible = false;
+        ft.grateMat.emissive.setHex(0x9a3412);
+        ft.grateMat.emissiveIntensity = 0.35 + Math.sin(elapsed * 2.5 + i) * 0.14;
+      } else if (ft.cycleTime < FIRE_TRAP_COOLDOWN + FIRE_TRAP_WARNING) {
+        ft.state = 'warning';
+        const p = (ft.cycleTime - FIRE_TRAP_COOLDOWN) / FIRE_TRAP_WARNING;
+        ft.warnOuterRing.visible = true;
+        ft.warnBaseDisc.visible = true;
+        ft.warnFillDisc.visible = true;
+        ft.flameGroup.visible = false;
+
+        ft.warnOuterMat.opacity = 0.72 + Math.sin(p * Math.PI * 8) * 0.2;
+        ft.warnBaseMat.opacity = 0.18 + p * 0.12;
+        ft.warnFillDisc.scale.setScalar(Math.max(0.05, p * ft.radius));
+        ft.warnFillMat.opacity = 0.32 + p * 0.34;
+        ft.grateMat.emissive.setHex(0xf97316);
+        ft.grateMat.emissiveIntensity = 1.6 + p * 3.4;
+      } else {
+        ft.state = 'erupting';
+        const ep = (ft.cycleTime - FIRE_TRAP_COOLDOWN - FIRE_TRAP_WARNING) / FIRE_TRAP_ERUPT;
+        if (prevState !== 'erupting') {
+          if (Math.hypot(playerPos.x - ft.x, playerPos.z - ft.z) < 24) {
+            soundManager.playFireCrack();
+          }
+        }
+
+        const riseScale = ep < 0.14 ? ep / 0.14 : ep > 0.82 ? Math.max(0.05, (1 - ep) / 0.18) : 1;
+        const flicker = 1 + Math.sin(elapsed * 26 + i * 2) * 0.12;
+        ft.warnOuterRing.visible = true;
+        ft.warnBaseDisc.visible = true;
+        ft.warnFillDisc.visible = true;
+        ft.warnFillDisc.scale.setScalar(ft.radius);
+        ft.warnFillMat.opacity = 0.56 * riseScale;
+        ft.warnOuterMat.opacity = 0.9 * riseScale;
+        ft.warnBaseMat.opacity = 0.28 * riseScale;
+
+        ft.flameGroup.visible = true;
+        ft.flamePillar.scale.set(ft.radius * 0.62, riseScale * flicker, ft.radius * 0.62);
+        ft.flameCore.scale.set(ft.radius * 0.56, riseScale * (flicker + 0.08), ft.radius * 0.56);
+        ft.flamePillar.rotation.y += dt * 4.8;
+        ft.flameCore.rotation.y -= dt * 6.5;
+        ft.tonguesGroup.rotation.y += dt * 5.6;
+        ft.tonguesGroup.scale.set(1, riseScale * flicker, 1);
+
+        ft.flamePillarMat.opacity = 0.72 * riseScale;
+        ft.flameCoreMat.opacity = 0.9 * riseScale;
+        ft.tongueMat.opacity = 0.78 * riseScale;
+        ft.grateMat.emissive.setHex(0xfef08a);
+        ft.grateMat.emissiveIntensity = 4.6 * riseScale;
+
+        if (
+          ep < 0.88 &&
+          !playerInvulnerable &&
+          Math.hypot(playerPos.x - ft.x, playerPos.z - ft.z) <= ft.radius &&
+          Math.abs(playerPos.y - ft.y) < 2.2
+        ) {
+          trapDamaged = Math.max(trapDamaged, Math.round(16 * Math.sqrt(mapConfig.enemyHpMultiplier)));
+          trapSourcePos = new THREE.Vector3(ft.x, ft.y, ft.z);
+          trapKnockbackSpeed = 12.5;
+        }
+      }
+    }
+
     return {
       collectedShards,
       inMoonlightResonance,
       crystalExplosionHitboxes,
       pillarsDestroyedCount,
+      trapDamaged,
+      trapSourcePos,
+      trapKnockbackSpeed,
     };
   }
 
@@ -2246,6 +3180,17 @@ export function createWorld(
       }
     }
     crystalPillars.length = 0;
+
+    for (let i = 0; i < destructibleCovers.length; i++) {
+      const cov = destructibleCovers[i];
+      if (!cov.destroyed) {
+        scene.remove(cov.group);
+        cov.stoneMat.dispose();
+        cov.trimMat.dispose();
+        cov.crackMat.dispose();
+      }
+    }
+    destructibleCovers.length = 0;
 
     for (let i = 0; i < crystalShockwaves.length; i++) {
       const sw = crystalShockwaves[i];
@@ -2273,6 +3218,7 @@ export function createWorld(
     }
     crystalShards.length = 0;
     resonanceCircles.length = 0;
+    fireTraps.length = 0;
 
     for (let i = 0; i < sceneObjects.length; i++) {
       scene.remove(sceneObjects[i]);

@@ -17,7 +17,7 @@ export interface SaveData {
   equippedWeapon: WeaponId;
   /** 生命祝福等級（0~10 級，每級 +20 最大生命值） */
   hpLevel: number;
-  /** 五把武器各自的鍛造強化等級（0~10 級，每級 +15% 傷害倍率） */
+  /** 六把武器各自的鍛造強化等級（0~10 級，每級 +15% 傷害倍率） */
   weaponLevels: Record<WeaponId, number>;
 }
 
@@ -47,6 +47,7 @@ const DEFAULT_WEAPON_LEVELS: Record<WeaponId, number> = {
   moon_staff: 0,
   blood_scythe: 0,
   starlight_bow: 0,
+  katana: 0,
 };
 
 const DEFAULT_SAVE_DATA: SaveData = {
@@ -54,7 +55,7 @@ const DEFAULT_SAVE_DATA: SaveData = {
   unlockedSkins: ['moonlight_knight'],
   equippedSkin: 'moonlight_knight',
   unlockedMaps: ['moonlight_ruins'],
-  unlockedWeapons: ['greatsword', 'twinblades'],
+  unlockedWeapons: ['greatsword', 'twinblades', 'katana'],
   equippedWeapon: 'greatsword',
   hpLevel: 0,
   weaponLevels: { ...DEFAULT_WEAPON_LEVELS },
@@ -145,7 +146,7 @@ function normalizeSaveData(raw: unknown): SaveData {
   }
   const unlockedMaps = Array.from(unlockedMapSet);
 
-  const unlockedWeaponSet = new Set<WeaponId>(['greatsword', 'twinblades']);
+  const unlockedWeaponSet = new Set<WeaponId>(['greatsword', 'twinblades', 'katana']);
   if (Array.isArray(record.unlockedWeapons)) {
     for (const item of record.unlockedWeapons) {
       if (isValidWeaponId(item)) {
