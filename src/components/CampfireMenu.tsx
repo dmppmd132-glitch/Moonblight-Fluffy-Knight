@@ -116,7 +116,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
   const canAffordHp = !isHpMaxed && saveData.shards >= hpUpgradeCost;
 
   return (
-    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between px-4 py-4 sm:px-8 sm:py-6 pt-[max(1rem,env(safe-area-inset-top))] pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] select-none">
+    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] sm:pt-[max(1rem,env(safe-area-inset-top))] sm:pr-[max(1.25rem,env(safe-area-inset-right))] sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:pl-[max(1.25rem,env(safe-area-inset-left))] select-none">
       {/* 頂部資訊列：左上標題 + 右上碎片與音效開關 */}
       <header className="flex items-start justify-between gap-4">
         {mode !== 'wardrobe' ? (
@@ -161,12 +161,12 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
       {mode === 'menu' && (
         <nav
           aria-label="篝火主選單"
-          className="pointer-events-auto fixed left-[max(1.25rem,env(safe-area-inset-left))] bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex flex-col gap-2 w-[224px]"
+          className="pointer-events-auto fixed left-[max(1.25rem,env(safe-area-inset-left))] bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex flex-col gap-2.5 w-[224px]"
         >
           <button
             type="button"
             onClick={() => onChangeMode('map_select')}
-            className="group w-full px-4 py-2.5 rounded-xl border border-[#cfa95a]/45 bg-slate-950/84 text-left hover:border-[#e7c87d]/85 hover:bg-slate-900/90 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.55)] cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+            className="group w-full px-4 py-3 rounded-xl border border-[#cfa95a]/45 bg-slate-950/84 text-left hover:border-[#e7c87d]/85 hover:bg-slate-900/90 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.55)] cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold tracking-wide text-amber-100 group-hover:text-white whitespace-nowrap">
@@ -184,40 +184,10 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
           <button
             type="button"
             onClick={() => {
-              setWardrobeTab('weapons');
-              onChangeMode('wardrobe');
-            }}
-            style={{ borderColor: `${equippedWeaponAccent}66` }}
-            className="group w-full px-4 py-2 rounded-xl border bg-slate-950/84 text-left hover:bg-slate-900/90 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.45)] cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2 min-w-0 text-xs sm:text-sm font-semibold tracking-wide text-slate-100">
-                <span
-                  className="inline-block w-2 h-2 rounded-full shrink-0"
-                  style={{
-                    backgroundColor: equippedWeaponAccent,
-                    boxShadow: `0 0 8px ${equippedWeaponAccent}`,
-                  }}
-                  aria-hidden="true"
-                />
-                <span className="truncate">武器 · {equippedWeaponConfig.name}</span>
-              </span>
-              <span
-                aria-hidden="true"
-                className="text-slate-400 group-hover:translate-x-0.5 transition-transform duration-200 text-xs shrink-0"
-              >
-                切換 →
-              </span>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
               setWardrobeTab('all');
               onChangeMode('wardrobe');
             }}
-            className="group w-full px-4 py-2 rounded-xl border border-slate-400/25 bg-slate-950/82 text-left hover:border-sky-400/60 hover:bg-slate-900/90 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.45)] cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            className="group w-full px-4 py-3 rounded-xl border border-slate-400/25 bg-slate-950/82 text-left hover:border-sky-400/60 hover:bg-slate-900/90 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.45)] cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold tracking-wide text-slate-100 group-hover:text-sky-100 whitespace-nowrap">
@@ -235,7 +205,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
           <button
             type="button"
             onClick={() => onChangeMode('forge')}
-            className="group w-full px-4 py-2 rounded-xl border border-amber-400/35 bg-slate-950/82 text-left hover:border-amber-300/75 hover:bg-slate-900/90 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.45)] cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+            className="group w-full px-4 py-3 rounded-xl border border-amber-400/35 bg-slate-950/82 text-left hover:border-amber-300/75 hover:bg-slate-900/90 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.45)] cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold tracking-wide text-amber-100 group-hover:text-amber-50 whitespace-nowrap">
@@ -256,7 +226,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
       {mode === 'wardrobe' && (
         <aside
           aria-label="騎士衣櫃面板"
-          className="pointer-events-auto fixed top-[max(3.5rem,calc(env(safe-area-inset-top)+3.25rem))] bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-[max(0.75rem,env(safe-area-inset-right))] z-20 w-[310px] sm:w-[332px] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl border border-slate-400/25 bg-slate-950/88 shadow-[0_20px_50px_rgba(0,0,0,0.7)] flex flex-col transition-all duration-300"
+          className="pointer-events-auto fixed top-[max(4rem,calc(env(safe-area-inset-top)+3.75rem))] bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-[max(0.75rem,env(safe-area-inset-right))] z-20 w-[310px] sm:w-[332px] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl border border-slate-400/25 bg-slate-950/88 shadow-[0_20px_50px_rgba(0,0,0,0.7)] flex flex-col transition-all duration-300"
         >
           {/* 頂部固定標題列 */}
           <div className="shrink-0 px-3.5 py-2 border-b border-[#cfa95a]/25 bg-slate-950/95 flex flex-col gap-2">
@@ -459,7 +429,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
                             {isKatana ? (
                               <span
                                 className="inline-flex items-center justify-center w-4 h-4 rounded border shrink-0"
@@ -490,7 +460,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                                 aria-hidden="true"
                               />
                             )}
-                            <span className="text-xs sm:text-sm font-semibold text-slate-100 truncate">
+                            <span className="text-xs sm:text-sm font-semibold text-slate-100 whitespace-nowrap">
                               {weapon.name}
                             </span>
                             <span
@@ -548,11 +518,11 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                 aria-label="當前武器專屬出招表"
                 className="mt-1 rounded-xl border border-[#cfa95a]/55 bg-slate-900/80 p-2.5 shadow-[0_0_20px_rgba(207,169,90,0.12)] flex flex-col gap-2"
               >
-                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#cfa95a]/25">
-                  <h3 className="text-xs font-bold tracking-wide text-[#f3d999] truncate">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 pb-1.5 border-b border-[#cfa95a]/25">
+                  <h3 className="text-xs font-bold tracking-wide text-[#f3d999] whitespace-nowrap">
                     📜 出招秘笈：{equippedWeaponConfig.name}
                   </h3>
-                  <span className="shrink-0 text-[10px] font-medium text-amber-200/75">
+                  <span className="shrink-0 text-[10px] font-medium text-amber-200/75 whitespace-nowrap">
                     {equippedWeaponConfig.styleTag}
                   </span>
                 </div>
@@ -597,7 +567,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
       {mode === 'forge' && (
         <aside
           aria-label="月光鍛造台面板"
-          className="pointer-events-auto fixed right-[max(0.75rem,env(safe-area-inset-right))] top-[max(3.5rem,calc(env(safe-area-inset-top)+3.25rem))] bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-20 w-[308px] sm:w-[320px] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl border border-[#cfa95a]/45 bg-slate-950/88 shadow-[0_20px_50px_rgba(0,0,0,0.72)] flex flex-col transition-all duration-300"
+          className="pointer-events-auto fixed right-[max(0.75rem,env(safe-area-inset-right))] top-[max(4rem,calc(env(safe-area-inset-top)+3.75rem))] bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-20 w-[308px] sm:w-[320px] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl border border-[#cfa95a]/45 bg-slate-950/88 shadow-[0_20px_50px_rgba(0,0,0,0.72)] flex flex-col transition-all duration-300"
         >
           {/* 頂部固定標題列 */}
           <div className="shrink-0 px-3.5 py-2.5 border-b border-[#cfa95a]/25 bg-slate-950/95 flex items-center justify-between gap-2">
@@ -687,7 +657,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                   }`}
                 >
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
                       <span
                         className="inline-block w-2 h-2 rounded-full shrink-0"
                         style={{
@@ -696,7 +666,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                         }}
                         aria-hidden="true"
                       />
-                      <span className="text-xs sm:text-sm font-semibold text-slate-100 truncate">
+                      <span className="text-xs sm:text-sm font-semibold text-slate-100 whitespace-nowrap">
                         {weapon.name}
                       </span>
                       <span
@@ -724,7 +694,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                       type="button"
                       disabled={!canAfford}
                       onClick={() => onUpgradeWeapon?.(weapon.id)}
-                      className={`shrink-0 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold tabular-nums whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                      className={`shrink-0 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold tabular-nums whitespace-nowrap touch-manipulation transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                         canAfford
                           ? 'border-sky-400/70 bg-sky-500/20 text-sky-100 hover:bg-sky-500/35 active:scale-95 cursor-pointer'
                           : 'border-slate-700 bg-slate-900/75 text-slate-500 cursor-not-allowed'
