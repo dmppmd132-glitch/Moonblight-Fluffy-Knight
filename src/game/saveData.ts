@@ -1,8 +1,19 @@
+import type { BossType } from './boss';
 import { MAP_CONFIGS, type MapId } from './maps';
-import { SKIN_CONFIGS, SKIN_ORDER, SKIN_PRICES, type SkinId } from './skinConfigs';
+import {
+  CLOAK_CONFIGS,
+  CLOAK_ORDER,
+  CLOAK_PRICES,
+  SKIN_CONFIGS,
+  SKIN_ORDER,
+  SKIN_PRICES,
+  type CloakId,
+  type CosmeticUnlockCondition,
+  type SkinId,
+} from './skinConfigs';
 import { WEAPON_CONFIGS, type WeaponId } from './weapons';
 
-export { SKIN_ORDER, SKIN_PRICES };
+export { CLOAK_CONFIGS, CLOAK_ORDER, CLOAK_PRICES, SKIN_ORDER, SKIN_PRICES };
 
 export interface SaveData {
   /** 微光碎片數量 */
@@ -11,8 +22,20 @@ export interface SaveData {
   unlockedSkins: SkinId[];
   /** 目前穿戴造型 */
   equippedSkin: SkinId;
+  /** 已解鎖短版肩披風列表 */
+  unlockedCloaks: CloakId[];
+  /** 目前裝備的披風款式 */
+  equippedCloak: CloakId;
   /** 已解鎖地圖列表 */
   unlockedMaps: MapId[];
+  /** 已通關關卡列表（供外觀與成就解鎖檢查） */
+  clearedMaps: MapId[];
+  /** 已擊敗首領類型列表（供蒼白聖女等首領解鎖條件檢查） */
+  defeatedBosses: BossType[];
+  /** 歷史最高連擊數 */
+  bestCombo: number;
+  /** 累計獲得微光碎片總數 */
+  totalShardsCollected: number;
   /** 已解鎖武器列表 */
   unlockedWeapons: WeaponId[];
   /** 目前裝備武器 */
@@ -21,6 +44,22 @@ export interface SaveData {
   hpLevel: number;
   /** 六把武器各自的鍛造強化等級（0~10 級，每級 +15% 傷害倍率） */
   weaponLevels: Record<WeaponId, number>;
+}
+
+export interface BattleProgressInput {
+  mapId: MapId;
+  victory: boolean;
+  /** 是否實際擊破本關守關首領（避免半途撤退誤觸發通關解鎖） */
+  stageCleared?: boolean;
+  bossDefeated?: BossType | null;
+  maxCombo?: number;
+  shardsEarned?: number;
+}
+
+export interface CosmeticUnlockResult {
+  data: SaveData;
+  newlyUnlockedSkins: SkinId[];
+  newlyUnlockedCloaks: CloakId[];
 }
 
 export const MAX_UPGRADE_LEVEL = 10;
@@ -40,23 +79,64 @@ const DEFAULT_SAVE_DATA: SaveData = {
   shards: 0,
   unlockedSkins: ['moonlight_knight'],
   equippedSkin: 'moonlight_knight',
+  unlockedCloaks: ['moonlight_short_cape'],
+  equippedCloak: 'moonlight_short_cape',
   unlockedMaps: ['moonlight_ruins'],
+  clearedMaps: [],
+  defeatedBosses: [],
+  bestCombo: 0,
+  totalShardsCollected: 0,
   unlockedWeapons: ['greatsword', 'twinblades', 'katana'],
   equippedWeapon: 'greatsword',
   hpLevel: 0,
   weaponLevels: { ...DEFAULT_WEAPON_LEVELS },
 };
 
+const VALID_BOSS_TYPES: ReadonlySet<string> = new Set<BossType>([
+  'direwolf',
+  'executioner',
+  'warden',
+]);
+
 function isValidSkinId(value: unknown): value is SkinId {
   return typeof value === 'string' && value in SKIN_CONFIGS;
+}
+
+function isValidCloakId(value: unknown): value is CloakId {
+  return typeof value === 'string' && value in CLOAK_CONFIGS;
 }
 
 function isValidMapId(value: unknown): value is MapId {
   return typeof value === 'string' && value in MAP_CONFIGS;
 }
 
+function isValidBossType(value: unknown): value is BossType {
+  return typeof value === 'string' && VALID_BOSS_TYPES.has(value);
+}
+
 function isValidWeaponId(value: unknown): value is WeaponId {
   return typeof value === 'string' && value in WEAPON_CONFIGS;
+}
+
+export function isCosmeticConditionMet(
+  condition: CosmeticUnlockCondition,
+  data: Pick<SaveData, 'clearedMaps' | 'defeatedBosses' | 'bestCombo' | 'totalShardsCollected'>
+): boolean {
+  switch (condition.kind) {
+    case 'default':
+      return true;
+    case 'combo':
+      return data.bestCombo >= condition.minCombo;
+    case 'shards_collected':
+      return data.totalShardsCollected >= condition.totalShards;
+    case 'clear_map':
+      return data.clearedMaps.includes(condition.mapId);
+    case 'defeat_boss':
+      return (
+        data.defeatedBosses.includes(condition.bossType) ||
+        data.clearedMaps.includes(condition.mapId)
+      );
+  }
 }
 
 function normalizeUpgradeLevel(value: unknown): number {
@@ -87,7 +167,13 @@ function cloneSaveData(data: SaveData): SaveData {
     shards: data.shards,
     unlockedSkins: [...data.unlockedSkins],
     equippedSkin: data.equippedSkin,
+    unlockedCloaks: [...data.unlockedCloaks],
+    equippedCloak: data.equippedCloak,
     unlockedMaps: [...data.unlockedMaps],
+    clearedMaps: [...data.clearedMaps],
+    defeatedBosses: [...data.defeatedBosses],
+    bestCombo: data.bestCombo,
+    totalShardsCollected: data.totalShardsCollected,
     unlockedWeapons: [...data.unlockedWeapons],
     equippedWeapon: data.equippedWeapon,
     hpLevel: data.hpLevel,
@@ -122,6 +208,21 @@ function normalizeSaveData(raw: unknown): SaveData {
       ? record.equippedSkin
       : 'moonlight_knight';
 
+  const unlockedCloakSet = new Set<CloakId>(['moonlight_short_cape']);
+  if (Array.isArray(record.unlockedCloaks)) {
+    for (const item of record.unlockedCloaks) {
+      if (isValidCloakId(item)) {
+        unlockedCloakSet.add(item);
+      }
+    }
+  }
+  const unlockedCloaks = Array.from(unlockedCloakSet);
+
+  const equippedCloak =
+    isValidCloakId(record.equippedCloak) && unlockedCloakSet.has(record.equippedCloak)
+      ? record.equippedCloak
+      : 'moonlight_short_cape';
+
   const unlockedMapSet = new Set<MapId>(['moonlight_ruins']);
   if (Array.isArray(record.unlockedMaps)) {
     for (const item of record.unlockedMaps) {
@@ -131,6 +232,36 @@ function normalizeSaveData(raw: unknown): SaveData {
     }
   }
   const unlockedMaps = Array.from(unlockedMapSet);
+
+  const clearedMapSet = new Set<MapId>();
+  if (Array.isArray(record.clearedMaps)) {
+    for (const item of record.clearedMaps) {
+      if (isValidMapId(item)) {
+        clearedMapSet.add(item);
+      }
+    }
+  }
+  const clearedMaps = Array.from(clearedMapSet);
+
+  const defeatedBossSet = new Set<BossType>();
+  if (Array.isArray(record.defeatedBosses)) {
+    for (const item of record.defeatedBosses) {
+      if (isValidBossType(item)) {
+        defeatedBossSet.add(item);
+      }
+    }
+  }
+  const defeatedBosses = Array.from(defeatedBossSet);
+
+  const bestCombo =
+    typeof record.bestCombo === 'number' && Number.isFinite(record.bestCombo)
+      ? Math.max(0, Math.floor(record.bestCombo))
+      : 0;
+
+  const totalShardsCollected =
+    typeof record.totalShardsCollected === 'number' && Number.isFinite(record.totalShardsCollected)
+      ? Math.max(shards, Math.floor(record.totalShardsCollected))
+      : shards;
 
   const unlockedWeaponSet = new Set<WeaponId>(['greatsword', 'twinblades', 'katana']);
   if (Array.isArray(record.unlockedWeapons)) {
@@ -161,7 +292,13 @@ function normalizeSaveData(raw: unknown): SaveData {
     shards,
     unlockedSkins,
     equippedSkin,
+    unlockedCloaks,
+    equippedCloak,
     unlockedMaps,
+    clearedMaps,
+    defeatedBosses,
+    bestCombo,
+    totalShardsCollected,
     unlockedWeapons,
     equippedWeapon,
     hpLevel,
@@ -208,9 +345,11 @@ class SaveManager {
     const next: SaveData = {
       ...current,
       shards: Math.max(0, current.shards + delta),
+      totalShardsCollected:
+        delta > 0 ? current.totalShardsCollected + delta : current.totalShardsCollected,
     };
-    this.persist(next);
-    return cloneSaveData(next);
+    const evaluated = this.evaluateAndUnlockCosmetics(next);
+    return evaluated.data;
   }
 
   public unlockAndEquipSkin(skinId: SkinId): { success: boolean; data: SaveData } {
@@ -219,9 +358,16 @@ class SaveManager {
     }
 
     const current = this.load();
-    if (current.unlockedSkins.includes(skinId)) {
+    if (
+      current.unlockedSkins.includes(skinId) ||
+      isCosmeticConditionMet(SKIN_CONFIGS[skinId].unlockCondition, current)
+    ) {
+      const unlockedSkins = current.unlockedSkins.includes(skinId)
+        ? current.unlockedSkins
+        : [...current.unlockedSkins, skinId];
       const updated: SaveData = {
         ...current,
+        unlockedSkins,
         equippedSkin: skinId,
       };
       this.persist(updated);
@@ -241,6 +387,114 @@ class SaveManager {
     };
     this.persist(updated);
     return { success: true, data: cloneSaveData(updated) };
+  }
+
+  public unlockAndEquipCloak(cloakId: CloakId): { success: boolean; data: SaveData } {
+    if (!isValidCloakId(cloakId)) {
+      return { success: false, data: this.load() };
+    }
+
+    const current = this.load();
+    if (
+      current.unlockedCloaks.includes(cloakId) ||
+      isCosmeticConditionMet(CLOAK_CONFIGS[cloakId].unlockCondition, current)
+    ) {
+      const unlockedCloaks = current.unlockedCloaks.includes(cloakId)
+        ? current.unlockedCloaks
+        : [...current.unlockedCloaks, cloakId];
+      const updated: SaveData = {
+        ...current,
+        unlockedCloaks,
+        equippedCloak: cloakId,
+      };
+      this.persist(updated);
+      return { success: true, data: cloneSaveData(updated) };
+    }
+
+    const price = CLOAK_PRICES[cloakId];
+    if (current.shards < price) {
+      return { success: false, data: cloneSaveData(current) };
+    }
+
+    const updated: SaveData = {
+      ...current,
+      shards: current.shards - price,
+      unlockedCloaks: [...current.unlockedCloaks, cloakId],
+      equippedCloak: cloakId,
+    };
+    this.persist(updated);
+    return { success: true, data: cloneSaveData(updated) };
+  }
+
+  public evaluateAndUnlockCosmetics(baseData?: SaveData): CosmeticUnlockResult {
+    const current = baseData ? cloneSaveData(baseData) : this.load();
+    const skinSet = new Set<SkinId>(current.unlockedSkins);
+    const cloakSet = new Set<CloakId>(current.unlockedCloaks);
+    const newlyUnlockedSkins: SkinId[] = [];
+    const newlyUnlockedCloaks: CloakId[] = [];
+
+    for (const skinId of SKIN_ORDER) {
+      if (!skinSet.has(skinId) && isCosmeticConditionMet(SKIN_CONFIGS[skinId].unlockCondition, current)) {
+        skinSet.add(skinId);
+        newlyUnlockedSkins.push(skinId);
+      }
+    }
+
+    for (const cloakId of CLOAK_ORDER) {
+      if (
+        !cloakSet.has(cloakId) &&
+        isCosmeticConditionMet(CLOAK_CONFIGS[cloakId].unlockCondition, current)
+      ) {
+        cloakSet.add(cloakId);
+        newlyUnlockedCloaks.push(cloakId);
+      }
+    }
+
+    const updated: SaveData = {
+      ...current,
+      unlockedSkins: Array.from(skinSet),
+      unlockedCloaks: Array.from(cloakSet),
+    };
+    this.persist(updated);
+
+    return {
+      data: cloneSaveData(updated),
+      newlyUnlockedSkins,
+      newlyUnlockedCloaks,
+    };
+  }
+
+  public recordBattleProgress(progress: BattleProgressInput): CosmeticUnlockResult {
+    const current = this.load();
+    const clearedSet = new Set<MapId>(current.clearedMaps);
+    const bossSet = new Set<BossType>(current.defeatedBosses);
+
+    const earnedShards =
+      typeof progress.shardsEarned === 'number' && Number.isFinite(progress.shardsEarned)
+        ? Math.max(0, Math.floor(progress.shardsEarned))
+        : 0;
+    const runCombo =
+      typeof progress.maxCombo === 'number' && Number.isFinite(progress.maxCombo)
+        ? Math.max(0, Math.floor(progress.maxCombo))
+        : 0;
+
+    if (progress.victory && progress.stageCleared && isValidMapId(progress.mapId)) {
+      clearedSet.add(progress.mapId);
+    }
+    if (progress.bossDefeated && isValidBossType(progress.bossDefeated)) {
+      bossSet.add(progress.bossDefeated);
+    }
+
+    const next: SaveData = {
+      ...current,
+      shards: Math.max(0, current.shards + earnedShards),
+      totalShardsCollected: current.totalShardsCollected + earnedShards,
+      bestCombo: Math.max(current.bestCombo, runCombo),
+      clearedMaps: Array.from(clearedSet),
+      defeatedBosses: Array.from(bossSet),
+    };
+
+    return this.evaluateAndUnlockCosmetics(next);
   }
 
   public unlockMap(mapId: MapId): { success: boolean; data: SaveData } {

@@ -11,7 +11,7 @@ import {
   createCampfireScene,
   type CampfireSceneController,
 } from './game/campfireScene';
-import { createBoss, type BossController } from './game/boss';
+import { createBoss, type BossController, type BossType } from './game/boss';
 import {
   createEnemyManager,
   type EnemyArchetype,
@@ -19,7 +19,14 @@ import {
   type EnemyManager,
 } from './game/enemies';
 import { MAP_CONFIGS, type MapId } from './game/maps';
-import { createPlayer, type PlayerController, type SkinId, type WeaponType } from './game/player';
+import {
+  createPlayer,
+  type CloakId,
+  type PlayerController,
+  type SkinId,
+  type WeaponType,
+} from './game/player';
+import { CLOAK_CONFIGS, SKIN_CONFIGS, resolveTrailColors } from './game/skinConfigs';
 import { WEAPON_CONFIGS } from './game/weapons';
 import { saveManager } from './game/saveData';
 import { soundManager } from './game/sound';
@@ -83,11 +90,8 @@ btnDismissUpdate.addEventListener('click', () => {
 });
 
 // =========================================================================
-// 2. 首次觸碰畫面自動解鎖 iOS Safari Web Audio
+// 2. Web Audio 解鎖與背景恢復已由 soundManager 統一防重複掛載管理
 // =========================================================================
-(['touchstart', 'pointerdown', 'keydown'] as const).forEach((evt) => {
-  window.addEventListener(evt, () => soundManager.unlock(), { once: true, passive: true });
-});
 
 // =========================================================================
 // 3. WebGL Renderer & Software WebGL Guard (iPhone 15 Retina 最佳化)
@@ -325,7 +329,11 @@ const combatState = {
   hitstopTimer: 0,
   bulletTimeTimer: 0,
   comboCount: 0,
+  maxCombo: 0,
   comboTimer: 0,
+  stageCleared: false,
+  defeatedBossType: null as BossType | null,
+  newlyUnlockedCosmetics: [] as string[],
   bossHp: 0,
   bossMaxHp: 650,
   bossPoise: 210,
@@ -1109,15 +1117,19 @@ function handleDodge(): void {
     combatSession.boss?.getImminentAttackOrigin(pos) ??
     combatSession.enemyManager?.getImminentAttackerPos(pos) ??
     null;
+  const { trailColor, accentColor } = resolveTrailColors(
+    saveData.equippedSkin,
+    saveData.equippedCloak
+  );
   if (threatPos && combatSession.player.triggerPerfectDodge(threatPos)) {
     combatState.bulletTimeTimer = 0.45;
     bulletTimeVignette.classList.add('active');
-    spawnBurst(pos.x, pos.y + 0.65, pos.z, 0x7dd3fc, 16, 5.2, 0.4);
+    spawnBurst(pos.x, pos.y + 0.65, pos.z, accentColor, 16, 5.2, 0.4);
     showBossAlertBanner('⚡ 極限閃避 · 月光反擊！', 1400);
     return;
   }
   if (combatSession.player.triggerDodge()) {
-    spawnBurst(pos.x, pos.y + 0.45, pos.z, 0x38bdf8, 10, 3.8, 0.32);
+    spawnBurst(pos.x, pos.y + 0.45, pos.z, trailColor, 10, 3.8, 0.32);
   }
 }
 
@@ -1132,12 +1144,13 @@ function triggerUltimate(): void {
   if (combatSession.enemyManager) {
     const enemies = combatSession.enemyManager.getEnemies();
     for (let i = 0; i < enemies.length; i++) {
-      if (enemies[i].alive && !enemies[i].dying) {
+      if (enemies[i].alive && !enemies[i].dying && enemies[i].hp > 0) {
         ultTargetsBuffer.push(enemies[i].root.position);
       }
     }
   }
-  if (combatSession.boss?.getState().alive) {
+  const bossUltState = combatSession.boss?.getState();
+  if (combatSession.boss && bossUltState && bossUltState.alive && !bossUltState.dying && bossUltState.hp > 0) {
     ultTargetsBuffer.push(combatSession.boss.root.position);
   }
 
@@ -1325,6 +1338,21 @@ function renderCampfireMenu(): void {
         }
         renderCampfireMenu();
       },
+      onUnlockOrEquipCloak: (cloakId: CloakId) => {
+        soundManager.unlock();
+        const wasUnlocked = saveData.unlockedCloaks.includes(cloakId);
+        const result = saveManager.unlockAndEquipCloak(cloakId);
+        saveData = result.data;
+        if (result.success) {
+          if (!wasUnlocked) {
+            soundManager.playUnlockSkin();
+          } else {
+            soundManager.playSwitchWeapon();
+          }
+          campfire?.setCloak(saveData.equippedCloak);
+        }
+        renderCampfireMenu();
+      },
       onUnlockOrEquipWeapon: (weaponId: WeaponType) => {
         soundManager.unlock();
         const wasUnlocked = saveData.unlockedWeapons.includes(weaponId);
@@ -1407,6 +1435,7 @@ function renderBattleResultOverlay(): void {
       sessionKills: combatState.sessionKills,
       sessionShards: combatState.sessionShards,
       bankedShards: combatState.bankedShards,
+      newlyUnlockedCosmetics: combatState.newlyUnlockedCosmetics,
       onReturnToCampfire: () => {
         soundManager.unlock();
         enterCampfirePhase();
@@ -1424,8 +1453,21 @@ function settleBattle(result: 'victory' | 'defeat'): void {
       : Math.floor(combatState.sessionShards * 0.5);
   combatState.bankedShards = kept;
 
-  if (kept > 0) {
-    saveData = saveManager.addShards(kept);
+  const progressRes = saveManager.recordBattleProgress({
+    mapId: selectedMapId,
+    victory: result === 'victory',
+    stageCleared: combatState.stageCleared,
+    bossDefeated: combatState.defeatedBossType,
+    maxCombo: combatState.maxCombo,
+    shardsEarned: kept,
+  });
+  saveData = progressRes.data;
+  combatState.newlyUnlockedCosmetics = [
+    ...progressRes.newlyUnlockedSkins.map((id) => SKIN_CONFIGS[id].name),
+    ...progressRes.newlyUnlockedCloaks.map((id) => CLOAK_CONFIGS[id].name),
+  ];
+  if (combatState.newlyUnlockedCosmetics.length > 0) {
+    soundManager.playUnlockSkin();
   }
 
   joyState.pointerId = null;
@@ -1520,6 +1562,7 @@ function enterCampfirePhase(): void {
   campfire?.dispose();
   campfire = createCampfireScene({
     initialSkin: saveData.equippedSkin,
+    initialCloak: saveData.equippedCloak,
     initialWeapon: selectedWeapon,
     initialMode: menuMode,
     aspect: window.innerWidth / window.innerHeight,
@@ -1559,6 +1602,7 @@ function enterCombatPhase(): void {
   initBurstParticlePool(combatScene);
   const player = createPlayer(combatScene);
   player.setSkin(saveData.equippedSkin);
+  player.setCloak(saveData.equippedCloak);
 
   selectedWeapon = saveData.equippedWeapon;
   player.setWeapon(selectedWeapon);
@@ -1648,7 +1692,11 @@ function enterCombatPhase(): void {
   combatState.hitstopTimer = 0;
   combatState.bulletTimeTimer = 0;
   combatState.comboCount = 0;
+  combatState.maxCombo = 0;
   combatState.comboTimer = 0;
+  combatState.stageCleared = false;
+  combatState.defeatedBossType = null;
+  combatState.newlyUnlockedCosmetics = [];
   combatState.bossHp = 0;
   combatState.bossMaxHp = 650;
   combatState.bossPoise = 210;
@@ -1856,14 +1904,14 @@ function tick(): void {
         const enemyList = session.enemyManager.getEnemies();
         for (let i = 0; i < enemyList.length; i++) {
           const en = enemyList[i];
-          if (en.alive && !en.dying) {
+          if (en.alive && !en.dying && en.hp > 0) {
             _targetPositions.push(en.root.position);
           }
         }
       }
       if (session.boss) {
         const bState = session.boss.getState();
-        if (bState.alive) {
+        if (bState.alive && !bState.dying && bState.hp > 0) {
           _targetPositions.push(session.boss.root.position);
         }
       }
@@ -2326,6 +2374,8 @@ function tick(): void {
         if (bossRes.bossKilled) {
           bossCrystalResonanceActive = false;
           combatState.bossShielded = false;
+          combatState.stageCleared = true;
+          combatState.defeatedBossType = MAP_CONFIGS[selectedMapId].bossType;
           combatState.sessionKills += 1;
           updatePlayerHud();
           combatState.bossVictoryDelayTimer = 2.5;
@@ -2342,6 +2392,7 @@ function tick(): void {
 
       if (frameHits > 0) {
         combatState.comboCount += frameHits;
+        combatState.maxCombo = Math.max(combatState.maxCombo, combatState.comboCount);
         combatState.comboTimer = 3.5;
         syncComboUi(true);
       }

@@ -9,6 +9,7 @@ export interface BattleResultOverlayProps {
   sessionKills: number;
   sessionShards: number;
   bankedShards: number;
+  newlyUnlockedCosmetics?: readonly string[];
   onReturnToCampfire: () => void;
 }
 
@@ -18,6 +19,7 @@ export const BattleResultOverlay: React.FC<BattleResultOverlayProps> = ({
   sessionKills,
   sessionShards,
   bankedShards,
+  newlyUnlockedCosmetics,
   onReturnToCampfire,
 }) => {
   const isVictory = battleResult === 'victory';
@@ -96,6 +98,15 @@ export const BattleResultOverlay: React.FC<BattleResultOverlayProps> = ({
             <Swords className="w-3.5 h-3.5 shrink-0 text-red-400" aria-hidden="true" />
             <span>
               本趟收集 {sessionShards} 顆 · 戰敗折損 {sessionShards - bankedShards} 顆
+            </span>
+          </div>
+        )}
+
+        {newlyUnlockedCosmetics && newlyUnlockedCosmetics.length > 0 && (
+          <div className="w-full rounded-xl border border-amber-300/45 bg-amber-500/15 px-3.5 py-2.5 text-xs text-amber-100 flex items-center justify-center gap-2">
+            <Sparkles className="w-4 h-4 shrink-0 text-amber-300" aria-hidden="true" />
+            <span className="leading-snug">
+              騎士衣櫃新解鎖：<strong>{newlyUnlockedCosmetics.join('、')}</strong>
             </span>
           </div>
         )}

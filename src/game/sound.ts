@@ -47,52 +47,87 @@ class SoundManager {
   private muted = false;
   private unlocked = false;
   private listenersBound = false;
+  private resumeInFlight: Promise<void> | null = null;
+  private lastSilentPulseMs = 0;
 
   constructor() {
-    this.bindFirstGestureUnlock();
+    this.bindAudioLifecycleListeners();
   }
 
-  private bindFirstGestureUnlock(): void {
+  private isSuspendedOrInterrupted(ctx: AudioContext): boolean {
+    const state = ctx.state as string;
+    return state === 'suspended' || state === 'interrupted';
+  }
+
+  private bindAudioLifecycleListeners(): void {
     if (this.listenersBound || typeof window === 'undefined') return;
     this.listenersBound = true;
 
-    const handleFirstGesture = () => {
-      this.unlock();
-      if (this.unlocked && this.ctx?.state === 'running') {
-        window.removeEventListener('touchstart', handleFirstGesture);
-        window.removeEventListener('pointerdown', handleFirstGesture);
-        window.removeEventListener('keydown', handleFirstGesture);
-      }
+    const handleGestureUnlock = () => {
+      this.unlockAudio();
     };
 
-    window.addEventListener('touchstart', handleFirstGesture, { passive: true });
-    window.addEventListener('pointerdown', handleFirstGesture, { passive: true });
-    window.addEventListener('keydown', handleFirstGesture, { passive: true });
+    const handleForegroundResume = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      if (!this.ctx) return;
+      this.ensureAudioReady();
+    };
+
+    window.addEventListener('pointerdown', handleGestureUnlock, { passive: true, capture: true });
+    window.addEventListener('touchstart', handleGestureUnlock, { passive: true, capture: true });
+    window.addEventListener('keydown', handleGestureUnlock, { passive: true, capture: true });
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleForegroundResume);
+    }
+    window.addEventListener('pageshow', handleForegroundResume);
   }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
+
+    if (this.ctx && (this.ctx.state as string) === 'closed') {
+      this.ctx = null;
+      this.masterGain = null;
+      this.limiter = null;
+      this.noiseBuffer = null;
+      this.unlocked = false;
+      this.resumeInFlight = null;
+    }
 
     if (!this.ctx) {
       const win = window as WebkitWindow;
       const AudioCtx = window.AudioContext ?? win.webkitAudioContext;
       if (!AudioCtx) return null;
 
-      this.ctx = new AudioCtx();
-      this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.setValueAtTime(this.muted ? 0 : 0.92, this.ctx.currentTime);
+      const ctx = new AudioCtx();
+      this.ctx = ctx;
+
+      ctx.onstatechange = () => {
+        if (this.ctx !== ctx) return;
+        const state = ctx.state as string;
+        if (state === 'suspended' || state === 'interrupted' || state === 'closed') {
+          this.unlocked = false;
+        } else if (state === 'running') {
+          this.unlocked = true;
+        }
+      };
+
+      this.masterGain = ctx.createGain();
+      this.masterGain.gain.setValueAtTime(this.muted ? 0 : 0.92, ctx.currentTime);
 
       // 主輸出防破音壓限器：保護連續多段閃斬與破防音效疊加時不爆音失真
-      this.limiter = this.ctx.createDynamicsCompressor();
-      this.limiter.threshold.setValueAtTime(-10, this.ctx.currentTime);
-      this.limiter.knee.setValueAtTime(12, this.ctx.currentTime);
-      this.limiter.ratio.setValueAtTime(8, this.ctx.currentTime);
-      this.limiter.attack.setValueAtTime(0.002, this.ctx.currentTime);
-      this.limiter.release.setValueAtTime(0.12, this.ctx.currentTime);
+      this.limiter = ctx.createDynamicsCompressor();
+      this.limiter.threshold.setValueAtTime(-10, ctx.currentTime);
+      this.limiter.knee.setValueAtTime(12, ctx.currentTime);
+      this.limiter.ratio.setValueAtTime(8, ctx.currentTime);
+      this.limiter.attack.setValueAtTime(0.002, ctx.currentTime);
+      this.limiter.release.setValueAtTime(0.12, ctx.currentTime);
 
       this.masterGain.connect(this.limiter);
-      this.limiter.connect(this.ctx.destination);
-      this.noiseBuffer = getSharedNoiseBuffer(this.ctx);
+      this.limiter.connect(ctx.destination);
+      this.noiseBuffer = getSharedNoiseBuffer(ctx);
     } else if (!this.noiseBuffer) {
       this.noiseBuffer = getSharedNoiseBuffer(this.ctx);
     }
@@ -101,30 +136,87 @@ class SoundManager {
   }
 
   /**
-   * 在玩家首次觸碰螢幕時喚醒 AudioContext，確保 iOS Safari (iPhone 15) 正常發聲。
+   * 播放極短無聲緩衝並經由極低增益節點輸出，確保 iOS WebKit 音訊管線完整解鎖。
+   */
+  private playSilentUnlockPulse(ctx: AudioContext): void {
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastSilentPulseMs < 60) return;
+    this.lastSilentPulseMs = nowMs;
+
+    try {
+      const silentSource = ctx.createBufferSource();
+      silentSource.buffer = getSharedSilentBuffer(ctx);
+      const silentGain = ctx.createGain();
+      silentGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      silentSource.connect(silentGain).connect(ctx.destination);
+      silentSource.start(0);
+      silentSource.stop(ctx.currentTime + 0.001);
+    } catch {
+      // 忽略瀏覽器尚未允許播放時的暫時錯誤，待下次互動重試
+    }
+  }
+
+  /**
+   * 統一音訊就緒與背景恢復入口：偵測 suspended / interrupted 狀態並安全喚醒。
+   */
+  public ensureAudioReady(): boolean {
+    this.bindAudioLifecycleListeners();
+    const ctx = this.ensureContext();
+    if (!ctx) return false;
+
+    if (this.isSuspendedOrInterrupted(ctx)) {
+      this.unlocked = false;
+      this.playSilentUnlockPulse(ctx);
+
+      if (!this.resumeInFlight) {
+        try {
+          const resumePromise = ctx.resume();
+          if (resumePromise && typeof resumePromise.then === 'function') {
+            this.resumeInFlight = resumePromise
+              .then(() => {
+                if (this.ctx === ctx && (ctx.state as string) === 'running') {
+                  this.unlocked = true;
+                  this.playSilentUnlockPulse(ctx);
+                }
+              })
+              .catch(() => {
+                // 忽略非使用者手勢或背景限制導致的 resume 拒絕，避免中斷主迴圈
+              })
+              .finally(() => {
+                this.resumeInFlight = null;
+              });
+          }
+        } catch {
+          this.resumeInFlight = null;
+        }
+      }
+      return false;
+    }
+
+    if ((ctx.state as string) === 'running') {
+      if (!this.unlocked) {
+        this.playSilentUnlockPulse(ctx);
+        this.unlocked = true;
+      }
+      return true;
+    }
+
+    return false;
+  }
+
+  /**
+   * 在使用者手勢觸發時解鎖或重新喚醒 AudioContext，確保 iPhone 15 Safari / PWA 正常發聲。
+   */
+  public unlockAudio(): void {
+    if (this.unlocked && this.ctx && (this.ctx.state as string) === 'running') return;
+    this.ensureAudioReady();
+  }
+
+  /**
+   * 向下相容別名：對應 unlockAudio()
    */
   public unlock(): void {
-    if (this.unlocked && this.ctx?.state === 'running') return;
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-
-    if (ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {
-        // 忽略非使用者手勢期間的暫停錯誤，待下次觸控再解鎖
-      });
-    }
-
-    if (!this.unlocked) {
-      try {
-        const silentSource = ctx.createBufferSource();
-        silentSource.buffer = getSharedSilentBuffer(ctx);
-        silentSource.connect(ctx.destination);
-        silentSource.start(0);
-        this.unlocked = true;
-      } catch {
-        // 待下次有效互動時重試
-      }
-    }
+    this.unlockAudio();
   }
 
   public setMuted(muted: boolean): void {
@@ -140,14 +232,10 @@ class SoundManager {
 
   private getReadyNodes(): { ctx: AudioContext; out: GainNode; now: number } | null {
     if (this.muted) return null;
-    const ctx = this.ensureContext();
-    if (!ctx || !this.masterGain) return null;
+    this.ensureAudioReady();
+    if (!this.ctx || !this.masterGain) return null;
 
-    if (ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {});
-    }
-
-    return { ctx, out: this.masterGain, now: ctx.currentTime };
+    return { ctx: this.ctx, out: this.masterGain, now: this.ctx.currentTime };
   }
 
   /**
@@ -398,6 +486,55 @@ class SoundManager {
       osc.start(t0);
       osc.stop(t0 + c.dur + 0.01);
     }
+  }
+
+  /**
+   * 衣櫃／選單清脆 UI 點擊音效
+   */
+  public playUiClick(pitchScale = 1): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+    const baseHz = Math.max(420, 1280 * pitchScale);
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(baseHz, now);
+    osc.frequency.exponentialRampToValueAtTime(baseHz * 1.32, now + 0.045);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.11, now + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0006, now + 0.065);
+
+    osc.connect(gain).connect(out);
+    osc.start(now);
+    osc.stop(now + 0.075);
+  }
+
+  /**
+   * 尚未達成解鎖條件的鎖定提示微震短音
+   */
+  public playUiLocked(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(310, now);
+    osc.frequency.exponentialRampToValueAtTime(195, now + 0.085);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.12, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.095);
+
+    osc.connect(gain).connect(out);
+    osc.start(now);
+    osc.stop(now + 0.11);
   }
 
   /**
@@ -1573,4 +1710,6 @@ class SoundManager {
 }
 
 export const soundManager = new SoundManager();
+export const ensureAudioReady = (): boolean => soundManager.ensureAudioReady();
+export const unlockAudio = (): void => soundManager.unlockAudio();
 export default soundManager;

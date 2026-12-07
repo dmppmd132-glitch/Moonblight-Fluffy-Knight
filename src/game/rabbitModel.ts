@@ -1,13 +1,25 @@
 import * as THREE from 'three';
 import {
+  CLOAK_CONFIGS,
   SKIN_CONFIGS,
+  type CloakConfig,
+  type CloakId,
   type SkinConfig,
   type SkinHeadgearType,
   type SkinId,
 } from './skinConfigs';
 import type { WeaponId } from './weapons';
 
-export { SKIN_CONFIGS, type SkinConfig, type SkinHeadgearType, type SkinId, type WeaponId };
+export {
+  CLOAK_CONFIGS,
+  SKIN_CONFIGS,
+  type CloakConfig,
+  type CloakId,
+  type SkinConfig,
+  type SkinHeadgearType,
+  type SkinId,
+  type WeaponId,
+};
 
 const _vec3A = new THREE.Vector3();
 const _vec3B = new THREE.Vector3();
@@ -1181,8 +1193,10 @@ export interface RabbitModelRefs {
   slamRing: THREE.Mesh;
   slamRingMat: THREE.MeshBasicMaterial;
   setWeaponVisual: (weapon: WeaponId) => void;
-  applySkin: (skinId: SkinId) => void;
+  applySkin: (skinId: SkinId, cloakId?: CloakId) => void;
   getCurrentSkin: () => SkinId;
+  applyCloak: (cloakId: CloakId) => void;
+  getCurrentCloak: () => CloakId;
   updateVisuals: (elapsed: number) => void;
   dispose: () => void;
 }
@@ -1192,7 +1206,8 @@ export interface RabbitModelRefs {
  */
 export function buildRabbitModel(
   scene: THREE.Scene,
-  initialSkin: SkinId = 'moonlight_knight'
+  initialSkin: SkinId = 'moonlight_knight',
+  initialCloak: CloakId = 'moonlight_short_cape'
 ): RabbitModelRefs {
   const root = new THREE.Group();
   const bodyPivot = new THREE.Group();
@@ -4538,10 +4553,15 @@ export function buildRabbitModel(
   alignLimbCylinder(leftForearm, _vec3B, leftHand.position);
 
   let currentSkin: SkinId = initialSkin;
+  let currentCloak: CloakId = CLOAK_CONFIGS[initialCloak]
+    ? initialCloak
+    : 'moonlight_short_cape';
 
-  function applySkin(skinId: SkinId): void {
+  function applySkin(skinId: SkinId, cloakId: CloakId = currentCloak): void {
     const cfg = SKIN_CONFIGS[skinId] ?? SKIN_CONFIGS.moonlight_knight;
     currentSkin = cfg.id;
+    const cloakCfg = CLOAK_CONFIGS[cloakId] ?? CLOAK_CONFIGS.moonlight_short_cape;
+    currentCloak = cloakCfg.id;
 
     furMat.color.setHex(cfg.furColor);
     innerEarMat.color.setHex(cfg.innerEarColor);
@@ -4554,6 +4574,14 @@ export function buildRabbitModel(
     darkGoldMat.color.setHex(cfg.trimColor);
     knightSilverMat.color.setHex(cfg.armorColor);
     knightHelmMat.color.setHex(cfg.armorColor).multiplyScalar(0.72);
+
+    // 還原專屬高訂造型原生披肩與光翼配色（再視所選短披風覆寫）
+    hunterCrimsonMat.color.setHex(0x7f1d1d);
+    hunterCrimsonMat.sheenColor.setHex(0xef4444);
+    mikoVermilionMat.color.setHex(0xdc2626);
+    mikoVermilionMat.sheenColor.setHex(0xfca5a5);
+    astralLightWingMat.color.setHex(0xe0f2fe);
+    astralLightWingMat.emissive.setHex(0x38bdf8);
 
     const isShadow = cfg.id === 'shadow_assassin';
     const isAstral = cfg.id === 'astral_paladin';
@@ -4593,6 +4621,19 @@ export function buildRabbitModel(
     moonCoreGlowMat.color.setHex(isShadow ? 0xfca5a5 : 0x7dd3fc);
     moonCoreGlowMat.emissive.setHex(isShadow ? 0xef4444 : 0x0ea5e9);
 
+    // 若裝備非預設的獨立收藏短肩披風，套用對應短披風與飾邊色系（維持零穿模短版尺寸）
+    if (!cloakCfg.useSkinColors) {
+      cloakVelvetMat.color.setHex(cloakCfg.cloakColor);
+      cloakVelvetMat.sheenColor.setHex(cloakCfg.sheenColor);
+      darkGoldMat.color.setHex(cloakCfg.trimColor);
+      hunterCrimsonMat.color.setHex(cloakCfg.cloakColor);
+      hunterCrimsonMat.sheenColor.setHex(cloakCfg.sheenColor);
+      mikoVermilionMat.color.setHex(cloakCfg.cloakColor);
+      mikoVermilionMat.sheenColor.setHex(cloakCfg.sheenColor);
+      astralLightWingMat.color.setHex(cloakCfg.accentColor);
+      astralLightWingMat.emissive.setHex(cloakCfg.trailColor);
+    }
+
     // 互斥切換 5 套服裝的頭飾（headSocket）
     valkyrieCircletGroup.visible = cfg.headgear === 'valkyrie_circlet';
     crusaderHelmGroup.visible = cfg.headgear === 'crusader_helm';
@@ -4623,7 +4664,11 @@ export function buildRabbitModel(
     footRBoots.mikoSandal.visible = isMiko;
   }
 
-  applySkin(initialSkin);
+  function applyCloak(cloakId: CloakId): void {
+    applySkin(currentSkin, cloakId);
+  }
+
+  applySkin(initialSkin, currentCloak);
 
   function dispose(): void {
     scene.remove(root);
@@ -4688,6 +4733,8 @@ export function buildRabbitModel(
     setWeaponVisual,
     applySkin,
     getCurrentSkin: () => currentSkin,
+    applyCloak,
+    getCurrentCloak: () => currentCloak,
     updateVisuals,
     dispose,
   };

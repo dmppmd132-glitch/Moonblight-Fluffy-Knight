@@ -1,5 +1,11 @@
 import * as THREE from 'three';
-import { alignLimbCylinder, buildRabbitModel, type SkinId, type WeaponType } from './rabbitModel';
+import {
+  alignLimbCylinder,
+  buildRabbitModel,
+  type CloakId,
+  type SkinId,
+  type WeaponType,
+} from './rabbitModel';
 import { soundManager } from './sound';
 
 export type CampfireCameraMode = 'menu' | 'main' | 'wardrobe' | 'forge';
@@ -8,6 +14,8 @@ export type CampfireInteractType = 'rabbit' | 'lantern' | 'fire' | 'mushroom' | 
 export interface CampfireSceneOptions {
   /** 初始套用的角色造型（預設 'moonlight_knight'） */
   initialSkin?: SkinId;
+  /** 初始套用的短版肩披風（預設 'moonlight_short_cape'） */
+  initialCloak?: CloakId;
   /** 初始展示的武器類型（預設 'greatsword'） */
   initialWeapon?: WeaponType;
   /** 初始鏡頭模式（預設 'menu'） */
@@ -23,6 +31,8 @@ export interface CampfireSceneController {
   setCameraMode: (mode: CampfireCameraMode) => void;
   /** 即時切換兔子造型 */
   setSkin: (skinId: SkinId) => void;
+  /** 即時切換短版肩披風 */
+  setCloak: (cloakId: CloakId) => void;
   /** 即時切換展示武器（動態切換圓木旁斜插的發光武器） */
   setWeapon: (weapon: WeaponType) => void;
   /** iPhone 15 觸控互動彩蛋：Raycaster 偵測點擊兔子、提燈、篝火或發光蘑菇 */
@@ -385,6 +395,7 @@ export function createCampfireScene(
   options: CampfireSceneOptions = {}
 ): CampfireSceneController {
   const initialSkin: SkinId = options.initialSkin ?? 'moonlight_knight';
+  const initialCloak: CloakId = options.initialCloak ?? 'moonlight_short_cape';
   let currentWeapon: WeaponType = options.initialWeapon ?? 'greatsword';
   let cameraMode: CampfireCameraMode = options.initialMode ?? 'menu';
 
@@ -1531,7 +1542,7 @@ export function createCampfireScene(
   // =========================================================================
   // 7. 坐在青苔圓木上的兔子主角 + 靠在圓木右側的發光武器（隨 setWeapon 切換）
   // =========================================================================
-  const rabbit = buildRabbitModel(scene, initialSkin);
+  const rabbit = buildRabbitModel(scene, initialSkin, initialCloak);
   rabbit.root.userData.interactType = 'rabbit' satisfies CampfireInteractType;
 
   const rabbitHitProxy = new THREE.Mesh(
@@ -2406,6 +2417,10 @@ export function createCampfireScene(
     rabbit.applySkin(skinId);
   }
 
+  function setCloak(cloakId: CloakId): void {
+    rabbit.applyCloak(cloakId);
+  }
+
   function setWeapon(weapon: WeaponType): void {
     syncLeaningWeapon(weapon);
   }
@@ -2722,6 +2737,7 @@ export function createCampfireScene(
     camera,
     setCameraMode,
     setSkin,
+    setCloak,
     setWeapon,
     handleTap,
     update,

@@ -6,10 +6,11 @@ import {
   type WeaponType,
 } from './rabbitModel';
 import type { WeaponId } from './weapons';
+import { resolveTrailColors, type CloakId } from './skinConfigs';
 import { soundManager } from './sound';
 import { createSpiritCompanions } from './spirits';
 
-export type { SkinId, WeaponType, WeaponId };
+export type { CloakId, SkinId, WeaponType, WeaponId };
 
 export interface MoveInput {
   /** 水平輸入 (-1 = 左, +1 = 右) */
@@ -97,8 +98,10 @@ export interface PlayerController {
   setWeapon: (weapon: WeaponId) => void;
   /** 取得目前裝備的武器 ID */
   getCurrentWeapon: () => WeaponId;
-  /** 即時切換角色外觀造型（月光騎士／暗影黑兔） */
+  /** 即時切換角色外觀造型（月光騎士／暗影黑兔等） */
   setSkin: (skinId: SkinId) => void;
+  /** 即時切換短版肩披風款式與對應尾跡色系 */
+  setCloak: (cloakId: CloakId) => void;
   /** 套用月光鍛造台強化後的最大生命值（並補滿當前生命）與武器傷害倍率 */
   applyUpgrades: (upgradedMaxHp: number, damageMultiplier: number) => void;
   /** 受到傷害並觸發無敵保護與擊退 */
@@ -425,6 +428,13 @@ function lerpAngle(a: number, b: number, t: number): number {
   return a + diff * t;
 }
 
+function wrapAngleDiff(from: number, to: number): number {
+  const twoPi = Math.PI * 2;
+  let diff = (to - from + Math.PI) % twoPi;
+  if (diff < 0) diff += twoPi;
+  return diff - Math.PI;
+}
+
 function createCrescentWaveGeometry(innerR: number, outerR: number): THREE.ExtrudeGeometry {
   const shape = new THREE.Shape();
   const segs = 22;
@@ -505,6 +515,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     slamRingMat,
     setWeaponVisual,
     applySkin,
+    applyCloak,
     updateVisuals,
     dispose: disposeRabbitModel,
   } = buildRabbitModel(scene);
@@ -588,6 +599,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     ultArrowBeamShaft: new THREE.CylinderGeometry(0.045, 0.045, 2.2, 8),
     katanaFlashOuter: new THREE.BoxGeometry(0.11, 0.045, 1),
     katanaFlashCore: new THREE.BoxGeometry(0.04, 0.068, 1),
+    glideRibbon: new THREE.PlaneGeometry(0.11, 0.72),
   };
 
   const sharedMats = {
@@ -667,7 +679,39 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
+    glideRibbonOuter: new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.48,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+    glideRibbonAccent: new THREE.MeshBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.56,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
   };
+
+  // 滑翔肩披風雙側氣流光帶（僅於空中滑翔顯示，固定於肩高上方不觸地穿模）
+  const glideRibbonGroup = new THREE.Group();
+  glideRibbonGroup.visible = false;
+  bodyPivot.add(glideRibbonGroup);
+  const glideRibbons: THREE.Mesh[] = [];
+  for (const side of [-1, 1]) {
+    const ribbon = new THREE.Mesh(
+      sharedGeos.glideRibbon,
+      side < 0 ? sharedMats.glideRibbonOuter : sharedMats.glideRibbonAccent
+    );
+    ribbon.position.set(side * 0.21, 0.54, -0.56);
+    ribbon.rotation.set(Math.PI * 0.44, side * 0.14, 0);
+    glideRibbonGroup.add(ribbon);
+    glideRibbons.push(ribbon);
+  }
 
   // 法杖周身 4 顆漂浮「月光法球」展示群組
   const floatingOrbGroup = new THREE.Group();
@@ -915,9 +959,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     lastActionWasHeavy: false,
     beamZoneRef: null as BeamZone | null,
 
-    // 魂系目標鎖定狀態（零 GC 重用向量）
+    // 魂系目標鎖定 & 軟鎖定輔助狀態（零 GC 重用向量）
     hasLockedTarget: false,
     lockedTarget: new THREE.Vector3(),
+    hasSoftLockTarget: false,
+    softLockTarget: new THREE.Vector3(),
+    lastCameraYaw: 0,
 
     // 劍氣殘影與重劈衝擊環
     slashActive: false,
@@ -965,8 +1012,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     // 浮空遺蹟晶塔共鳴增益剩餘時間（提升全武器暴擊率與無雙充能速度）
     skyBuffTimer: 0,
 
-    // 披風滑翔狀態
+    // 披風滑翔狀態與造型／披風尾跡追蹤
     gliding: false,
+    glideTrailTimer: 0,
+    skinId: 'moonlight_knight' as SkinId,
+    cloakId: 'moonlight_short_cape' as CloakId,
 
     // 最新移動方向（供連段鎖向、閃避與後空翻使用）
     lastInputX: 0,
@@ -1869,6 +1919,21 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     state.comboLabelTimer = 0.85;
   }
 
+  const cachedTargetsPool: THREE.Vector3[] = [];
+  let cachedTargetsCount = 0;
+
+  function syncCachedTargets(targets?: readonly THREE.Vector3[]): void {
+    if (!targets) return;
+    const len = targets.length;
+    while (cachedTargetsPool.length < len) {
+      cachedTargetsPool.push(new THREE.Vector3());
+    }
+    for (let i = 0; i < len; i++) {
+      cachedTargetsPool[i].copy(targets[i]);
+    }
+    cachedTargetsCount = len;
+  }
+
   function snapFacingToLockTarget(): boolean {
     if (!state.hasLockedTarget) return false;
     const dx = state.lockedTarget.x - state.x;
@@ -1878,12 +1943,170 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     return true;
   }
 
+  interface SoftLockOptions {
+    maxForwardRange: number;
+    closeFallbackRange: number;
+    forwardConeDot: number;
+    instantBlend: number;
+    maxTurnRad: number;
+  }
+
+  function getAttackSoftLockOptions(isUltimate = false): SoftLockOptions {
+    const isRanged = currentWeapon === 'moon_staff' || currentWeapon === 'starlight_bow';
+    if (isUltimate) {
+      return {
+        maxForwardRange: isRanged ? 15.0 : 10.5,
+        closeFallbackRange: 5.2,
+        forwardConeDot: 0.25,
+        instantBlend: 0.9,
+        maxTurnRad: Math.PI * 0.72,
+      };
+    }
+    if (isRanged) {
+      return {
+        maxForwardRange: 14.5,
+        closeFallbackRange: 5.5,
+        forwardConeDot: 0.32,
+        instantBlend: 0.85,
+        maxTurnRad: Math.PI * 0.58,
+      };
+    }
+    const isLungeWeapon =
+      currentWeapon === 'katana' ||
+      currentWeapon === 'twinblades' ||
+      currentWeapon === 'blood_scythe';
+    return {
+      maxForwardRange: isLungeWeapon ? 8.4 : 7.2,
+      closeFallbackRange: state.lastInputLenSq > 0.02 ? 2.8 : 4.6,
+      forwardConeDot: 0.3,
+      instantBlend: 0.82,
+      maxTurnRad: state.lastInputLenSq > 0.02 ? Math.PI * 0.48 : Math.PI * 0.62,
+    };
+  }
+
+  function findBestSoftLockTarget(opts: SoftLockOptions): THREE.Vector3 | null {
+    if (cachedTargetsCount <= 0) return null;
+
+    const hasStickInput = state.lastInputLenSq > 0.02;
+    let refX = Math.sin(state.facingYaw);
+    let refZ = Math.cos(state.facingYaw);
+    if (hasStickInput) {
+      const invLen = 1 / Math.sqrt(state.lastInputLenSq);
+      refX = state.lastInputX * invLen;
+      refZ = state.lastInputZ * invLen;
+    }
+
+    // 待機無搖桿輸入時，兼顧攝影機視線前方（讓玩家轉視角揮砍時更容易對齊視野中心敵人）
+    const camFwdX = -Math.sin(state.lastCameraYaw);
+    const camFwdZ = -Math.cos(state.lastCameraYaw);
+    const camRangeSq = Math.min(opts.maxForwardRange, 8.5) ** 2;
+
+    let bestForward: THREE.Vector3 | null = null;
+    let bestForwardScore = Infinity;
+    let bestCamForward: THREE.Vector3 | null = null;
+    let bestCamScore = Infinity;
+    let bestClose: THREE.Vector3 | null = null;
+    let bestCloseDistSq = opts.closeFallbackRange * opts.closeFallbackRange;
+
+    const maxRangeSq = opts.maxForwardRange * opts.maxForwardRange;
+
+    for (let i = 0; i < cachedTargetsCount; i++) {
+      const tgt = cachedTargetsPool[i];
+      const dx = tgt.x - state.x;
+      const dz = tgt.z - state.z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq <= 0.0004 || distSq > maxRangeSq) continue;
+
+      const dist = Math.sqrt(distSq);
+      const dirX = dx / dist;
+      const dirZ = dz / dist;
+      const dot = dirX * refX + dirZ * refZ;
+      const camDot = !hasStickInput ? dirX * camFwdX + dirZ * camFwdZ : 0;
+
+      if (dot >= opts.forwardConeDot) {
+        const score = dist - dot * 2.4 - camDot * 0.45;
+        if (score < bestForwardScore) {
+          bestForwardScore = score;
+          bestForward = tgt;
+        }
+      } else if (!hasStickInput && distSq <= camRangeSq && camDot >= 0.42) {
+        const score = dist - camDot * 2.0;
+        if (score < bestCamScore) {
+          bestCamScore = score;
+          bestCamForward = tgt;
+        }
+      } else if (distSq < bestCloseDistSq) {
+        // 有搖桿推向時僅容許前側半圓（絕不強拉回頭）；待機無推桿時容許近身威脅微調
+        const fallbackMinDot = hasStickInput ? 0.05 : -0.4;
+        if (dot >= fallbackMinDot) {
+          bestCloseDistSq = distSq;
+          bestClose = tgt;
+        }
+      }
+    }
+
+    return bestForward ?? bestCamForward ?? bestClose;
+  }
+
+  function alignAttackFacing(isUltimate = false): void {
+    if (snapFacingToLockTarget()) {
+      state.hasSoftLockTarget = false;
+      return;
+    }
+
+    const hasStickInput = state.lastInputLenSq > 0.02;
+    const isBowMobileLight = currentWeapon === 'starlight_bow' && state.actionMode === 'light';
+    if (hasStickInput && !isBowMobileLight) {
+      state.facingYaw = Math.atan2(state.lastInputX, state.lastInputZ);
+    }
+
+    const opts = getAttackSoftLockOptions(isUltimate);
+    const softTarget = findBestSoftLockTarget(opts);
+    if (!softTarget) {
+      state.hasSoftLockTarget = false;
+      return;
+    }
+
+    state.hasSoftLockTarget = true;
+    state.softLockTarget.copy(softTarget);
+
+    if (isBowMobileLight && hasStickInput) {
+      return;
+    }
+
+    const targetYaw = Math.atan2(softTarget.x - state.x, softTarget.z - state.z);
+    const diff = wrapAngleDiff(state.facingYaw, targetYaw);
+    const absDiff = Math.abs(diff);
+    if (absDiff > opts.maxTurnRad) {
+      // 超出容許夾角時只做自然局部微轉，避免瞬間 180 度鬼畜轉身
+      state.facingYaw += Math.sign(diff) * Math.min(absDiff * 0.38, opts.maxTurnRad * 0.48);
+      return;
+    }
+
+    const blend = absDiff <= 0.42 ? 1.0 : opts.instantBlend;
+    state.facingYaw += diff * blend;
+  }
+
   function getAimYawFrom(ox: number, oz: number, fallbackYaw: number): number {
-    if (!state.hasLockedTarget) return fallbackYaw;
-    const dx = state.lockedTarget.x - ox;
-    const dz = state.lockedTarget.z - oz;
-    if (dx * dx + dz * dz <= 0.0001) return fallbackYaw;
-    return Math.atan2(dx, dz);
+    if (state.hasLockedTarget) {
+      const dx = state.lockedTarget.x - ox;
+      const dz = state.lockedTarget.z - oz;
+      if (dx * dx + dz * dz > 0.0001) {
+        return Math.atan2(dx, dz);
+      }
+    }
+    if (state.hasSoftLockTarget) {
+      const dx = state.softLockTarget.x - ox;
+      const dz = state.softLockTarget.z - oz;
+      if (dx * dx + dz * dz > 0.0001) {
+        const targetYaw = Math.atan2(dx, dz);
+        const diff = Math.abs(wrapAngleDiff(fallbackYaw, targetYaw));
+        if (diff <= Math.PI * 0.68 || state.lastInputLenSq <= 0.02) {
+          return targetYaw;
+        }
+      }
+    }
+    return fallbackYaw;
   }
 
   function startLightStep(step: number): void {
@@ -1913,9 +2136,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     slashVfx2.visible = false;
     syncSlashColorForWeapon(currentWeapon);
 
-    if (!snapFacingToLockTarget() && state.lastInputLenSq > 0.02) {
-      state.facingYaw = Math.atan2(state.lastInputX, state.lastInputZ);
-    }
+    alignAttackFacing(false);
     const fwdX = Math.sin(state.facingYaw);
     const fwdZ = Math.cos(state.facingYaw);
 
@@ -2189,9 +2410,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     slashVfx2.visible = false;
     syncSlashColorForWeapon(currentWeapon);
 
-    if (!snapFacingToLockTarget() && state.lastInputLenSq > 0.02) {
-      state.facingYaw = Math.atan2(state.lastInputX, state.lastInputZ);
-    }
+    alignAttackFacing(false);
     const fwdX = Math.sin(state.facingYaw);
     const fwdZ = Math.cos(state.facingYaw);
 
@@ -2784,7 +3003,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         if (state.gliding) {
           state.vy = Math.max(state.vy, 1.25);
           state.squash = 1.12;
-          spawnSkillBurst(state.x, state.y + 0.85, state.z, 0x67e8f9, 8, 3.6, 0.28);
+          state.glideTrailTimer = 0;
+          const { trailColor } = resolveTrailColors(state.skinId, state.cloakId);
+          spawnSkillBurst(state.x, state.y + 0.85, state.z, trailColor, 8, 3.6, 0.28);
           soundManager.playJump();
         }
         return true;
@@ -2817,6 +3038,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     state.dodgeCooldown = state.dodgeMaxCooldown;
     state.invulnTimer = Math.max(state.invulnTimer, 0.34);
     state.actionMode = 'idle';
+    state.hasSoftLockTarget = false;
     state.queuedInput = null;
     state.inHitWindow = false;
     state.lightStep = 0;
@@ -2837,6 +3059,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.dodgeDirZ = Math.cos(state.facingYaw);
     }
 
+    const { trailColor } = resolveTrailColors(state.skinId, state.cloakId);
+    spawnSkillBurst(state.x, state.y + 0.55, state.z, trailColor, 5, 3.2, 0.24);
     soundManager.playDodge();
     return true;
   }
@@ -2849,17 +3073,18 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     setActiveComboLabel('⚡ 極限閃避 · 月光反擊');
     spirits.notifyAttackHit(threatPos ?? null);
 
-    // 閃現兩道青銀月光殘影與月環爆發
-    spawnUltAfterimage(state.x, state.y, state.z, state.facingYaw, 0x7dd3fc);
+    // 閃現兩道對應造型／披風色系的月光殘影與月環爆發
+    const { trailColor, accentColor } = resolveTrailColors(state.skinId, state.cloakId);
+    spawnUltAfterimage(state.x, state.y, state.z, state.facingYaw, trailColor);
     spawnUltAfterimage(
       state.x + state.dodgeDirX * 0.65,
       state.y,
       state.z + state.dodgeDirZ * 0.65,
       state.facingYaw,
-      0xe0f2fe
+      accentColor
     );
-    spawnImpactRing(state.x, state.z, 0x7dd3fc, 0.4, 3.2, 0.34, state.currentGroundY + 0.07);
-    spawnSkillBurst(state.x, state.y + 0.9, state.z, 0x7dd3fc, 16, 6.4, 0.36);
+    spawnImpactRing(state.x, state.z, trailColor, 0.4, 3.2, 0.34, state.currentGroundY + 0.07);
+    spawnSkillBurst(state.x, state.y + 0.9, state.z, accentColor, 16, 6.4, 0.36);
 
     // 自動朝攻擊來源（或鎖定目標／當前朝向）揮出一道高削韌月光反擊劍氣
     let counterYaw = state.facingYaw;
@@ -2898,6 +3123,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     syncSlashColorForWeapon(weapon);
 
     state.actionMode = 'idle';
+    state.hasSoftLockTarget = false;
     state.gliding = false;
     state.queuedInput = null;
     state.inHitWindow = false;
@@ -3421,11 +3647,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   function triggerUltimate(targets?: readonly THREE.Vector3[]): void {
     if (state.hp <= 0) return;
     soundManager.unlock();
+    syncCachedTargets(targets);
     grantSuperArmor(1.2);
     state.gliding = false;
-    if (!snapFacingToLockTarget() && state.lastInputLenSq > 0.02) {
-      state.facingYaw = Math.atan2(state.lastInputX, state.lastInputZ);
-    }
+    alignAttackFacing(true);
     _vec3A.set(state.x, state.y, state.z);
     spirits.onResonancePulse(_vec3A, targets, state.hasLockedTarget ? state.lockedTarget : null);
 
@@ -3501,10 +3726,6 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.lungeVz = 0;
       slashVfx.visible = false;
       slashVfx2.visible = false;
-
-      if (!snapFacingToLockTarget() && state.lastInputLenSq > 0.02) {
-        state.facingYaw = Math.atan2(state.lastInputX, state.lastInputZ);
-      }
 
       state.ultKatanaTimer = 1.0;
       state.ultKatanaFlashCount = 0;
@@ -3595,6 +3816,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   ): { x: number; z: number } {
     if (state.hasLockedTarget) {
       return { x: state.lockedTarget.x, z: state.lockedTarget.z };
+    }
+    if (state.hasSoftLockTarget) {
+      return { x: state.softLockTarget.x, z: state.softLockTarget.z };
     }
     const fwdX = Math.sin(state.facingYaw);
     const fwdZ = Math.cos(state.facingYaw);
@@ -4155,12 +4379,43 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           ? (lockedTargetPos as readonly THREE.Vector3[])
           : undefined);
     state.currentGroundY = resolvedGroundY;
+    state.lastCameraYaw = cameraYaw;
+    syncCachedTargets(targets);
 
     if (resolvedLockedPos) {
       state.hasLockedTarget = true;
       state.lockedTarget.copy(resolvedLockedPos);
+      state.hasSoftLockTarget = false;
     } else {
       state.hasLockedTarget = false;
+    }
+
+    if (state.hasSoftLockTarget) {
+      if (
+        state.hp <= 0 ||
+        state.dodging ||
+        (state.actionMode === 'idle' && state.ultTwinTimer <= 0 && state.ultKatanaTimer <= 0)
+      ) {
+        state.hasSoftLockTarget = false;
+      } else {
+        let tracked: THREE.Vector3 | null = null;
+        let bestTrackDistSq = 2.8 * 2.8;
+        for (let i = 0; i < cachedTargetsCount; i++) {
+          const tgt = cachedTargetsPool[i];
+          const dx = tgt.x - state.softLockTarget.x;
+          const dz = tgt.z - state.softLockTarget.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestTrackDistSq) {
+            bestTrackDistSq = dSq;
+            tracked = tgt;
+          }
+        }
+        if (tracked) {
+          state.softLockTarget.copy(tracked);
+        } else {
+          state.hasSoftLockTarget = false;
+        }
+      }
     }
 
     frameAoEPulses.length = 0;
@@ -4193,6 +4448,22 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       const prevElapsed = 0.72 - state.ultTwinTimer;
       state.ultTwinTimer = Math.max(0, state.ultTwinTimer - dt);
       const ultElapsed = 0.72 - state.ultTwinTimer;
+      if (state.hasLockedTarget) {
+        const ldx = state.lockedTarget.x - state.x;
+        const ldz = state.lockedTarget.z - state.z;
+        if (ldx * ldx + ldz * ldz > 0.0004) {
+          state.facingYaw = lerpAngle(state.facingYaw, Math.atan2(ldx, ldz), 1 - Math.exp(-16 * dt));
+        }
+      } else if (state.hasSoftLockTarget) {
+        const sdx = state.softLockTarget.x - state.x;
+        const sdz = state.softLockTarget.z - state.z;
+        if (sdx * sdx + sdz * sdz > 0.0004) {
+          const targetYaw = Math.atan2(sdx, sdz);
+          if (Math.abs(wrapAngleDiff(state.facingYaw, targetYaw)) <= Math.PI * 0.65) {
+            state.facingYaw = lerpAngle(state.facingYaw, targetYaw, 1 - Math.exp(-14 * dt));
+          }
+        }
+      }
       const dashSpd = ultElapsed < 0.45 ? 14.0 : 5.5;
       state.x += Math.sin(state.facingYaw) * dashSpd * dt;
       state.z += Math.cos(state.facingYaw) * dashSpd * dt;
@@ -4433,6 +4704,33 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     const hasLockDir = state.hasLockedTarget && lockDx * lockDx + lockDz * lockDz > 0.0001;
     const lockYaw = hasLockDir ? Math.atan2(lockDx, lockDz) : state.facingYaw;
 
+    let hasSoftDir = false;
+    let softYaw = state.facingYaw;
+    let softDistSq = 0;
+    if (!hasLockDir && state.hasSoftLockTarget) {
+      const sdx = state.softLockTarget.x - state.x;
+      const sdz = state.softLockTarget.z - state.z;
+      softDistSq = sdx * sdx + sdz * sdz;
+      if (softDistSq > 0.0004) {
+        const candidateYaw = Math.atan2(sdx, sdz);
+        if (Math.abs(wrapAngleDiff(state.facingYaw, candidateYaw)) <= Math.PI * 0.62) {
+          if (input.lenSq > 0.25) {
+            const invInput = 1 / Math.sqrt(input.lenSq);
+            const invSoft = 1 / Math.sqrt(softDistSq);
+            const stickDot =
+              input.x * invInput * (sdx * invSoft) + input.z * invInput * (sdz * invSoft);
+            if (stickDot >= -0.15) {
+              hasSoftDir = true;
+              softYaw = candidateYaw;
+            }
+          } else {
+            hasSoftDir = true;
+            softYaw = candidateYaw;
+          }
+        }
+      }
+    }
+
     // 移動控制（雙刀常駐 +15% 移速；弓箭弱攻 100% 全速奔跑不減速；鎖定時支援繞圈側移並維持面向目標）
     if (state.dodging) {
       state.dodgeTimer += dt;
@@ -4461,6 +4759,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     ) {
       if (hasLockDir) {
         state.facingYaw = lerpAngle(state.facingYaw, lockYaw, 1 - Math.exp(-12 * dt));
+      } else if (hasSoftDir) {
+        state.facingYaw = lerpAngle(state.facingYaw, softYaw, 1 - Math.exp(-10 * dt));
       } else if (input.lenSq > 0.02) {
         const targetYaw = Math.atan2(input.x, input.z);
         state.facingYaw = lerpAngle(state.facingYaw, targetYaw, 1 - Math.exp(-7 * dt));
@@ -4504,9 +4804,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.facingYaw = lerpAngle(state.facingYaw, lockYaw, 1 - Math.exp(-lockTurnRate * dt));
       } else {
         const isBowMobileFire = currentWeapon === 'starlight_bow' && state.actionMode === 'light';
-        const turnRate = state.actionMode !== 'idle' && !isBowMobileFire ? 5.5 : 16;
-        const targetYaw = Math.atan2(nx, nz);
-        state.facingYaw = lerpAngle(state.facingYaw, targetYaw, 1 - Math.exp(-turnRate * dt));
+        if (hasSoftDir && state.actionMode !== 'idle' && !isBowMobileFire) {
+          state.facingYaw = lerpAngle(state.facingYaw, softYaw, 1 - Math.exp(-13 * dt));
+        } else {
+          const turnRate = state.actionMode !== 'idle' && !isBowMobileFire ? 5.5 : 16;
+          const targetYaw = Math.atan2(nx, nz);
+          state.facingYaw = lerpAngle(state.facingYaw, targetYaw, 1 - Math.exp(-turnRate * dt));
+        }
       }
       speedRatio = input.mag;
     } else {
@@ -4519,14 +4823,38 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         // 待機或原地施招期間持續平滑轉向鎖定目標
         const lockTurnRate = state.actionMode !== 'idle' ? 18 : 14;
         state.facingYaw = lerpAngle(state.facingYaw, lockYaw, 1 - Math.exp(-lockTurnRate * dt));
+      } else if (hasSoftDir && state.actionMode !== 'idle') {
+        state.facingYaw = lerpAngle(state.facingYaw, softYaw, 1 - Math.exp(-14 * dt));
       }
     }
 
-    // 揮砍前衝或後躍動量衰減
+    // 揮砍前衝或後躍動量衰減（鎖定或軟鎖定期間微調前衝方向朝向目標，並避免貼身揮砍穿模滑過頭）
     if (Math.abs(state.lungeVx) > 0.02 || Math.abs(state.lungeVz) > 0.02) {
+      const curFwdX = Math.sin(state.facingYaw);
+      const curFwdZ = Math.cos(state.facingYaw);
+      const isForwardLunge =
+        currentWeapon !== 'starlight_bow' &&
+        state.actionMode !== 'idle' &&
+        state.lungeVx * curFwdX + state.lungeVz * curFwdZ > 0.01;
+      if (isForwardLunge && (hasLockDir || hasSoftDir)) {
+        const lungeSpd = Math.hypot(state.lungeVx, state.lungeVz);
+        state.lungeVx = curFwdX * lungeSpd;
+        state.lungeVz = curFwdZ * lungeSpd;
+      }
       state.x += state.lungeVx * dt;
       state.z += state.lungeVz * dt;
-      const lungeDamp = Math.exp(-12 * dt);
+      const isPassThrough =
+        (currentWeapon === 'katana' && state.actionMode === 'light' && state.lightStep === 4) ||
+        (state.actionMode === 'heavy' &&
+          (state.heavyKind === 'kt_c5' || state.heavyKind === 'bs_alt_cross'));
+      const activeTargetDistSq = hasLockDir
+        ? lockDx * lockDx + lockDz * lockDz
+        : hasSoftDir
+          ? softDistSq
+          : Infinity;
+      const lungeDecayRate =
+        isForwardLunge && !isPassThrough && activeTargetDistSq < 0.95 * 0.95 ? 24 : 12;
+      const lungeDamp = Math.exp(-lungeDecayRate * dt);
       state.lungeVx *= lungeDamp;
       state.lungeVz *= lungeDamp;
     }
@@ -4632,7 +4960,28 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       if (state.gliding && !state.grounded) {
         cape.rotation.x = THREE.MathUtils.damp(cape.rotation.x, 1.14 + Math.sin(elapsed * 10) * 0.07, 14, dt);
         cape.scale.set(1.36, 1.06, 1.15);
+        glideRibbonGroup.visible = true;
+        const flutter = 0.85 + Math.sin(elapsed * 18) * 0.18;
+        sharedMats.glideRibbonOuter.opacity = 0.38 + Math.sin(elapsed * 14) * 0.12;
+        sharedMats.glideRibbonAccent.opacity = 0.44 + Math.cos(elapsed * 15) * 0.12;
+        for (let rIdx = 0; rIdx < glideRibbons.length; rIdx++) {
+          const ribbon = glideRibbons[rIdx];
+          const side = rIdx === 0 ? -1 : 1;
+          ribbon.scale.set(1, flutter, 1);
+          ribbon.rotation.z = side * Math.sin(elapsed * 14 + rIdx) * 0.12;
+        }
+        state.glideTrailTimer += dt;
+        if (state.glideTrailTimer >= 0.075) {
+          state.glideTrailTimer = 0;
+          const { trailColor, accentColor } = resolveTrailColors(state.skinId, state.cloakId);
+          const backX = state.x - Math.sin(state.facingYaw) * 0.24;
+          const backZ = state.z - Math.cos(state.facingYaw) * 0.24;
+          spawnSkillBurst(backX, state.y + 0.62, backZ, trailColor, 1, 1.4, 0.24);
+          spawnSkillBurst(backX, state.y + 0.56, backZ, accentColor, 1, 1.2, 0.2);
+        }
       } else {
+        glideRibbonGroup.visible = false;
+        state.glideTrailTimer = 0;
         cape.rotation.x = THREE.MathUtils.damp(cape.rotation.x, 0.24 + breath * 0.04, 14, dt);
         cape.scale.set(1, 1, 1);
       }
@@ -6530,6 +6879,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
     ultKatanaSlashes.length = 0;
     ultKatanaTargets.length = 0;
+    cachedTargetsPool.length = 0;
+    cachedTargetsCount = 0;
+    state.hasSoftLockTarget = false;
 
     arrowMeshPool.length = 0;
 
@@ -6552,7 +6904,20 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     triggerJump,
     setWeapon,
     getCurrentWeapon,
-    setSkin: (skinId: SkinId) => applySkin(skinId),
+    setSkin: (skinId: SkinId) => {
+      state.skinId = skinId;
+      applySkin(skinId);
+      const { trailColor, accentColor } = resolveTrailColors(state.skinId, state.cloakId);
+      sharedMats.glideRibbonOuter.color.setHex(trailColor);
+      sharedMats.glideRibbonAccent.color.setHex(accentColor);
+    },
+    setCloak: (cloakId: CloakId) => {
+      state.cloakId = cloakId;
+      applyCloak(cloakId);
+      const { trailColor, accentColor } = resolveTrailColors(state.skinId, state.cloakId);
+      sharedMats.glideRibbonOuter.color.setHex(trailColor);
+      sharedMats.glideRibbonAccent.color.setHex(accentColor);
+    },
     applyUpgrades,
     takeDamage,
     usePotion,
@@ -6583,6 +6948,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.grounded = true;
       state.gliding = false;
       state.dodging = false;
+      state.hasSoftLockTarget = false;
       state.hurtInvulnTimer = Math.max(state.hurtInvulnTimer, 0.9);
       root.position.set(x, y, z);
       spawnSkillBurst(x, y + 0.9, z, 0x38bdf8, 16, 5.4, 0.36);
