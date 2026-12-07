@@ -1,6 +1,8 @@
 import { MAP_CONFIGS, type MapId } from './maps';
-import { SKIN_CONFIGS, type SkinId } from './rabbitModel';
+import { SKIN_CONFIGS, SKIN_ORDER, SKIN_PRICES, type SkinId } from './skinConfigs';
 import { WEAPON_CONFIGS, type WeaponId } from './weapons';
+
+export { SKIN_ORDER, SKIN_PRICES };
 
 export interface SaveData {
   /** 微光碎片數量 */
@@ -20,22 +22,6 @@ export interface SaveData {
   /** 六把武器各自的鍛造強化等級（0~10 級，每級 +15% 傷害倍率） */
   weaponLevels: Record<WeaponId, number>;
 }
-
-export const SKIN_ORDER: readonly SkinId[] = [
-  'moonlight_knight',
-  'shadow_assassin',
-  'astral_paladin',
-  'crimson_bloodhunter',
-  'inari_miko',
-];
-
-export const SKIN_PRICES: Record<SkinId, number> = {
-  moonlight_knight: 0,
-  shadow_assassin: 30,
-  astral_paladin: 80,
-  crimson_bloodhunter: 120,
-  inari_miko: 160,
-};
 
 export const MAX_UPGRADE_LEVEL = 10;
 

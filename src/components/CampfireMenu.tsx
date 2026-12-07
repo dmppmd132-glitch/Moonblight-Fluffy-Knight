@@ -15,12 +15,17 @@ import {
   getMaxHp,
   getWeaponUpgradeCost,
   MAX_UPGRADE_LEVEL,
-  SKIN_ORDER,
-  SKIN_PRICES,
   type SaveData,
 } from '../game/saveData';
 import type { CampfireCameraMode } from '../game/campfireScene';
-import { SKIN_CONFIGS, type SkinId, type WeaponType } from '../game/rabbitModel';
+import type { WeaponType } from '../game/rabbitModel';
+import {
+  SKIN_CONFIGS,
+  SKIN_DESCRIPTIONS,
+  SKIN_ORDER,
+  SKIN_PRICES,
+  type SkinId,
+} from '../game/skinConfigs';
 import { WEAPON_CONFIGS, WEAPON_LIST, type WeaponId } from '../game/weapons';
 
 export type CampfireMenuMode = CampfireCameraMode | 'map_select' | 'forge';
@@ -59,37 +64,6 @@ export interface CampfireMenuProps {
 function toHexColor(colorNum: number): string {
   return `#${colorNum.toString(16).padStart(6, '0')}`;
 }
-
-const SKIN_DESCRIPTIONS: Record<
-  SkinId,
-  { subtitle: string; summary: string; accent: string }
-> = {
-  moonlight_knight: {
-    subtitle: 'Moonlight Knight',
-    summary: '象牙白絨毛 · 女武神銀翼冠 · 深紫短披風',
-    accent: '#38bdf8',
-  },
-  shadow_assassin: {
-    subtitle: 'Shadow Assassin',
-    summary: '深炭黑絨毛 · 緋紅雙瞳 · 暗金十字半盔',
-    accent: '#facc15',
-  },
-  astral_paladin: {
-    subtitle: 'Astral Paladin',
-    summary: '雪白絨毛 · 雙翼金龍王冠 · 寶藍金甲光翼',
-    accent: '#60a5fa',
-  },
-  crimson_bloodhunter: {
-    subtitle: 'Crimson Bloodhunter',
-    summary: '銀灰絨毛 · 哥德三角帽 · 猩紅高領風衣',
-    accent: '#f87171',
-  },
-  inari_miko: {
-    subtitle: 'Inari Miko',
-    summary: '櫻白絨毛 · 側戴白狐面具 · 注連繩金鈴巫服',
-    accent: '#fb7185',
-  },
-};
 
 export const CampfireMenu: React.FC<CampfireMenuProps> = ({
   mode,

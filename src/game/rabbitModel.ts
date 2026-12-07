@@ -1,7 +1,13 @@
 import * as THREE from 'three';
+import {
+  SKIN_CONFIGS,
+  type SkinConfig,
+  type SkinHeadgearType,
+  type SkinId,
+} from './skinConfigs';
 import type { WeaponId } from './weapons';
 
-export type { WeaponId };
+export { SKIN_CONFIGS, type SkinConfig, type SkinHeadgearType, type SkinId, type WeaponId };
 
 const _vec3A = new THREE.Vector3();
 const _vec3B = new THREE.Vector3();
@@ -1127,94 +1133,6 @@ interface OrbitingRuneConfig {
 }
 
 export type WeaponType = WeaponId;
-
-export type SkinId =
-  | 'moonlight_knight'
-  | 'shadow_assassin'
-  | 'astral_paladin'
-  | 'crimson_bloodhunter'
-  | 'inari_miko';
-
-export interface SkinConfig {
-  id: SkinId;
-  name: string;
-  furColor: number;
-  innerEarColor: number;
-  eyeColor: number;
-  eyeEmissive: number;
-  cloakColor: number;
-  trimColor: number;
-  armorColor: number;
-  headgear:
-    | 'valkyrie_circlet'
-    | 'crusader_helm'
-    | 'astral_crown'
-    | 'hunter_tricorn'
-    | 'kitsune_mask';
-}
-
-export const SKIN_CONFIGS: Record<SkinId, SkinConfig> = {
-  moonlight_knight: {
-    id: 'moonlight_knight',
-    name: '月光騎士',
-    furColor: 0xe8eaf0,
-    innerEarColor: 0xf4aec2,
-    eyeColor: 0x090b10,
-    eyeEmissive: 0x000000,
-    cloakColor: 0x451238,
-    trimColor: 0xcf9e3e,
-    armorColor: 0x566070,
-    headgear: 'valkyrie_circlet',
-  },
-  shadow_assassin: {
-    id: 'shadow_assassin',
-    name: '暗影黑兔',
-    furColor: 0x1c1e26,
-    innerEarColor: 0x4c1d24,
-    eyeColor: 0xef4444,
-    eyeEmissive: 0xdc2626,
-    cloakColor: 0x0f1117,
-    trimColor: 0xfacc15,
-    armorColor: 0x262936,
-    headgear: 'crusader_helm',
-  },
-  astral_paladin: {
-    id: 'astral_paladin',
-    name: '蒼穹星界聖騎',
-    furColor: 0xf8fafc,
-    innerEarColor: 0xf4aec2,
-    eyeColor: 0x0f172a,
-    eyeEmissive: 0x000000,
-    cloakColor: 0x1d4ed8,
-    trimColor: 0xfacc15,
-    armorColor: 0x1d4ed8,
-    headgear: 'astral_crown',
-  },
-  crimson_bloodhunter: {
-    id: 'crimson_bloodhunter',
-    name: '緋紅血月獵人',
-    furColor: 0xd1d5db,
-    innerEarColor: 0x9ca3af,
-    eyeColor: 0xef4444,
-    eyeEmissive: 0xdc2626,
-    cloakColor: 0x7f1d1d,
-    trimColor: 0x9ca3af,
-    armorColor: 0x1f242d,
-    headgear: 'hunter_tricorn',
-  },
-  inari_miko: {
-    id: 'inari_miko',
-    name: '稻荷神域巫祝',
-    furColor: 0xfff1f2,
-    innerEarColor: 0xf9a8d4,
-    eyeColor: 0xf59e0b,
-    eyeEmissive: 0xd97706,
-    cloakColor: 0xdc2626,
-    trimColor: 0xfbbf24,
-    armorColor: 0xdc2626,
-    headgear: 'kitsune_mask',
-  },
-};
 
 export interface RabbitModelRefs {
   root: THREE.Group;
