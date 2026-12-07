@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { soundManager } from './sound';
 import type { SwordHitbox } from './player';
+import { spawnBreakPopup, spawnDamagePopup } from './combatPopups';
 
 export type BossType = 'direwolf' | 'executioner' | 'warden';
 export type BossAttackType = 'slam' | 'cleave' | 'charge' | 'execution';
@@ -29,6 +30,10 @@ export interface BossOptions {
 export interface BossUpdateResult {
   didHitBoss: boolean;
   didHeavyHit: boolean;
+  didCritHit: boolean;
+  didUltHit: boolean;
+  didUltFinaleHit: boolean;
+  bossPoiseBroken: boolean;
   bossKilled: boolean;
   playerDamaged: number;
   attackerPos: THREE.Vector3 | null;
@@ -37,12 +42,18 @@ export interface BossUpdateResult {
   collectedShards: number;
   hp: number;
   maxHp: number;
+  poise: number;
+  maxPoise: number;
+  staggered: boolean;
   name: string;
 }
 
 export interface BossStateSnapshot {
   hp: number;
   maxHp: number;
+  poise: number;
+  maxPoise: number;
+  staggered: boolean;
   name: string;
   alive: boolean;
   dying: boolean;
@@ -107,6 +118,7 @@ type BossPhaseState =
   | 'telegraph'
   | 'execute'
   | 'recover'
+  | 'staggered'
   | 'dying'
   | 'dead';
 
@@ -613,6 +625,7 @@ export function createBoss(
     : isExecutioner
       ? EXECUTIONER_MAX_HP
       : WARDEN_MAX_HP;
+  const BOSS_MAX_POISE = isDirewolf ? 120 : isExecutioner ? 165 : 210;
   const BOSS_SHARD_DROP_COUNT = isDirewolf
     ? DIREWOLF_SHARD_DROP_COUNT
     : isExecutioner
@@ -2755,6 +2768,9 @@ export function createBoss(
   // 4. Boss 戰鬥 AI、招式循環與霸體受擊狀態
   // =========================================================================
   let hp = BOSS_MAX_HP;
+  let poise = BOSS_MAX_POISE;
+  let staggerTimer = 0;
+  let poiseRegenDelay = 0;
   let elapsed = 0;
   const hitAttackIds = new Set<number>();
   let flashTimer = 0;
@@ -2926,9 +2942,25 @@ export function createBoss(
 
   function checkBossSwordHit(
     swordHitbox: SwordHitbox | readonly SwordHitbox[]
-  ): { didHit: boolean; didHeavyHit: boolean; killed: boolean } {
+  ): {
+    didHit: boolean;
+    didHeavyHit: boolean;
+    didCritHit: boolean;
+    didUltHit: boolean;
+    didUltFinaleHit: boolean;
+    poiseBroken: boolean;
+    killed: boolean;
+  } {
     if (phaseState === 'dying' || phaseState === 'dead') {
-      return { didHit: false, didHeavyHit: false, killed: false };
+      return {
+        didHit: false,
+        didHeavyHit: false,
+        didCritHit: false,
+        didUltHit: false,
+        didUltFinaleHit: false,
+        poiseBroken: false,
+        killed: false,
+      };
     }
 
     const hitboxes: readonly SwordHitbox[] = Array.isArray(swordHitbox)
@@ -2937,6 +2969,10 @@ export function createBoss(
 
     let didHitAny = false;
     let didHeavyHit = false;
+    let didCritHit = false;
+    let didUltHit = false;
+    let didUltFinaleHit = false;
+    let poiseBroken = false;
     let killed = false;
     const bx = root.position.x;
     const bz = root.position.z;
@@ -2978,12 +3014,58 @@ export function createBoss(
       }
       hitAttackIds.add(hb.attackId);
       hb.onHit?.(bx, bz);
-      hp = Math.max(0, hp - hb.damage);
+      const dealtDamage =
+        phaseState === 'staggered' ? Math.round(hb.damage * 1.25) : hb.damage;
+      hp = Math.max(0, hp - dealtDamage);
       didHitAny = true;
       if (hb.isHeavyOrUlt) {
         didHeavyHit = true;
       }
+      if (hb.isCrit) {
+        didCritHit = true;
+      }
+      if (hb.isUlt) {
+        didUltHit = true;
+      }
+      if (hb.isUltFinale) {
+        didUltFinaleHit = true;
+      }
       applyFlashWhite();
+
+      const hitY = root.position.y + (isDirewolf ? 1.85 : isExecutioner ? 2.25 : 2.55);
+      spawnDamagePopup(
+        bx,
+        hitY,
+        bz,
+        dealtDamage,
+        hb.isCrit ? 'crit' : hb.isUlt ? 'ult' : 'normal'
+      );
+
+      if (hp > 0 && phaseState !== 'staggered') {
+        const poiseDmg =
+          (hb.poiseDamage ?? 18) * (hb.shieldBreakMult && hb.shieldBreakMult > 1 ? 1.2 : 1);
+        poise = Math.max(0, poise - poiseDmg);
+        poiseRegenDelay = 4.2;
+        if (poise <= 0) {
+          phaseState = 'staggered';
+          currentAttack = null;
+          staggerTimer = 2.2;
+          hideAllTelegraphs();
+          poiseBroken = true;
+          soundManager.playGuardBreak();
+          spawnBreakPopup(bx, hitY + 0.3, bz);
+          spawnShockwave(bx, bz, 0xfacc15, 3.6);
+          spawnSparks(
+            bx,
+            root.position.y + (isDirewolf ? 1.2 : 1.5),
+            bz,
+            0xfacc15,
+            24,
+            8.2,
+            0.46
+          );
+        }
+      }
 
       const sparkX = bx - (dist > 0.01 ? (dx / dist) * 0.7 : 0);
       const sparkZ = bz - (dist > 0.01 ? (dz / dist) * 0.7 : 0);
@@ -3026,7 +3108,15 @@ export function createBoss(
       }
     }
 
-    return { didHit: didHitAny, didHeavyHit, killed };
+    return {
+      didHit: didHitAny,
+      didHeavyHit,
+      didCritHit,
+      didUltHit,
+      didUltFinaleHit,
+      poiseBroken,
+      killed,
+    };
   }
 
   function updateVfxAndLoot(dt: number, playerPos: THREE.Vector3): number {
@@ -3405,6 +3495,24 @@ export function createBoss(
         phaseState = 'idle_chase';
         currentAttack = null;
         attackCooldown = 1.05;
+      }
+    } else if (phaseState === 'staggered') {
+      staggerTimer -= dt;
+      bodyRig.position.y = THREE.MathUtils.lerp(bodyRig.position.y, -0.22, 10 * dt);
+      wp.torsoGroup.rotation.x = THREE.MathUtils.lerp(wp.torsoGroup.rotation.x, 0.24, 10 * dt);
+      wp.torsoGroup.rotation.z = Math.sin(elapsed * 26) * 0.05;
+      wp.headPivot.rotation.x = THREE.MathUtils.lerp(wp.headPivot.rotation.x, 0.36, 10 * dt);
+      for (let i = 0; i < wp.legs.length; i++) {
+        const leg = wp.legs[i];
+        leg.hip.rotation.x = THREE.MathUtils.lerp(leg.hip.rotation.x, 0.35, 10 * dt);
+        leg.knee.rotation.x = THREE.MathUtils.lerp(leg.knee.rotation.x, -0.45, 10 * dt);
+      }
+      if (staggerTimer <= 0) {
+        wp.torsoGroup.rotation.z = 0;
+        poise = BOSS_MAX_POISE;
+        phaseState = 'idle_chase';
+        currentAttack = null;
+        attackCooldown = 0.85;
       }
     }
 
@@ -3785,6 +3893,19 @@ export function createBoss(
         currentAttack = null;
         attackCooldown = 1.15;
       }
+    } else if (phaseState === 'staggered') {
+      staggerTimer -= dt;
+      bodyRig.position.y = THREE.MathUtils.lerp(bodyRig.position.y, -0.28, 10 * dt);
+      wp.torsoPivot.rotation.x = THREE.MathUtils.lerp(wp.torsoPivot.rotation.x, 0.38, 10 * dt);
+      wp.torsoPivot.rotation.y = Math.sin(elapsed * 24) * 0.05;
+      wp.armPivotR.rotation.x = THREE.MathUtils.lerp(wp.armPivotR.rotation.x, 0.25, 8 * dt);
+      wp.armPivotL.rotation.x = THREE.MathUtils.lerp(wp.armPivotL.rotation.x, 0.2, 8 * dt);
+      if (staggerTimer <= 0) {
+        poise = BOSS_MAX_POISE;
+        phaseState = 'idle_chase';
+        currentAttack = null;
+        attackCooldown = 0.9;
+      }
     }
 
     resolveBossCollisions();
@@ -3811,6 +3932,9 @@ export function createBoss(
       if (wardenParts) wardenParts.coreLight.intensity = bossCoreLightBaseIntensity;
       if (wolfParts) wolfParts.backLight.intensity = bossBackLightBaseIntensity;
       elapsed = 0;
+      poise = BOSS_MAX_POISE;
+      staggerTimer = 0;
+      poiseRegenDelay = 0;
       phaseState = 'idle_chase';
       currentAttack = null;
       stateTimer = 0;
@@ -3834,12 +3958,19 @@ export function createBoss(
       return {
         didHitBoss: false,
         didHeavyHit: false,
+        didCritHit: false,
+        didUltHit: false,
+        didUltFinaleHit: false,
+        bossPoiseBroken: false,
         bossKilled: false,
         playerDamaged: 0,
         attackerPos: null,
         collectedShards: 0,
         hp,
         maxHp: BOSS_MAX_HP,
+        poise,
+        maxPoise: BOSS_MAX_POISE,
+        staggered: phaseState === 'staggered',
         name: BOSS_NAME,
       };
     }
@@ -3856,6 +3987,13 @@ export function createBoss(
     }
 
     const hitRes = checkBossSwordHit(swordHitbox);
+    if (phaseState !== 'staggered' && phaseState !== 'dying' && phaseState !== 'dead') {
+      if (poiseRegenDelay > 0) {
+        poiseRegenDelay = Math.max(0, poiseRegenDelay - dt);
+      } else if (poise < BOSS_MAX_POISE) {
+        poise = Math.min(BOSS_MAX_POISE, poise + 8 * dt);
+      }
+    }
     const combatRes = isDirewolf
       ? updateDirewolfBehavior(dt, playerPos, playerInvulnerable)
       : updateWardenBehavior(dt, playerPos, playerInvulnerable);
@@ -3865,6 +4003,10 @@ export function createBoss(
     return {
       didHitBoss: hitRes.didHit,
       didHeavyHit: hitRes.didHeavyHit,
+      didCritHit: hitRes.didCritHit,
+      didUltHit: hitRes.didUltHit,
+      didUltFinaleHit: hitRes.didUltFinaleHit,
+      bossPoiseBroken: hitRes.poiseBroken,
       bossKilled: hitRes.killed,
       playerDamaged: combatRes.playerDamaged,
       attackerPos: combatRes.attackerPos,
@@ -3873,6 +4015,9 @@ export function createBoss(
       collectedShards,
       hp,
       maxHp: BOSS_MAX_HP,
+      poise,
+      maxPoise: BOSS_MAX_POISE,
+      staggered: phaseState === 'staggered',
       name: BOSS_NAME,
     };
   }
@@ -3949,6 +4094,9 @@ export function createBoss(
     getState: () => ({
       hp,
       maxHp: BOSS_MAX_HP,
+      poise,
+      maxPoise: BOSS_MAX_POISE,
+      staggered: phaseState === 'staggered',
       name: BOSS_NAME,
       alive: phaseState !== 'dead' && phaseState !== 'dying',
       dying: phaseState === 'dying',

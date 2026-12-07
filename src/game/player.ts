@@ -49,8 +49,14 @@ export interface SwordHitbox {
   poiseDamage?: number;
   /** 對持盾正面格擋與精英怪韌性條的額外破防倍率（太刀專屬高破防） */
   shieldBreakMult?: number;
-  /** 是否為重擊終結技或無雙大招（命中時觸發 0.035 秒微頓幀） */
+  /** 是否為重擊終結技或無雙大招（命中時觸發微頓幀） */
   isHeavyOrUlt?: boolean;
+  /** 本次攻擊是否為暴擊（強化跳字、頓幀與震動） */
+  isCrit?: boolean;
+  /** 是否屬於無雙大招傷害判定 */
+  isUlt?: boolean;
+  /** 是否為無雙大招終結一擊（觸發強震動與高頓幀） */
+  isUltFinale?: boolean;
   /** 命中敵人或 Boss 時觸發的回調（用於單體飛行道具消耗或吸血回復） */
   onHit?: (hitX: number, hitZ: number) => void;
   /** 額外整合的飛行道具與範圍特效判定框（供單一 getSwordHitbox 呼叫者同步取得） */
@@ -305,6 +311,7 @@ interface UltMeteorZone {
 }
 
 interface UltSlashArc {
+  active: boolean;
   mesh: THREE.Mesh<THREE.ExtrudeGeometry, THREE.MeshBasicMaterial>;
   life: number;
   maxLife: number;
@@ -313,6 +320,7 @@ interface UltSlashArc {
 }
 
 interface UltAfterimage {
+  active: boolean;
   mesh: THREE.Group;
   mat: THREE.MeshBasicMaterial;
   life: number;
@@ -731,11 +739,64 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   }
   let impactRingPoolCursor = 0;
   const ultMeteorZones: UltMeteorZone[] = [];
+  const ULT_SLASH_ARC_POOL_SIZE = 14;
   const ultSlashArcs: UltSlashArc[] = [];
+  for (let i = 0; i < ULT_SLASH_ARC_POOL_SIZE; i++) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(sharedGeos.crescentWave, mat);
+    mesh.visible = false;
+    scene.add(mesh);
+    ultSlashArcs.push({
+      active: false,
+      mesh,
+      life: 0,
+      maxLife: 0.24,
+      startScale: 1.35,
+      endScale: 2.65,
+    });
+  }
+  let ultSlashArcPoolCursor = 0;
+
+  const ULT_AFTERIMAGE_POOL_SIZE = 12;
   const ultAfterimages: UltAfterimage[] = [];
+  for (let i = 0; i < ULT_AFTERIMAGE_POOL_SIZE; i++) {
+    const group = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.56,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const body = new THREE.Mesh(sharedGeos.phantomBody, mat);
+    body.position.y = 0.48;
+    const head = new THREE.Mesh(sharedGeos.phantomHead, mat);
+    head.position.y = 0.94;
+    group.add(body);
+    group.add(head);
+    group.visible = false;
+    scene.add(group);
+    ultAfterimages.push({
+      active: false,
+      mesh: group,
+      mat,
+      life: 0,
+      maxLife: 0.34,
+    });
+  }
+  let ultAfterimagePoolCursor = 0;
+
   const ultCoronaZones: UltCoronaZone[] = [];
   const ultScytheZones: UltScytheZone[] = [];
   const ultStarlightRainZones: UltStarlightArrowRainZone[] = [];
+  const arrowMeshPool: THREE.Group[] = [];
   const KATANA_FLASH_POOL_SIZE = 24;
   const ultKatanaSlashes: UltKatanaSlash[] = [];
   for (let i = 0; i < KATANA_FLASH_POOL_SIZE; i++) {
@@ -1206,6 +1267,25 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     return g;
   }
 
+  function acquireArrowMesh(scale = 1): THREE.Group {
+    const recycled = arrowMeshPool.pop();
+    if (recycled) {
+      recycled.rotation.set(0, 0, 0);
+      recycled.scale.setScalar(scale);
+      recycled.visible = true;
+      return recycled;
+    }
+    return buildArrowMesh(scale);
+  }
+
+  function releaseArrowMesh(mesh: THREE.Group): void {
+    scene.remove(mesh);
+    if (mesh.children.length === 4 && arrowMeshPool.length < 32) {
+      mesh.visible = false;
+      arrowMeshPool.push(mesh);
+    }
+  }
+
   function spawnStarlightArrow(
     startPos: THREE.Vector3,
     dirX: number,
@@ -1221,7 +1301,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
   ): void {
     const scale = opts?.scale ?? 1.0;
-    const group = buildArrowMesh(scale);
+    const group = acquireArrowMesh(scale);
     group.position.copy(startPos);
     group.rotation.y = Math.atan2(dirX, dirZ);
     scene.add(group);
@@ -1280,7 +1360,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   }
 
   function spawnSignalArrow(startPos: THREE.Vector3): void {
-    const group = buildArrowMesh(1.25);
+    const group = acquireArrowMesh(1.25);
     group.position.copy(startPos);
     group.rotation.x = -Math.PI * 0.5;
     scene.add(group);
@@ -1689,7 +1769,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     y = state.currentGroundY,
     slowDuration?: number,
     poiseOverride?: number,
-    shieldBreakMult?: number
+    shieldBreakMult?: number,
+    isCrit = false,
+    isUlt = false,
+    isUltFinale = false
   ): void {
     const attackId = allocAttackId();
     frameAoEPulses.push({
@@ -1709,6 +1792,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       poiseDamage: poiseOverride ?? (comboStep >= 3 ? 52 : 24),
       shieldBreakMult,
       isHeavyOrUlt: comboStep >= 3,
+      isCrit,
+      isUlt,
+      isUltFinale,
       onHit,
     });
   }
@@ -2860,58 +2946,65 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     yaw: number,
     colorHex = 0x38bdf8
   ): void {
-    const group = new THREE.Group();
-    const mat = new THREE.MeshBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity: 0.56,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const body = new THREE.Mesh(sharedGeos.phantomBody, mat);
-    body.position.y = 0.48;
-    const head = new THREE.Mesh(sharedGeos.phantomHead, mat);
-    head.position.y = 0.94;
-    group.add(body);
-    group.add(head);
-    group.position.set(x, y, z);
-    group.rotation.y = yaw;
-    scene.add(group);
-    ultAfterimages.push({ mesh: group, mat, life: 0.34, maxLife: 0.34 });
+    let slot: UltAfterimage | null = null;
+    for (let i = 0; i < ULT_AFTERIMAGE_POOL_SIZE; i++) {
+      const idx = (ultAfterimagePoolCursor + i) % ULT_AFTERIMAGE_POOL_SIZE;
+      if (!ultAfterimages[idx].active) {
+        slot = ultAfterimages[idx];
+        ultAfterimagePoolCursor = (idx + 1) % ULT_AFTERIMAGE_POOL_SIZE;
+        break;
+      }
+    }
+    if (!slot) {
+      slot = ultAfterimages[ultAfterimagePoolCursor];
+      ultAfterimagePoolCursor = (ultAfterimagePoolCursor + 1) % ULT_AFTERIMAGE_POOL_SIZE;
+    }
+    slot.active = true;
+    slot.life = 0.34;
+    slot.maxLife = 0.34;
+    slot.mat.color.setHex(colorHex);
+    slot.mat.opacity = 0.56;
+    slot.mesh.position.set(x, y, z);
+    slot.mesh.rotation.y = yaw;
+    slot.mesh.visible = true;
   }
 
   function spawnUltTwinSlashArcs(): void {
     const fwdX = Math.sin(state.facingYaw);
     const fwdZ = Math.cos(state.facingYaw);
     for (let k = 0; k < 2; k++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: k === 0 ? 0x38bdf8 : 0x2dd4bf,
-        transparent: true,
-        opacity: 0.92,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const mesh = new THREE.Mesh(sharedGeos.crescentWave, mat);
-      mesh.position.set(
+      let slot: UltSlashArc | null = null;
+      for (let i = 0; i < ULT_SLASH_ARC_POOL_SIZE; i++) {
+        const idx = (ultSlashArcPoolCursor + i) % ULT_SLASH_ARC_POOL_SIZE;
+        if (!ultSlashArcs[idx].active) {
+          slot = ultSlashArcs[idx];
+          ultSlashArcPoolCursor = (idx + 1) % ULT_SLASH_ARC_POOL_SIZE;
+          break;
+        }
+      }
+      if (!slot) {
+        slot = ultSlashArcs[ultSlashArcPoolCursor];
+        ultSlashArcPoolCursor = (ultSlashArcPoolCursor + 1) % ULT_SLASH_ARC_POOL_SIZE;
+      }
+      slot.active = true;
+      slot.life = 0.24;
+      slot.maxLife = 0.24;
+      slot.startScale = 1.35;
+      slot.endScale = 2.65;
+      slot.mesh.material.color.setHex(k === 0 ? 0x38bdf8 : 0x2dd4bf);
+      slot.mesh.material.opacity = 0.92;
+      slot.mesh.position.set(
         state.x + fwdX * 0.6,
         state.y + 0.85 + (k === 0 ? 0.12 : -0.08),
         state.z + fwdZ * 0.6
       );
-      mesh.rotation.set(
+      slot.mesh.rotation.set(
         Math.PI * 0.5 + (Math.random() - 0.5) * 0.8,
         Math.random() * Math.PI * 2,
         (k === 0 ? 1 : -1) * (0.45 + Math.random() * 0.45)
       );
-      mesh.scale.setScalar(1.35);
-      scene.add(mesh);
-      ultSlashArcs.push({
-        mesh,
-        life: 0.24,
-        maxLife: 0.24,
-        startScale: 1.35,
-        endScale: 2.65,
-      });
+      slot.mesh.scale.setScalar(1.35);
+      slot.mesh.visible = true;
     }
   }
 
@@ -3314,7 +3407,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       spawnUltCoronaZone(state.x, state.z);
       emitRadialPulse(state.x, state.z, 7.5, 195, 1.35, (hx, hz) => {
         spawnSkillBurst(hx, state.currentGroundY + 0.9, hz, 0xfef08a, 8, 5.8, 0.34);
-      }, 3, state.currentGroundY, 4.0);
+      }, 3, state.currentGroundY, 4.0, undefined, undefined, false, true, false);
       spawnImpactRing(state.x, state.z, 0xfacc15, 0.8, 7.5, 0.44, state.currentGroundY + 0.08);
       spawnImpactRing(state.x, state.z, 0x38bdf8, 0.6, 6.4, 0.38, state.currentGroundY + 0.085);
       soundManager.playMagicCast();
@@ -3339,7 +3432,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           spawnSkillBurst(state.x, state.y + 1.0, state.z, 0x34d399, 6, 3.8, 0.32);
           soundManager.playHeal();
         }
-      }, 3, state.currentGroundY);
+      }, 3, state.currentGroundY, undefined, undefined, undefined, false, true, false);
       soundManager.playSlash(3);
       soundManager.playSkillBurst();
       return;
@@ -3482,7 +3575,15 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     for (let i = projectiles.length - 1; i >= 0; i--) {
       const p = projectiles[i];
       if (p.consumed || p.life <= 0) {
-        scene.remove(p.mesh);
+        if (
+          p.kind === 'starlight_arrow' ||
+          p.kind === 'piercing_arrow' ||
+          p.kind === 'signal_arrow'
+        ) {
+          releaseArrowMesh(p.mesh);
+        } else {
+          scene.remove(p.mesh);
+        }
         projectiles.splice(i, 1);
         continue;
       }
@@ -3492,7 +3593,15 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         if (p.kind === 'signal_arrow') {
           spawnSkillBurst(p.pos.x, p.pos.y, p.pos.z, 0xfacc15, 16, 6.2, 0.36);
         }
-        scene.remove(p.mesh);
+        if (
+          p.kind === 'starlight_arrow' ||
+          p.kind === 'piercing_arrow' ||
+          p.kind === 'signal_arrow'
+        ) {
+          releaseArrowMesh(p.mesh);
+        } else {
+          scene.remove(p.mesh);
+        }
         projectiles.splice(i, 1);
         continue;
       }
@@ -3701,7 +3810,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           const ax = zone.centerX + Math.cos(angle) * rad;
           const az = zone.centerZ + Math.sin(angle) * rad;
 
-          const arrowMesh = buildArrowMesh(1.14);
+          const arrowMesh = acquireArrowMesh(1.14);
           arrowMesh.position.set(ax, zone.groundY + 10.5, az);
           arrowMesh.rotation.x = Math.PI * 0.5;
           scene.add(arrowMesh);
@@ -3721,7 +3830,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         a.y += a.vy * dt;
         a.mesh.position.y = a.y;
         if (a.y <= zone.groundY + 0.18) {
-          scene.remove(a.mesh);
+          releaseArrowMesh(a.mesh);
           zone.arrows.splice(j, 1);
           spawnSkillBurst(a.x, zone.groundY + 0.28, a.z, 0xfacc15, 8, 5.2, 0.25);
           spawnImpactRing(a.x, a.z, 0xfef08a, 0.28, 1.85, 0.22, zone.groundY + 0.05);
@@ -3793,7 +3902,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           m.pillarMesh.visible = true;
           emitRadialPulse(m.tx, m.tz, 6.5, 220, 2.3, (hx, hz) => {
             spawnSkillBurst(hx, m.groundY + 0.9, hz, 0xfacc15, 10, 6.6, 0.36);
-          }, 3, m.groundY);
+          }, 3, m.groundY, undefined, undefined, undefined, false, true, true);
           spawnImpactRing(m.tx, m.tz, 0xa855f7, 0.8, 6.5, 0.44, m.groundY + 0.08);
           spawnImpactRing(m.tx, m.tz, 0xfacc15, 0.5, 5.4, 0.38, m.groundY + 0.085);
           spawnSkillBurst(m.tx, m.groundY + 0.9, m.tz, 0xfacc15, 26, 10.2, 0.46);
@@ -3821,13 +3930,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       }
     }
 
-    for (let i = ultSlashArcs.length - 1; i >= 0; i--) {
+    for (let i = 0; i < ultSlashArcs.length; i++) {
       const a = ultSlashArcs[i];
+      if (!a.active) continue;
       a.life -= dt;
       if (a.life <= 0) {
-        scene.remove(a.mesh);
-        a.mesh.material.dispose();
-        ultSlashArcs.splice(i, 1);
+        a.active = false;
+        a.mesh.visible = false;
         continue;
       }
       const p = 1 - a.life / a.maxLife;
@@ -3835,13 +3944,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       a.mesh.material.opacity = (1 - p) * 0.92;
     }
 
-    for (let i = ultAfterimages.length - 1; i >= 0; i--) {
+    for (let i = 0; i < ultAfterimages.length; i++) {
       const af = ultAfterimages[i];
+      if (!af.active) continue;
       af.life -= dt;
       if (af.life <= 0) {
-        scene.remove(af.mesh);
-        af.mat.dispose();
-        ultAfterimages.splice(i, 1);
+        af.active = false;
+        af.mesh.visible = false;
         continue;
       }
       af.mat.opacity = (af.life / af.maxLife) * 0.56;
@@ -3854,7 +3963,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       const fade = t < 0.15 ? t / 0.15 : Math.max(0, 1 - (t - 0.15) / 0.85);
       if (!c.secondBurstDone && c.elapsed >= 0.18) {
         c.secondBurstDone = true;
-        emitRadialPulse(c.x, c.z, 7.5, 85, 1.0, undefined, 3, c.groundY, 4.0);
+        emitRadialPulse(c.x, c.z, 7.5, 85, 1.0, undefined, 3, c.groundY, 4.0, undefined, undefined, false, true, true);
         spawnSkillBurst(c.x, c.groundY + 1.2, c.z, 0xfef08a, 24, 9.6, 0.44);
       }
       c.group.rotation.y += dt * 3.8;
@@ -3923,7 +4032,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         const pulseTimes = [0.15, 0.4, 0.65, 0.9, 1.15, 1.4];
         while (rz.pulseIndex < pulseTimes.length && rz.elapsed >= pulseTimes[rz.pulseIndex]) {
           rz.pulseIndex += 1;
-          emitRadialPulse(rz.centerX, rz.centerZ, rz.radius, 38, 0.25, undefined, 3, rz.groundY);
+          emitRadialPulse(rz.centerX, rz.centerZ, rz.radius, 38, 0.25, undefined, 3, rz.groundY, undefined, undefined, undefined, false, true, rz.pulseIndex === pulseTimes.length);
           soundManager.playBowShoot(0.55);
         }
       }
@@ -4043,7 +4152,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.ultTwinSlashCount += 1;
         emitRadialPulse(state.x, state.z, 4.8, 42, 0.35, (hx, hz) => {
           spawnSkillBurst(hx, state.currentGroundY + 0.9, hz, 0x38bdf8, 6, 4.8, 0.24);
-        }, 3, state.currentGroundY);
+        }, 3, state.currentGroundY, undefined, undefined, undefined, false, true, state.ultTwinSlashCount === slashTimes.length);
         spawnUltTwinSlashArcs();
         spawnUltAfterimage(state.x, state.y, state.z, state.facingYaw);
         spawnImpactRing(state.x, state.z, 0x2dd4bf, 0.6, 4.8, 0.24, state.currentGroundY + 0.08);
@@ -4071,7 +4180,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             spawnSkillBurst(state.x, state.y + 1.0, state.z, 0x34d399, 6, 3.8, 0.32);
             soundManager.playHeal();
           }
-        }, 3, state.currentGroundY);
+        }, 3, state.currentGroundY, undefined, undefined, undefined, false, true, true);
         soundManager.playSlash(3);
       }
     }
@@ -4145,7 +4254,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           state.currentGroundY,
           undefined,
           poiseDmg,
-          2.15
+          2.15,
+          crit.isCrit,
+          true,
+          isFinale
         );
 
         // 場上綻放多道交錯緋紅次元斬閃光線條
@@ -4209,7 +4321,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             state.currentGroundY,
             undefined,
             64,
-            2.15
+            2.15,
+            crit.isCrit,
+            true,
+            true
           );
           spawnImpactRing(targetX, targetZ, 0xe11d48, 0.75, 6.4, 0.4, state.currentGroundY + 0.08);
           spawnImpactRing(targetX, targetZ, 0xffe4e6, 0.45, 5.0, 0.34, state.currentGroundY + 0.085);
@@ -4390,13 +4505,19 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
     state.squash = THREE.MathUtils.damp(state.squash, 1, 12, dt);
 
-    // 計算世界加速度供長耳彈簧物理使用
-    const curVelX = (state.x - prevX) / dt;
-    const curVelZ = (state.z - prevZ) / dt;
-    const accelX = (curVelX - state.prevVelX) / dt;
-    const accelZ = (curVelZ - state.prevVelZ) / dt;
-    state.prevVelX = curVelX;
-    state.prevVelZ = curVelZ;
+    // 計算世界加速度供長耳彈簧物理使用（頓幀期間 dt 極小時跳過避免除以極小值抖動）
+    let curVelX = state.prevVelX;
+    let curVelZ = state.prevVelZ;
+    let accelX = 0;
+    let accelZ = 0;
+    if (dt > 0.002) {
+      curVelX = (state.x - prevX) / dt;
+      curVelZ = (state.z - prevZ) / dt;
+      accelX = (curVelX - state.prevVelX) / dt;
+      accelZ = (curVelZ - state.prevVelZ) / dt;
+      state.prevVelX = curVelX;
+      state.prevVelZ = curVelZ;
+    }
 
     const fwdX = Math.sin(state.facingYaw);
     const fwdZ = Math.cos(state.facingYaw);
@@ -5617,7 +5738,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                 resolvedGroundY,
                 undefined,
                 state.currentPoiseDamage,
-                state.currentShieldBreakMult
+                state.currentShieldBreakMult,
+                state.currentIsCrit
               );
               spawnImpactRing(
                 state.x + fwdX * 1.4,
@@ -5688,7 +5810,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                 resolvedGroundY,
                 undefined,
                 46,
-                state.currentShieldBreakMult
+                state.currentShieldBreakMult,
+                state.currentIsCrit
               );
               spawnKatanaFlashLine(
                 state.x + fwdX * 1.4,
@@ -5751,7 +5874,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                 resolvedGroundY,
                 undefined,
                 state.currentPoiseDamage,
-                state.currentShieldBreakMult
+                state.currentShieldBreakMult,
+                state.currentIsCrit
               );
               for (let k = 0; k < 4; k++) {
                 spawnKatanaFlashLine(
@@ -6059,7 +6183,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     alignLimbCylinder(leftForearm, _vec3B, leftHand.position);
 
     // 長耳二階彈簧阻尼慣性物理
-    const waistAngularVel = (state.waistYaw - prevWaistYaw) / dt;
+    const waistAngularVel = dt > 0.002 ? (state.waistYaw - prevWaistYaw) / dt : 0;
     const targetEarPitch = state.grounded
       ? -0.08 + Math.sin(elapsed * 2.2) * 0.04 - speedRatio * 0.22
       : -0.48;
@@ -6149,6 +6273,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       hitboxCache.isRadial = false;
       hitboxCache.poiseDamage = 0;
       hitboxCache.isHeavyOrUlt = false;
+      hitboxCache.isCrit = false;
+      hitboxCache.isUlt = false;
+      hitboxCache.isUltFinale = false;
       hitboxCache.onHit = undefined;
       hitboxCache.origin.set(state.x, state.y, state.z);
       hitboxCache.forward.set(fwdX, 0, fwdZ);
@@ -6214,6 +6341,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     hitboxCache.poiseDamage = poiseDamage;
     hitboxCache.shieldBreakMult = currentWeapon === 'katana' ? state.currentShieldBreakMult : undefined;
     hitboxCache.isHeavyOrUlt = isHeavyOrUlt;
+    hitboxCache.isCrit = currentWeapon === 'katana' ? state.currentIsCrit : false;
+    hitboxCache.isUlt = false;
+    hitboxCache.isUltFinale = false;
     hitboxCache.onHit = onHit;
     hitboxCache.origin.set(state.x, state.y, state.z);
     hitboxCache.forward.set(forwardX, 0, forwardZ);
@@ -6342,6 +6472,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
     ultKatanaSlashes.length = 0;
     ultKatanaTargets.length = 0;
+
+    arrowMeshPool.length = 0;
 
     Object.values(sharedGeos).forEach((g) => g.dispose());
     Object.values(sharedMats).forEach((m) => m.dispose());

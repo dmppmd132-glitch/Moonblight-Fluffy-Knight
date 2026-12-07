@@ -3,6 +3,7 @@ import { MAP_CONFIGS, type MapConfig } from './maps';
 import { soundManager } from './sound';
 import type { SwordHitbox } from './player';
 import { isMythicWalkablePoint } from './world';
+import { spawnBreakPopup, spawnDamagePopup } from './combatPopups';
 
 export interface EnemyObstacle {
   x: number;
@@ -18,8 +19,14 @@ export interface EnemyObstacle {
 export interface EnemyUpdateResult {
   /** 本幀是否有劍刃命中任一怪物 */
   didHit: boolean;
-  /** 本幀是否命中重擊終結技或無雙大招（觸發 0.035 秒微頓幀） */
+  /** 本幀是否命中重擊終結技或無雙大招（觸發微頓幀） */
   didHeavyHit: boolean;
+  /** 本幀是否觸發暴擊命中 */
+  didCritHit: boolean;
+  /** 本幀是否為無雙大招命中 */
+  didUltHit: boolean;
+  /** 本幀是否為無雙大招終結技命中 */
+  didUltFinaleHit: boolean;
   /** 本幀有效命中怪物的累計次數（用於 Combo 連擊數計數） */
   hitCount: number;
   /** 本幀擊殺的怪物數量 */
@@ -205,8 +212,7 @@ interface EnemyShockwave {
 
 interface EnemyProjectile {
   group: THREE.Group;
-  coreMat: THREE.MeshBasicMaterial;
-  glowMat: THREE.MeshBasicMaterial;
+  active: boolean;
   x: number;
   y: number;
   z: number;
@@ -472,7 +478,41 @@ export function createEnemyManager(
   }
   let enemyShockwaveCursor = 0;
 
+  const projCoreMat = new THREE.MeshBasicMaterial({
+    color: 0xfef08a,
+    transparent: true,
+    opacity: 0.98,
+  });
+  const projGlowMat = new THREE.MeshBasicMaterial({
+    color: 0xf97316,
+    transparent: true,
+    opacity: 0.62,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const ENEMY_PROJ_POOL_SIZE = 24;
   const enemyProjectiles: EnemyProjectile[] = [];
+  for (let i = 0; i < ENEMY_PROJ_POOL_SIZE; i++) {
+    const group = new THREE.Group();
+    group.add(new THREE.Mesh(sharedGeos.projCore, projCoreMat));
+    group.add(new THREE.Mesh(sharedGeos.projGlow, projGlowMat));
+    group.visible = false;
+    scene.add(group);
+    enemyProjectiles.push({
+      group,
+      active: false,
+      x: 0,
+      y: 0,
+      z: 0,
+      vx: 0,
+      vz: 0,
+      damage: 0,
+      life: 0,
+      maxLife: 1,
+      ownerId: 0,
+    });
+  }
+  let enemyProjCursor = 0;
   const droppedShards: DroppedShard[] = [];
   const enemies: EnemyEntity[] = [];
   const hpBarCanvases = new Map<
@@ -732,42 +772,34 @@ export function createEnemyManager(
     dirZ: number,
     damage: number
   ): void {
-    const group = new THREE.Group();
-    group.position.set(x, y, z);
+    let slot: EnemyProjectile | null = null;
+    for (let i = 0; i < ENEMY_PROJ_POOL_SIZE; i++) {
+      const idx = (enemyProjCursor + i) % ENEMY_PROJ_POOL_SIZE;
+      if (!enemyProjectiles[idx].active) {
+        slot = enemyProjectiles[idx];
+        enemyProjCursor = (idx + 1) % ENEMY_PROJ_POOL_SIZE;
+        break;
+      }
+    }
+    if (!slot) {
+      slot = enemyProjectiles[enemyProjCursor];
+      enemyProjCursor = (enemyProjCursor + 1) % ENEMY_PROJ_POOL_SIZE;
+    }
 
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: 0xfef08a,
-      transparent: true,
-      opacity: 0.98,
-    });
-    const core = new THREE.Mesh(sharedGeos.projCore, coreMat);
-    group.add(core);
-
-    const glowMat = new THREE.MeshBasicMaterial({
-      color: 0xf97316,
-      transparent: true,
-      opacity: 0.62,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const glow = new THREE.Mesh(sharedGeos.projGlow, glowMat);
-    group.add(glow);
-
-    scene.add(group);
-    enemyProjectiles.push({
-      group,
-      coreMat,
-      glowMat,
-      x,
-      y,
-      z,
-      vx: dirX * ENEMY_PROJECTILE_SPEED,
-      vz: dirZ * ENEMY_PROJECTILE_SPEED,
-      damage,
-      life: ENEMY_PROJECTILE_RANGE / ENEMY_PROJECTILE_SPEED,
-      maxLife: ENEMY_PROJECTILE_RANGE / ENEMY_PROJECTILE_SPEED,
-      ownerId,
-    });
+    const maxLife = ENEMY_PROJECTILE_RANGE / ENEMY_PROJECTILE_SPEED;
+    slot.active = true;
+    slot.x = x;
+    slot.y = y;
+    slot.z = z;
+    slot.vx = dirX * ENEMY_PROJECTILE_SPEED;
+    slot.vz = dirZ * ENEMY_PROJECTILE_SPEED;
+    slot.damage = damage;
+    slot.life = maxLife;
+    slot.maxLife = maxLife;
+    slot.ownerId = ownerId;
+    slot.group.position.set(x, y, z);
+    slot.group.rotation.set(0, 0, 0);
+    slot.group.visible = true;
   }
 
   function updateEnemyProjectiles(
@@ -778,8 +810,9 @@ export function createEnemyManager(
     let damage = 0;
     let attackerPos: THREE.Vector3 | null = null;
 
-    for (let i = enemyProjectiles.length - 1; i >= 0; i--) {
+    for (let i = 0; i < enemyProjectiles.length; i++) {
       const proj = enemyProjectiles[i];
+      if (!proj.active) continue;
       proj.life -= dt;
       proj.x += proj.vx * dt;
       proj.z += proj.vz * dt;
@@ -832,10 +865,8 @@ export function createEnemyManager(
         if (hitCover) {
           spawnBurst(proj.x, proj.y, proj.z, 0xcbd5e1, 5, 3.2, 0.26);
         }
-        scene.remove(proj.group);
-        proj.coreMat.dispose();
-        proj.glowMat.dispose();
-        enemyProjectiles.splice(i, 1);
+        proj.active = false;
+        proj.group.visible = false;
         continue;
       }
 
@@ -852,18 +883,14 @@ export function createEnemyManager(
           attackerPos = new THREE.Vector3(proj.x, proj.y, proj.z);
         }
         spawnBurst(playerPos.x, playerPos.y + 0.85, playerPos.z, 0xf97316, 12, 4.8, 0.34);
-        scene.remove(proj.group);
-        proj.coreMat.dispose();
-        proj.glowMat.dispose();
-        enemyProjectiles.splice(i, 1);
+        proj.active = false;
+        proj.group.visible = false;
         continue;
       }
 
       if (proj.life <= 0) {
-        scene.remove(proj.group);
-        proj.coreMat.dispose();
-        proj.glowMat.dispose();
-        enemyProjectiles.splice(i, 1);
+        proj.active = false;
+        proj.group.visible = false;
       }
     }
 
@@ -1780,6 +1807,16 @@ export function createEnemyManager(
     const finalDamage = Math.max(1, Math.round(hitbox.damage * dmgMultiplier));
     en.hp = Math.max(0, en.hp - finalDamage);
 
+    const popupY = en.root.position.y + en.bodyPivot.position.y + 1.15 * en.baseScale;
+    const popupVariant = hitbox.isCrit
+      ? 'crit'
+      : hitbox.isUlt
+        ? 'ult'
+        : shieldBlocked
+          ? 'shield'
+          : 'normal';
+    spawnDamagePopup(ex, popupY, ez, finalDamage, popupVariant);
+
     const nx = dist > 0.01 ? dx / dist : hitbox.forward.x;
     const nz = dist > 0.01 ? dz / dist : hitbox.forward.z;
     const baseKnock = hitbox.comboStep === 3 ? 13.5 : 10.0;
@@ -1822,6 +1859,7 @@ export function createEnemyManager(
         soundManager.playGuardBreak();
         spawnEnemyShockwave(ex, en.root.position.y, ez, 0xfacc15, 2.9);
         spawnBurst(ex, en.root.position.y + 1.25, ez, 0xfacc15, 20, 7.8, 0.46);
+        spawnBreakPopup(ex, popupY + 0.28, ez);
       }
     } else {
       en.vx = nx * knockPower;
@@ -1931,6 +1969,9 @@ export function createEnemyManager(
   ): {
     didHit: boolean;
     didHeavyHit: boolean;
+    didCritHit: boolean;
+    didUltHit: boolean;
+    didUltFinaleHit: boolean;
     hitCount: number;
     killedCount: number;
     eliteKilledCount: number;
@@ -1942,6 +1983,9 @@ export function createEnemyManager(
 
     let didHit = false;
     let didHeavyHit = false;
+    let didCritHit = false;
+    let didUltHit = false;
+    let didUltFinaleHit = false;
     let hitCount = 0;
     let killedCount = 0;
     let eliteKilledCount = 0;
@@ -1997,6 +2041,15 @@ export function createEnemyManager(
           if (hb.isHeavyOrUlt) {
             didHeavyHit = true;
           }
+          if (hb.isCrit) {
+            didCritHit = true;
+          }
+          if (hb.isUlt) {
+            didUltHit = true;
+          }
+          if (hb.isUltFinale) {
+            didUltFinaleHit = true;
+          }
           hb.onHit?.(ex, ez);
           const res = applyDamageToEnemy(en, hb, dx, dz, dist);
           if (res.guardBroken) {
@@ -2012,7 +2065,17 @@ export function createEnemyManager(
       }
     }
 
-    return { didHit, didHeavyHit, hitCount, killedCount, eliteKilledCount, guardBrokenCount };
+    return {
+      didHit,
+      didHeavyHit,
+      didCritHit,
+      didUltHit,
+      didUltFinaleHit,
+      hitCount,
+      killedCount,
+      eliteKilledCount,
+      guardBrokenCount,
+    };
   }
 
   function update(
@@ -2033,6 +2096,9 @@ export function createEnemyManager(
       return {
         didHit: false,
         didHeavyHit: false,
+        didCritHit: false,
+        didUltHit: false,
+        didUltFinaleHit: false,
         hitCount: 0,
         killedCount: 0,
         eliteKilledCount: 0,
@@ -2069,7 +2135,10 @@ export function createEnemyManager(
         en.vz *= airDrag;
         en.bodyPivot.rotation.x += 7.5 * dt;
         en.bodyPivot.rotation.z += 5.2 * dt;
-        if (en.hpWrap) en.hpWrap.style.opacity = '0';
+        if (en.hpWrap) {
+          en.hpWrap.style.opacity = '0';
+          en.hpWrap.style.display = 'none';
+        }
         en.hpBarSprite.visible = false;
 
         if (en.root.position.y < en.lastSafeY - 5.5) {
@@ -2082,6 +2151,10 @@ export function createEnemyManager(
           en.vx = 0;
           en.vz = 0;
           clearEnemyTelegraphs(en);
+          if (en.noRespawn && en.hpWrap && en.hpWrap.parentNode) {
+            en.hpWrap.parentNode.removeChild(en.hpWrap);
+            en.hpWrap = null;
+          }
           en.bodyPivot.scale.setScalar(en.baseScale);
           en.bodyPivot.rotation.set(0, 0, 0);
           en.bodyPivot.position.z = 0;
@@ -2127,6 +2200,15 @@ export function createEnemyManager(
           en.root.visible = false;
           en.respawnTimer = en.noRespawn ? -1 : 3.5;
           clearEnemyTelegraphs(en);
+          if (en.hpWrap) {
+            if (en.noRespawn && en.hpWrap.parentNode) {
+              en.hpWrap.parentNode.removeChild(en.hpWrap);
+              en.hpWrap = null;
+            } else {
+              en.hpWrap.style.opacity = '0';
+              en.hpWrap.style.display = 'none';
+            }
+          }
           en.bodyPivot.scale.setScalar(en.baseScale);
           en.bodyPivot.rotation.set(0, 0, 0);
           en.bodyPivot.position.z = 0;
@@ -2174,6 +2256,9 @@ export function createEnemyManager(
           en.poise = en.maxPoise;
           en.staggerTimer = 0;
           syncHpUi(en);
+          if (en.hpWrap) {
+            en.hpWrap.style.display = '';
+          }
           en.vx = 0;
           en.vz = 0;
           en.fallingOff = false;
@@ -2858,6 +2943,9 @@ export function createEnemyManager(
     return {
       didHit: hitRes.didHit,
       didHeavyHit: hitRes.didHeavyHit,
+      didCritHit: hitRes.didCritHit,
+      didUltHit: hitRes.didUltHit,
+      didUltFinaleHit: hitRes.didUltFinaleHit,
       hitCount: hitRes.hitCount,
       killedCount: hitRes.killedCount + ringOutKilledCount,
       eliteKilledCount: hitRes.eliteKilledCount + ringOutEliteKilledCount,
@@ -2949,12 +3037,11 @@ export function createEnemyManager(
     enemies.length = 0;
 
     for (let i = 0; i < enemyProjectiles.length; i++) {
-      const proj = enemyProjectiles[i];
-      scene.remove(proj.group);
-      proj.coreMat.dispose();
-      proj.glowMat.dispose();
+      scene.remove(enemyProjectiles[i].group);
     }
     enemyProjectiles.length = 0;
+    projCoreMat.dispose();
+    projGlowMat.dispose();
 
     for (let i = 0; i < particles.length; i++) {
       const p = particles[i];

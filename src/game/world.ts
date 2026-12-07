@@ -1557,10 +1557,8 @@ export function createWorld(
 
   interface CrystalShockwaveVfx {
     outerMesh: THREE.Mesh;
-    outerGeo: THREE.BufferGeometry;
     outerMat: THREE.MeshBasicMaterial;
     innerMesh: THREE.Mesh;
-    innerGeo: THREE.BufferGeometry;
     innerMat: THREE.MeshBasicMaterial;
     life: number;
     maxLife: number;
@@ -1576,7 +1574,6 @@ export function createWorld(
       rotY: number;
       baseScale: number;
     }>;
-    geo: THREE.BufferGeometry;
     mat: THREE.MeshStandardMaterial;
     life: number;
     maxLife: number;
@@ -1628,6 +1625,10 @@ export function createWorld(
     })
   );
   const collectibleShardGeo = trackGeo(new THREE.ConeGeometry(0.16, 0.62, 4));
+  const sharedShockOuterGeo = trackGeo(new THREE.RingGeometry(0.65, 1.0, 36));
+  const sharedShockInnerGeo = trackGeo(new THREE.RingGeometry(0.35, 0.72, 32));
+  const sharedCrystalDebrisGeo = trackGeo(new THREE.OctahedronGeometry(0.24, 0));
+  const sharedStoneRubbleGeo = trackGeo(new THREE.DodecahedronGeometry(0.24, 0));
   const collectibleShardMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xe9d5ff,
@@ -2277,7 +2278,6 @@ export function createWorld(
 
   function spawnCrystalShatterEffects(px: number, py: number, pz: number): void {
     // 1. 貼地紫金能量衝擊波（y + 0.06 / y + 0.08 與 polygonOffset 防止 Z-fighting）
-    const outerGeo = new THREE.RingGeometry(0.65, 1.0, 36);
     const outerMat = new THREE.MeshBasicMaterial({
       color: 0xc084fc,
       transparent: true,
@@ -2289,12 +2289,11 @@ export function createWorld(
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
-    const outerMesh = new THREE.Mesh(outerGeo, outerMat);
+    const outerMesh = new THREE.Mesh(sharedShockOuterGeo, outerMat);
     outerMesh.rotation.x = -Math.PI / 2;
     outerMesh.position.set(px, py + 0.06, pz);
     scene.add(outerMesh);
 
-    const innerGeo = new THREE.RingGeometry(0.35, 0.72, 32);
     const innerMat = new THREE.MeshBasicMaterial({
       color: 0xfde047,
       transparent: true,
@@ -2306,24 +2305,21 @@ export function createWorld(
       polygonOffsetFactor: -3,
       polygonOffsetUnits: -3,
     });
-    const innerMesh = new THREE.Mesh(innerGeo, innerMat);
+    const innerMesh = new THREE.Mesh(sharedShockInnerGeo, innerMat);
     innerMesh.rotation.x = -Math.PI / 2;
     innerMesh.position.set(px, py + 0.08, pz);
     scene.add(innerMesh);
 
     crystalShockwaves.push({
       outerMesh,
-      outerGeo,
       outerMat,
       innerMesh,
-      innerGeo,
       innerMat,
       life: 0.44,
       maxLife: 0.44,
     });
 
-    // 2. 飛散水晶碎片粒子光效（動畫結束後立即移除並釋放 geometry/material）
-    const debrisGeo = new THREE.OctahedronGeometry(0.24, 0);
+    // 2. 飛散水晶碎片粒子光效（共用幾何體，動畫結束後移除並釋放材質）
     const debrisMat = new THREE.MeshStandardMaterial({
       color: 0xa855f7,
       emissive: 0xfbbf24,
@@ -2335,7 +2331,7 @@ export function createWorld(
     });
     const shards: CrystalDebrisBurst['shards'] = [];
     for (let i = 0; i < 12; i++) {
-      const mesh = new THREE.Mesh(debrisGeo, debrisMat);
+      const mesh = new THREE.Mesh(sharedCrystalDebrisGeo, debrisMat);
       const ang = (i / 12) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
       const spd = 4.2 + Math.random() * 4.4;
       const baseScale = 0.65 + Math.random() * 0.75;
@@ -2358,7 +2354,6 @@ export function createWorld(
     }
     crystalDebrisBursts.push({
       shards,
-      geo: debrisGeo,
       mat: debrisMat,
       life: 0.68,
       maxLife: 0.68,
@@ -2392,7 +2387,6 @@ export function createWorld(
     fullShatter: boolean
   ): void {
     if (fullShatter) {
-      const outerGeo = new THREE.RingGeometry(0.7, 1.15, 32);
       const outerMat = new THREE.MeshBasicMaterial({
         color: 0xfbbf24,
         transparent: true,
@@ -2404,12 +2398,11 @@ export function createWorld(
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2,
       });
-      const outerMesh = new THREE.Mesh(outerGeo, outerMat);
+      const outerMesh = new THREE.Mesh(sharedShockOuterGeo, outerMat);
       outerMesh.rotation.x = -Math.PI / 2;
       outerMesh.position.set(px, py + 0.06, pz);
       scene.add(outerMesh);
 
-      const innerGeo = new THREE.RingGeometry(0.35, 0.72, 24);
       const innerMat = new THREE.MeshBasicMaterial({
         color: 0xe2e8f0,
         transparent: true,
@@ -2421,17 +2414,15 @@ export function createWorld(
         polygonOffsetFactor: -3,
         polygonOffsetUnits: -3,
       });
-      const innerMesh = new THREE.Mesh(innerGeo, innerMat);
+      const innerMesh = new THREE.Mesh(sharedShockInnerGeo, innerMat);
       innerMesh.rotation.x = -Math.PI / 2;
       innerMesh.position.set(px, py + 0.08, pz);
       scene.add(innerMesh);
 
       crystalShockwaves.push({
         outerMesh,
-        outerGeo,
         outerMat,
         innerMesh,
-        innerGeo,
         innerMat,
         life: 0.38,
         maxLife: 0.38,
@@ -2439,7 +2430,6 @@ export function createWorld(
     }
 
     const chunkCount = fullShatter ? 14 : 6;
-    const rubbleGeo = new THREE.DodecahedronGeometry(fullShatter ? 0.24 : 0.14, 0);
     const rubbleMat = new THREE.MeshStandardMaterial({
       color: 0x64748b,
       emissive: 0xf59e0b,
@@ -2450,11 +2440,12 @@ export function createWorld(
       opacity: 0.96,
     });
     const shards: CrystalDebrisBurst['shards'] = [];
+    const sizeScale = fullShatter ? 1.0 : 0.58;
     for (let i = 0; i < chunkCount; i++) {
-      const mesh = new THREE.Mesh(rubbleGeo, rubbleMat);
+      const mesh = new THREE.Mesh(sharedStoneRubbleGeo, rubbleMat);
       const ang = (i / chunkCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
       const spd = (fullShatter ? 3.8 : 2.4) + Math.random() * (fullShatter ? 4.2 : 2.2);
-      const baseScale = (fullShatter ? 0.72 : 0.55) + Math.random() * 0.65;
+      const baseScale = ((fullShatter ? 0.72 : 0.55) + Math.random() * 0.65) * sizeScale;
       mesh.position.set(
         px + Math.cos(ang) * 0.42,
         py + 0.45 + Math.random() * 1.15,
@@ -2474,7 +2465,6 @@ export function createWorld(
     }
     crystalDebrisBursts.push({
       shards,
-      geo: rubbleGeo,
       mat: rubbleMat,
       life: fullShatter ? 0.62 : 0.36,
       maxLife: fullShatter ? 0.62 : 0.36,
@@ -2958,9 +2948,7 @@ export function createWorld(
       if (sw.life <= 0) {
         scene.remove(sw.outerMesh);
         scene.remove(sw.innerMesh);
-        sw.outerGeo.dispose();
         sw.outerMat.dispose();
-        sw.innerGeo.dispose();
         sw.innerMat.dispose();
         crystalShockwaves.splice(i, 1);
         continue;
@@ -2973,7 +2961,7 @@ export function createWorld(
       sw.innerMat.opacity = (1 - p) * 0.84;
     }
 
-    // 3. 更新飛散水晶碎片光效，動畫結束時移除並釋放 geometry/material
+    // 3. 更新飛散水晶碎片光效，動畫結束時移除並釋放材質（幾何體共用）
     for (let i = crystalDebrisBursts.length - 1; i >= 0; i--) {
       const burst = crystalDebrisBursts[i];
       burst.life -= dt;
@@ -2981,7 +2969,6 @@ export function createWorld(
         for (let j = 0; j < burst.shards.length; j++) {
           scene.remove(burst.shards[j].mesh);
         }
-        burst.geo.dispose();
         burst.mat.dispose();
         crystalDebrisBursts.splice(i, 1);
         continue;
@@ -3196,9 +3183,7 @@ export function createWorld(
       const sw = crystalShockwaves[i];
       scene.remove(sw.outerMesh);
       scene.remove(sw.innerMesh);
-      sw.outerGeo.dispose();
       sw.outerMat.dispose();
-      sw.innerGeo.dispose();
       sw.innerMat.dispose();
     }
     crystalShockwaves.length = 0;
@@ -3208,7 +3193,6 @@ export function createWorld(
       for (let j = 0; j < burst.shards.length; j++) {
         scene.remove(burst.shards[j].mesh);
       }
-      burst.geo.dispose();
       burst.mat.dispose();
     }
     crystalDebrisBursts.length = 0;

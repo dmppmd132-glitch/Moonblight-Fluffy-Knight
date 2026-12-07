@@ -73,13 +73,13 @@
       body.phase-campfire .hud-top-left,
       body.phase-campfire .hud-top-right,
       body.phase-campfire #enemy-hud-layer,
+      body.phase-campfire #stage-status-hud,
       body.phase-campfire #boss-hud,
       body.phase-campfire #boss-alert-banner,
       body.phase-campfire #camera-orbit-zone,
       body.phase-campfire #joystick-zone,
       body.phase-campfire .action-cluster,
-      body.phase-campfire #musou-combo-badge,
-      body.phase-campfire #combo-counter-hud {
+      body.phase-campfire #hud-right-rail {
         display: none !important;
       }
 
@@ -185,108 +185,234 @@
         background: #94a3b8;
       }
 
-      /* Minimal Top-Left Souls-Like Status HUD */
+      /* GPU-accelerated Floating Combat Popups (Crit / Ult / Guard Break) */
+      #damage-popup-layer {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 18;
+        overflow: hidden;
+        contain: layout style;
+      }
+
+      .dmg-popup {
+        position: absolute;
+        top: 0;
+        left: 0;
+        font-family: 'DM Sans', 'Noto Sans TC', system-ui, sans-serif;
+        font-weight: 800;
+        line-height: 1;
+        white-space: nowrap;
+        pointer-events: none;
+        will-change: transform, opacity;
+        user-select: none;
+        letter-spacing: 0.02em;
+      }
+
+      .dmg-popup.normal {
+        font-size: 16px;
+        color: #f8fafc;
+        text-shadow: 0 2px 5px rgba(2, 6, 23, 0.95), 0 0 2px #020617;
+      }
+
+      .dmg-popup.shield {
+        font-size: 13px;
+        color: #94a3b8;
+        text-shadow: 0 1px 4px rgba(2, 6, 23, 0.95);
+      }
+
+      .dmg-popup.ult {
+        font-size: 20px;
+        font-weight: 900;
+        color: #fda4af;
+        text-shadow: 0 0 10px rgba(225, 29, 72, 0.92), 0 2px 6px rgba(2, 6, 23, 0.95);
+      }
+
+      .dmg-popup.crit {
+        font-size: 24px;
+        font-weight: 900;
+        background: linear-gradient(180deg, #fef08a 12%, #facc15 54%, #f43f5e 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+        filter: drop-shadow(0 0 7px rgba(250, 204, 21, 0.88)) drop-shadow(0 2px 4px rgba(2, 6, 23, 0.95));
+      }
+
+      .dmg-popup.break {
+        font-size: 15px;
+        font-weight: 900;
+        letter-spacing: 0.08em;
+        padding: 3px 10px;
+        border-radius: 6px;
+        color: #fef08a;
+        background: linear-gradient(135deg, rgba(153, 27, 27, 0.94), rgba(225, 29, 72, 0.9));
+        border: 1.5px solid rgba(250, 204, 21, 0.95);
+        box-shadow: 0 0 14px rgba(250, 204, 21, 0.72), 0 2px 10px rgba(0, 0, 0, 0.82);
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+      }
+
+      /* Compact Top-Left Player Status Bars (flush to Safe Area, zero card box) */
       .hud-top-left {
         position: fixed;
-        top: max(12px, var(--safe-top));
-        left: max(14px, var(--safe-left));
-        max-width: 230px;
+        top: max(6px, var(--safe-top));
+        left: max(10px, var(--safe-left));
+        width: 176px;
         z-index: 20;
         pointer-events: none;
         display: flex;
         flex-direction: column;
-        gap: 5px;
-        padding: 8px;
-        border-radius: 10px;
-        background: rgba(9, 13, 23, 0.8);
-        border: 1px solid rgba(148, 163, 184, 0.22);
+        gap: 3px;
       }
 
-      .hud-title-row {
+      .hud-bar-row {
         display: flex;
         align-items: center;
-        flex-wrap: nowrap;
         gap: 5px;
-        font-size: 11px;
-        line-height: 1.2;
-        letter-spacing: 0.02em;
-        white-space: nowrap;
-        color: var(--text-primary);
-        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
-      }
-
-      .hud-game-name {
-        font-weight: 700;
-        font-size: 12px;
-        color: #f3e8c8;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-
-      .hud-meta-sep {
-        color: #64748b;
-      }
-
-      .hud-kill-count {
-        font-variant-numeric: tabular-nums;
-        font-size: 11px;
-        color: #cbd5e1;
-        font-weight: 600;
-      }
-
-      .hud-session-shards {
-        font-variant-numeric: tabular-nums;
-        font-size: 11px;
-        color: #7dd3fc;
-        font-weight: 700;
-      }
-
-      .player-hp-row {
-        display: flex;
-        align-items: center;
-        gap: 6px;
       }
 
       .player-hp-track {
         flex: 1;
-        min-width: 116px;
-        height: 8px;
-        background: rgba(15, 10, 14, 0.88);
-        border: 1px solid rgba(248, 113, 113, 0.35);
-        border-radius: 4px;
+        height: 6px;
+        background: rgba(6, 9, 16, 0.84);
+        border: 1px solid rgba(248, 113, 113, 0.42);
+        border-radius: 3px;
         overflow: hidden;
-        box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.75);
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.72);
       }
 
       .player-hp-fill {
         height: 100%;
         width: 100%;
-        background: linear-gradient(90deg, #7f1d1d, #dc2626, #ef4444);
-        box-shadow: 0 0 10px rgba(239, 68, 68, 0.45);
-        transition: width 0.15s ease-out;
+        background: linear-gradient(90deg, #991b1b, #dc2626, #fb7185);
+        transition: width 0.14s ease-out;
       }
 
       .player-hp-text {
         font-variant-numeric: tabular-nums;
-        font-size: 11px;
+        font-size: 10.5px;
         line-height: 1;
-        font-weight: 700;
-        color: #fecaca;
-        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+        font-weight: 800;
+        color: #fee2e2;
+        min-width: 44px;
+        text-align: right;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.96), 0 0 4px rgba(0, 0, 0, 0.85);
       }
 
-      /* Top-Center Souls-Like Boss HP Bar */
-      #boss-hud {
+      .player-stamina-track {
+        flex: 1;
+        height: 3.5px;
+        background: rgba(6, 9, 16, 0.8);
+        border: 1px solid rgba(56, 189, 248, 0.34);
+        border-radius: 2px;
+        overflow: hidden;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+      }
+
+      .player-stamina-fill {
+        height: 100%;
+        width: 100%;
+        background: linear-gradient(90deg, #0284c7, #38bdf8, #bae6fd);
+        transition: width 0.08s linear;
+      }
+
+      .player-stamina-fill.invuln {
+        background: linear-gradient(90deg, #eab308, #fef08a);
+        box-shadow: 0 0 6px rgba(250, 204, 21, 0.75);
+      }
+
+      .player-ult-track {
+        flex: 1;
+        height: 3.5px;
+        background: rgba(6, 9, 16, 0.8);
+        border: 1px solid rgba(192, 132, 252, 0.36);
+        border-radius: 2px;
+        overflow: hidden;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+      }
+
+      .player-ult-fill {
+        height: 100%;
+        width: 100%;
+        background: linear-gradient(90deg, #7e22ce, #c084fc);
+        transition: width 0.12s linear;
+      }
+
+      .player-ult-fill.ready {
+        background: linear-gradient(90deg, #eab308, #facc15, #fef08a);
+        box-shadow: 0 0 8px rgba(250, 204, 21, 0.72);
+      }
+
+      .player-ult-text {
+        font-variant-numeric: tabular-nums;
+        font-size: 9.5px;
+        line-height: 1;
+        font-weight: 800;
+        color: #d8b4fe;
+        min-width: 28px;
+        text-align: right;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.96);
+      }
+
+      .player-ult-text.ready {
+        color: #fde047;
+      }
+
+      .hud-micro-stats {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 10px;
+        line-height: 1.1;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        color: rgba(226, 232, 240, 0.84);
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+      }
+
+      .hud-meta-sep {
+        color: rgba(148, 163, 184, 0.6);
+      }
+
+      .hud-session-shards {
+        color: #7dd3fc;
+      }
+
+      /* Non-Boss Top-Center Lightweight Stage Progress */
+      #stage-status-hud {
         position: fixed;
-        top: max(60px, calc(var(--safe-top) + 48px));
+        top: max(6px, var(--safe-top));
         left: 50%;
         transform: translateX(-50%);
-        width: min(60vw, 560px);
+        z-index: 20;
+        pointer-events: none;
+        display: none;
+        padding: 2px 10px;
+        border-radius: 6px;
+        background: rgba(9, 13, 23, 0.34);
+        color: rgba(226, 232, 240, 0.84);
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.03em;
+        white-space: nowrap;
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92);
+      }
+
+      #stage-status-hud.visible {
+        display: block;
+      }
+
+      /* Top-Center Slim Boss HP + Poise Bar */
+      #boss-hud {
+        position: fixed;
+        top: max(6px, var(--safe-top));
+        left: 50%;
+        transform: translateX(-50%);
+        width: min(46vw, 430px);
         z-index: 22;
         pointer-events: none;
         display: none;
         flex-direction: column;
-        gap: 5px;
+        gap: 2px;
       }
 
       #boss-hud.visible {
@@ -297,66 +423,88 @@
         display: flex;
         align-items: baseline;
         justify-content: space-between;
-        gap: 10px;
-        padding: 0 4px;
-        text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95);
+        gap: 8px;
+        padding: 0 2px;
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.96);
       }
 
       .boss-hud-title {
-        font-size: 12px;
-        font-weight: 700;
-        letter-spacing: 0.1em;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.06em;
         color: #fde68a;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
 
       .boss-hud-hp-num {
         font-variant-numeric: tabular-nums;
-        font-size: 12px;
-        font-weight: 700;
-        color: #fca5a5;
+        font-size: 10.5px;
+        font-weight: 800;
+        color: #fecaca;
+        flex-shrink: 0;
       }
 
       .boss-hp-track {
         width: 100%;
-        height: 12px;
-        padding: 1px;
-        border-radius: 6px;
-        background: rgba(10, 11, 16, 0.88);
-        border: 1.5px solid rgba(217, 166, 62, 0.78);
-        box-shadow: 0 4px 18px rgba(0, 0, 0, 0.75), inset 0 1px 4px rgba(0, 0, 0, 0.85);
+        height: 6px;
+        border-radius: 3px;
+        background: rgba(6, 9, 16, 0.86);
+        border: 1px solid rgba(250, 204, 21, 0.62);
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.7);
         overflow: hidden;
       }
 
       .boss-hp-fill {
         width: 100%;
         height: 100%;
-        border-radius: 4px;
-        background: linear-gradient(90deg, #7f1d1d, #b91c1c, #ef4444);
-        box-shadow: 0 0 12px rgba(239, 68, 68, 0.45);
+        background: linear-gradient(90deg, #991b1b, #dc2626, #fb7185);
         transition: width 0.12s ease-out;
       }
 
-      /* Boss Appearance Warning Banner */
+      .boss-poise-track {
+        width: 100%;
+        height: 3px;
+        border-radius: 2px;
+        background: rgba(6, 9, 16, 0.84);
+        border: 1px solid rgba(250, 204, 21, 0.36);
+        overflow: hidden;
+      }
+
+      .boss-poise-fill {
+        width: 100%;
+        height: 100%;
+        background: linear-gradient(90deg, #ca8a04, #facc15, #fef08a);
+        transition: width 0.1s ease-out, opacity 0.12s ease;
+      }
+
+      .boss-poise-fill.broken {
+        opacity: 0.25;
+        background: #94a3b8;
+      }
+
+      /* Non-Blocking Translucent Stage / Boss Toast */
       #boss-alert-banner {
         position: fixed;
-        top: max(112px, calc(var(--safe-top) + 98px));
+        top: max(36px, calc(var(--safe-top) + 32px));
         left: 50%;
-        transform: translate(-50%, -10px) scale(0.96);
+        transform: translate(-50%, -6px) scale(0.97);
         opacity: 0;
         pointer-events: none;
         z-index: 28;
-        padding: 9px 18px;
-        border-radius: 10px;
-        background: rgba(24, 9, 14, 0.88);
-        border: 1px solid rgba(248, 113, 113, 0.7);
-        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.72), 0 0 22px rgba(239, 68, 68, 0.35);
+        padding: 4px 12px;
+        border-radius: 6px;
+        background: rgba(18, 9, 15, 0.54);
+        border: 1px solid rgba(248, 113, 113, 0.42);
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
         color: #fecaca;
-        font-size: 14px;
-        font-weight: 800;
-        letter-spacing: 0.08em;
+        font-size: 11.5px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
         white-space: nowrap;
-        text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95);
-        transition: opacity 0.22s ease, transform 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+        transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
       }
 
       #boss-alert-banner.visible {
@@ -366,8 +514,8 @@
 
       .hud-top-right {
         position: fixed;
-        top: max(12px, var(--safe-top));
-        right: max(14px, var(--safe-right));
+        top: max(6px, var(--safe-top));
+        right: max(10px, var(--safe-right));
         z-index: 25;
         display: flex;
         align-items: center;
@@ -375,28 +523,35 @@
       }
 
       .hud-icon-btn {
-        height: 32px;
-        min-width: 32px;
-        padding: 6px 10px;
-        border-radius: 8px;
+        position: relative;
+        height: 28px;
+        min-width: 28px;
+        padding: 4px 9px;
+        border-radius: 7px;
         border: 1px solid var(--border-subtle);
-        background: var(--surface-hud);
+        background: rgba(9, 13, 23, 0.54);
         color: var(--text-primary);
-        font-size: 12px;
+        font-size: 11px;
         font-weight: 600;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 5px;
+        gap: 4px;
         cursor: pointer;
         white-space: nowrap;
         touch-action: manipulation;
         transition: background-color 0.15s ease, transform 0.1s ease;
       }
 
+      .hud-icon-btn::after {
+        content: "";
+        position: absolute;
+        inset: -7px;
+      }
+
       #btn-audio {
-        width: 32px;
-        padding: 8px;
+        width: 28px;
+        padding: 5px;
       }
 
       #btn-audio #audio-label {
@@ -409,8 +564,8 @@
       }
 
       .hud-icon-btn svg {
-        width: 15px;
-        height: 15px;
+        width: 14px;
+        height: 14px;
         flex-shrink: 0;
       }
 
@@ -428,58 +583,61 @@
       /* Bottom-Left Virtual Joystick */
       #joystick-zone {
         position: fixed;
-        left: max(22px, var(--safe-left));
-        bottom: max(22px, var(--safe-bottom));
-        width: 150px;
-        height: 150px;
+        left: max(22px, calc(var(--safe-left) + 12px));
+        bottom: max(20px, calc(var(--safe-bottom) + 10px));
+        width: 164px;
+        height: 164px;
         z-index: 20;
         display: flex;
         align-items: center;
         justify-content: center;
         touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
       }
 
       #joystick-base {
         position: relative;
-        width: 124px;
-        height: 124px;
+        width: 128px;
+        height: 128px;
         border-radius: 50%;
-        background: rgba(12, 18, 32, 0.44);
-        border: 1.5px solid rgba(148, 163, 184, 0.28);
+        background: rgba(12, 18, 32, 0.46);
+        border: 1.5px solid rgba(148, 163, 184, 0.3);
         box-shadow: inset 0 0 22px rgba(2, 6, 23, 0.65);
         display: flex;
         align-items: center;
         justify-content: center;
-        transition: border-color 0.15s ease;
+        transition: border-color 0.1s ease, box-shadow 0.1s ease;
       }
 
       #joystick-zone.active #joystick-base {
-        border-color: rgba(56, 189, 248, 0.6);
+        border-color: rgba(125, 211, 252, 0.78);
+        box-shadow: inset 0 0 22px rgba(2, 6, 23, 0.65), 0 0 18px rgba(56, 189, 248, 0.28);
       }
 
       #joystick-knob {
-        width: 50px;
-        height: 50px;
+        width: 52px;
+        height: 52px;
         border-radius: 50%;
         background: radial-gradient(
           circle at 35% 30%,
-          rgba(125, 211, 252, 0.88),
-          rgba(14, 116, 144, 0.72)
+          rgba(125, 211, 252, 0.92),
+          rgba(14, 116, 144, 0.76)
         );
-        border: 1.5px solid rgba(224, 242, 254, 0.7);
+        border: 1.5px solid rgba(224, 242, 254, 0.78);
         box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
         transform: translate3d(0px, 0px, 0);
         pointer-events: none;
         will-change: transform;
       }
 
-      /* Bottom-Right Arena-of-Valor Style Radial Action Wheel */
+      /* Bottom-Right Arena-of-Valor Style Radial Action Wheel (iPhone 15 6.1" Thumb Arc) */
       .action-cluster {
         position: fixed;
-        right: max(28px, calc(var(--safe-right) + 8px));
-        bottom: max(26px, calc(var(--safe-bottom) + 6px));
-        width: 224px;
-        height: 236px;
+        right: max(26px, calc(var(--safe-right) + 12px));
+        bottom: max(24px, calc(var(--safe-bottom) + 10px));
+        width: 228px;
+        height: 248px;
         z-index: 22;
         pointer-events: none;
         user-select: none;
@@ -499,12 +657,12 @@
         justify-content: center;
         gap: 2px;
         cursor: pointer;
-        touch-action: manipulation;
+        touch-action: none;
         user-select: none;
         -webkit-user-select: none;
         overflow: hidden;
         box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
-        transition: transform 0.08s ease, background-color 0.12s ease, border-color 0.12s ease;
+        transition: transform 0.05s ease-out, background-color 0.06s ease-out, border-color 0.06s ease-out, box-shadow 0.06s ease-out;
       }
 
       .action-btn svg {
@@ -521,62 +679,84 @@
         -webkit-user-select: none;
       }
 
-      .action-btn.pressed,
-      .action-btn:active {
-        transform: scale(0.91);
-        background: var(--surface-btn-active);
-        border-color: var(--border-cyan);
+      .action-cluster .action-btn.pressed,
+      .action-cluster .action-btn:active,
+      .action-cluster #btn-attack.pressed,
+      .action-cluster #btn-attack:active,
+      .action-cluster #btn-dodge.pressed,
+      .action-cluster #btn-dodge:active,
+      .action-cluster #btn-switch-weapon.skill-ready.pressed,
+      .action-cluster #btn-switch-weapon.skill-ready:active,
+      .action-cluster #btn-jump.pressed,
+      .action-cluster #btn-jump:active,
+      .action-cluster #btn-lock.pressed,
+      .action-cluster #btn-lock:active {
+        transform: scale(0.92);
+        background: rgba(30, 58, 102, 0.92);
+        border-color: #f0f9ff;
+        box-shadow:
+          0 0 0 3px rgba(224, 242, 254, 0.62),
+          0 0 22px rgba(125, 211, 252, 0.88),
+          inset 0 0 12px rgba(255, 255, 255, 0.24);
       }
 
-      /* 主圓心：弱攻 (72px) */
+      /* 主圓心：弱攻 (78px 拇指自然落點＋擴展隱形熱區) */
       #btn-attack {
-        right: 4px;
-        bottom: 24px;
-        width: 72px;
-        height: 72px;
-        border-color: rgba(56, 189, 248, 0.62);
-        background: radial-gradient(circle at 35% 30%, rgba(30, 64, 110, 0.78), rgba(11, 22, 40, 0.82));
-        box-shadow: 0 0 18px rgba(56, 189, 248, 0.25), 0 6px 18px rgba(0, 0, 0, 0.5);
+        right: 2px;
+        bottom: 20px;
+        width: 78px;
+        height: 78px;
+        overflow: visible;
+        border-color: rgba(56, 189, 248, 0.72);
+        background: radial-gradient(circle at 35% 30%, rgba(30, 64, 110, 0.82), rgba(11, 22, 40, 0.86));
+        box-shadow: 0 0 20px rgba(56, 189, 248, 0.3), 0 6px 18px rgba(0, 0, 0, 0.52);
+      }
+
+      #btn-attack::after {
+        content: "";
+        position: absolute;
+        inset: -6px;
+        border-radius: 50%;
       }
 
       #btn-attack svg {
-        width: 26px;
-        height: 26px;
-        color: #7dd3fc;
+        width: 28px;
+        height: 28px;
+        color: #bae6fd;
       }
 
       #btn-attack span {
         font-size: 11px;
       }
 
-      /* 外環 1（7 點鐘方向）：閃避 (52px) */
+      /* 外環 1（7 點鐘方向）：閃避 (54px) */
       #btn-dodge {
-        right: 96px;
+        right: 102px;
         bottom: 0px;
-        width: 52px;
-        height: 52px;
+        width: 54px;
+        height: 54px;
       }
 
       #btn-dodge svg {
-        width: 19px;
-        height: 19px;
-        color: #cbd5e1;
+        width: 20px;
+        height: 20px;
+        color: #e2e8f0;
       }
 
       /* 外環 2（8 點半方向）：重擊 (54px) */
       #btn-switch-weapon {
-        right: 107px;
-        bottom: 61px;
+        right: 118px;
+        bottom: 68px;
         width: 54px;
         height: 54px;
-        border-color: rgba(148, 163, 184, 0.38);
-        background: rgba(15, 23, 42, 0.78);
+        border-color: rgba(148, 163, 184, 0.42);
+        background: rgba(15, 23, 42, 0.8);
         --skill-color: #38bdf8;
       }
 
       #btn-switch-weapon.skill-ready {
         border-color: var(--skill-color);
-        background: rgba(15, 23, 42, 0.88);
+        background: rgba(15, 23, 42, 0.9);
         box-shadow: 0 0 16px color-mix(in srgb, var(--skill-color) 55%, transparent);
       }
 
@@ -591,26 +771,35 @@
         letter-spacing: 0.02em;
       }
 
-      /* 外環 3（10 點半方向）：無雙大招 (56px，紫金光暈) */
+      /* 外環 3（10 點半方向）：無雙大招 (58px，紫金光暈) */
       #btn-ultimate {
-        right: 74px;
-        bottom: 120px;
-        width: 56px;
-        height: 56px;
-        border-color: rgba(168, 85, 247, 0.45);
-        background: rgba(24, 16, 42, 0.8);
+        right: 84px;
+        bottom: 132px;
+        width: 58px;
+        height: 58px;
+        border-color: rgba(168, 85, 247, 0.5);
+        background: rgba(24, 16, 42, 0.82);
         color: #e9d5ff;
       }
 
       #btn-ultimate.ult-ready {
-        border-color: rgba(250, 204, 21, 0.9);
-        background: radial-gradient(circle at 35% 28%, rgba(126, 34, 206, 0.78), rgba(30, 18, 52, 0.9));
+        border-color: rgba(250, 204, 21, 0.92);
+        background: radial-gradient(circle at 35% 28%, rgba(126, 34, 206, 0.8), rgba(30, 18, 52, 0.92));
         color: #fef08a;
-        box-shadow: 0 0 18px rgba(250, 204, 21, 0.45), 0 0 10px rgba(168, 85, 247, 0.5);
+        box-shadow: 0 0 18px rgba(250, 204, 21, 0.48), 0 0 10px rgba(168, 85, 247, 0.52);
+      }
+
+      #btn-ultimate.ult-ready.pressed,
+      #btn-ultimate.ult-ready:active {
+        border-color: #fef9c3;
+        box-shadow:
+          0 0 0 3px rgba(254, 240, 138, 0.68),
+          0 0 24px rgba(250, 204, 21, 0.9),
+          inset 0 0 12px rgba(255, 255, 255, 0.26);
       }
 
       #btn-ultimate .ult-icon {
-        font-size: 15px;
+        font-size: 16px;
         line-height: 1;
         pointer-events: none;
       }
@@ -623,7 +812,7 @@
       /* 外環 4（12 點鐘正上方）：跳躍 (48px) */
       #btn-jump {
         right: 10px;
-        bottom: 134px;
+        bottom: 144px;
         width: 48px;
         height: 48px;
       }
@@ -634,17 +823,25 @@
         color: #cbd5e1;
       }
 
-      /* 獨立機能鈕 1（閃避左上方內側）：藥水 (46px，翠綠光暈 + 瓶數 Badge) */
+      /* 獨立機能鈕 1（閃避左上方外側）：藥水 (48px，翠綠光暈 + 瓶數 Badge) */
       #btn-potion {
-        right: 165px;
-        bottom: 29px;
-        width: 46px;
-        height: 46px;
+        right: 176px;
+        bottom: 30px;
+        width: 48px;
+        height: 48px;
         overflow: visible;
-        border-color: rgba(52, 211, 153, 0.82);
-        background: radial-gradient(circle at 35% 30%, rgba(16, 185, 129, 0.42), rgba(6, 78, 59, 0.84));
+        border-color: rgba(52, 211, 153, 0.84);
+        background: radial-gradient(circle at 35% 30%, rgba(16, 185, 129, 0.44), rgba(6, 78, 59, 0.86));
         color: #d1fae5;
-        box-shadow: 0 0 15px rgba(16, 185, 129, 0.36);
+        box-shadow: 0 0 15px rgba(16, 185, 129, 0.38);
+      }
+
+      #btn-potion.pressed,
+      #btn-potion:active {
+        border-color: #ecfdf5;
+        box-shadow:
+          0 0 0 3px rgba(167, 243, 208, 0.65),
+          0 0 22px rgba(52, 211, 153, 0.88);
       }
 
       #btn-potion .potion-mask-clip {
@@ -699,10 +896,10 @@
 
       /* 獨立機能鈕 2（無雙大招右上方）：鎖定 (42px) */
       #btn-lock {
-        right: 41px;
-        bottom: 187px;
-        width: 42px;
-        height: 42px;
+        right: 36px;
+        bottom: 202px;
+        width: 44px;
+        height: 44px;
         border-color: rgba(148, 163, 184, 0.42);
         background: rgba(15, 23, 42, 0.78);
       }
@@ -725,30 +922,78 @@
         box-shadow: 0 0 18px rgba(250, 204, 21, 0.56);
       }
 
-      #musou-combo-badge {
+      /* Upper-Right Safe Rail (Combo + Lightweight Buffs + Stance Label, clear of thumb wheel) */
+      #hud-right-rail {
         position: fixed;
-        right: max(28px, calc(var(--safe-right) + 8px));
-        bottom: max(268px, calc(var(--safe-bottom) + 248px));
-        z-index: 24;
+        top: max(38px, calc(var(--safe-top) + 36px));
+        right: max(10px, var(--safe-right));
+        z-index: 21;
         pointer-events: none;
-        padding: 5px 12px;
-        border-radius: 999px;
-        background: rgba(9, 13, 23, 0.82);
-        border: 1px solid rgba(125, 211, 252, 0.55);
-        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
-        color: #f8fafc;
-        font-size: 12px;
-        font-weight: 800;
-        letter-spacing: 0.04em;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 3px;
+      }
+
+      #hud-buff-strip {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 4px;
+      }
+
+      .hud-buff-chip {
+        display: none;
+        align-items: center;
+        gap: 2px;
+        padding: 1px 5px;
+        border-radius: 4px;
+        font-size: 9.5px;
+        font-weight: 700;
+        line-height: 1.25;
+        font-variant-numeric: tabular-nums;
         white-space: nowrap;
-        opacity: 0;
-        transform: translateY(6px) scale(0.95);
-        transition: opacity 0.14s ease, transform 0.14s ease;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
+      }
+
+      .hud-buff-chip.active {
+        display: inline-flex;
+      }
+
+      .hud-buff-chip.resonance {
+        background: rgba(14, 116, 144, 0.48);
+        border: 1px solid rgba(56, 189, 248, 0.55);
+        color: #bae6fd;
+      }
+
+      .hud-buff-chip.armor {
+        background: rgba(113, 63, 18, 0.52);
+        border: 1px solid rgba(250, 204, 21, 0.6);
+        color: #fef08a;
+      }
+
+      .hud-buff-chip.combo-bonus {
+        background: rgba(88, 28, 135, 0.48);
+        border: 1px solid rgba(217, 70, 239, 0.52);
+        color: #f5d0fe;
+      }
+
+      #musou-combo-badge {
+        display: none;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: rgba(9, 13, 23, 0.52);
+        border: 1px solid rgba(125, 211, 252, 0.36);
+        color: #e2e8f0;
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        white-space: nowrap;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
       }
 
       #musou-combo-badge.visible {
-        opacity: 1;
-        transform: translateY(0) scale(1);
+        display: inline-block;
       }
 
       .cooldown-mask {
@@ -796,109 +1041,95 @@
         opacity: 1;
       }
 
-      /* Upper-Mid-Right Combo Counter HUD (clears minimap & bottom-right wheel) */
+      /* Lightweight Upper-Right Combo Counter (inside #hud-right-rail, zero overlap with thumb buttons) */
       #combo-counter-hud {
-        position: fixed;
-        top: max(58px, calc(var(--safe-top) + 46px));
-        right: max(18px, calc(var(--safe-right) + 6px));
-        z-index: 21;
         pointer-events: none;
-        display: flex;
+        display: none;
         flex-direction: column;
         align-items: flex-end;
-        gap: 2px;
-        opacity: 0;
-        transform: translateY(-6px) scale(0.92);
+        gap: 1px;
         transform-origin: right center;
-        transition: opacity 0.16s ease, transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+        transition: transform 0.11s cubic-bezier(0.22, 1, 0.36, 1);
       }
 
       #combo-counter-hud.visible {
-        opacity: 1;
-        transform: translateY(0) scale(1);
+        display: flex;
       }
 
       #combo-counter-hud.combo-pop {
-        transform: translateY(-2px) scale(1.12);
+        transform: scale(1.14);
       }
 
       .combo-num-row {
         display: flex;
         align-items: baseline;
-        gap: 5px;
-        text-shadow: 0 2px 10px rgba(0, 0, 0, 0.92), 0 0 14px rgba(56, 189, 248, 0.35);
+        gap: 3px;
+        text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95), 0 0 10px rgba(56, 189, 248, 0.35);
       }
 
       .combo-num {
-        font-size: 28px;
+        font-size: 24px;
         font-weight: 900;
         font-style: italic;
-        line-height: 1;
+        line-height: 0.95;
         font-variant-numeric: tabular-nums;
         color: #f8fafc;
         letter-spacing: -0.02em;
       }
 
       .combo-hits-label {
-        font-size: 11px;
+        font-size: 9.5px;
         font-weight: 800;
-        letter-spacing: 0.1em;
+        letter-spacing: 0.08em;
         color: #93c5fd;
       }
 
       .combo-rank-tag {
-        font-size: 11px;
+        font-size: 9.5px;
         font-weight: 800;
-        letter-spacing: 0.08em;
-        padding: 2px 8px;
-        border-radius: 999px;
-        background: rgba(9, 13, 23, 0.72);
-        border: 1px solid rgba(148, 163, 184, 0.28);
+        letter-spacing: 0.06em;
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: rgba(9, 13, 23, 0.48);
         color: #cbd5e1;
-        opacity: 0;
-        transform: scale(0.9);
-        transition: opacity 0.15s ease, transform 0.15s ease;
+        display: none;
       }
 
       .combo-rank-tag.visible {
-        opacity: 1;
-        transform: scale(1);
+        display: inline-block;
       }
 
       #combo-counter-hud.tier-graceful .combo-num {
         color: #7dd3fc;
       }
       #combo-counter-hud.tier-graceful .combo-num-row {
-        text-shadow: 0 2px 10px rgba(0, 0, 0, 0.92), 0 0 16px rgba(56, 189, 248, 0.55);
+        text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95), 0 0 12px rgba(56, 189, 248, 0.55);
       }
       #combo-counter-hud.tier-graceful .combo-rank-tag {
         color: #bae6fd;
-        border-color: rgba(56, 189, 248, 0.55);
-        background: rgba(12, 74, 110, 0.65);
+        background: rgba(12, 74, 110, 0.52);
       }
 
       #combo-counter-hud.tier-frenzy .combo-num {
         color: #f0abfc;
       }
       #combo-counter-hud.tier-frenzy .combo-num-row {
-        text-shadow: 0 2px 10px rgba(0, 0, 0, 0.92), 0 0 18px rgba(217, 70, 239, 0.62);
+        text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95), 0 0 14px rgba(217, 70, 239, 0.62);
       }
       #combo-counter-hud.tier-frenzy .combo-rank-tag {
         color: #f5d0fe;
-        border-color: rgba(217, 70, 239, 0.65);
-        background: rgba(88, 28, 135, 0.68);
+        background: rgba(88, 28, 135, 0.54);
       }
 
       #combo-counter-hud.tier-musou .combo-num {
         color: #fde047;
       }
       #combo-counter-hud.tier-musou .combo-num-row {
-        text-shadow: 0 2px 12px rgba(0, 0, 0, 0.95), 0 0 22px rgba(250, 204, 21, 0.72);
+        text-shadow: 0 2px 10px rgba(0, 0, 0, 0.96), 0 0 16px rgba(250, 204, 21, 0.72);
       }
       #combo-counter-hud.tier-musou .combo-rank-tag {
         color: #fef08a;
-        border-color: rgba(250, 204, 21, 0.75);
-        background: rgba(113, 63, 18, 0.76);
+        background: rgba(113, 63, 18, 0.58);
       }
 
       /* Orientation Hint on Portrait Mobile */
@@ -930,7 +1161,7 @@
       #offline-banner {
         position: fixed;
         top: max(62px, calc(var(--safe-top) + 48px));
-        left: max(18px, var(--safe-left));
+        left: max(18px, calc(var(--safe-left) + 4px));
         z-index: 26;
         background: rgba(180, 83, 9, 0.88);
         border: 1px solid rgba(251, 191, 36, 0.45);
@@ -1073,38 +1304,56 @@
     <div id="game-container"></div>
     <div id="campfire-menu-root"></div>
     <div id="enemy-hud-layer"></div>
+    <div id="damage-popup-layer"></div>
     <div id="damage-vignette"></div>
     <div id="bullet-time-vignette"></div>
 
-    <!-- Top-Left Souls-Like Status HUD -->
+    <!-- Compact Top-Left Player Status Bars -->
     <div class="hud-top-left">
-      <div class="hud-title-row">
-        <span class="hud-game-name" id="combat-map-name">迷霧月光遺跡</span>
-        <span class="hud-meta-sep">·</span>
-        <span class="hud-kill-count" id="kill-counter">⚔️ 0</span>
-        <span class="hud-meta-sep">·</span>
-        <span class="hud-session-shards">💎 <span id="session-shard-count">+0</span></span>
-      </div>
-      <div class="player-hp-row">
+      <div class="hud-bar-row">
         <div class="player-hp-track">
           <div class="player-hp-fill" id="player-hp-fill"></div>
         </div>
         <span class="player-hp-text" id="player-hp-text">100/100</span>
       </div>
+      <div class="hud-bar-row">
+        <div class="player-stamina-track">
+          <div class="player-stamina-fill" id="player-stamina-fill"></div>
+        </div>
+      </div>
+      <div class="hud-bar-row">
+        <div class="player-ult-track">
+          <div class="player-ult-fill ready" id="player-ult-fill"></div>
+        </div>
+        <span class="player-ult-text ready" id="player-ult-text">MAX</span>
+      </div>
+      <div class="hud-micro-stats">
+        <span id="kill-counter">⚔️ 0</span>
+        <span class="hud-meta-sep">·</span>
+        <span class="hud-session-shards">💎 <span id="session-shard-count">+0</span></span>
+      </div>
     </div>
 
-    <!-- Top-Center Boss HP Bar (Dynamic Stage 1 / Stage 3) -->
+    <!-- Non-Boss Top-Center Lightweight Stage Progress -->
+    <div id="stage-status-hud" aria-live="polite">
+      <span id="stage-status-text">迷霧月光遺跡 · 據點 0/2</span>
+    </div>
+
+    <!-- Top-Center Slim Boss HP + Poise Bar -->
     <div id="boss-hud" aria-live="polite">
       <div class="boss-hud-header">
-        <span class="boss-hud-title" id="boss-hud-name">日蝕重裝巨像 · ECLIPSE COLOSSAL WARDEN</span>
+        <span class="boss-hud-title" id="boss-hud-name">日蝕重裝巨像</span>
         <span class="boss-hud-hp-num" id="boss-hud-hp-text">650 / 650</span>
       </div>
       <div class="boss-hp-track">
         <div class="boss-hp-fill" id="boss-hp-fill"></div>
       </div>
+      <div class="boss-poise-track">
+        <div class="boss-poise-fill" id="boss-poise-fill"></div>
+      </div>
     </div>
 
-    <!-- Boss Spawn Warning Banner -->
+    <!-- Lightweight Stage / Boss Warning Toast -->
     <div id="boss-alert-banner" role="status" aria-live="assertive">
       ⚠️ 領域首領現身：月光腐化巨狼
     </div>
@@ -1225,14 +1474,20 @@
       </button>
     </div>
 
-    <div id="musou-combo-badge" aria-live="polite"></div>
-
-    <div id="combo-counter-hud" aria-live="polite">
-      <div class="combo-num-row">
-        <span class="combo-num" id="combo-num">0</span>
-        <span class="combo-hits-label">HITS!</span>
+    <div id="hud-right-rail">
+      <div id="combo-counter-hud" aria-live="polite">
+        <div class="combo-num-row">
+          <span class="combo-num" id="combo-num">0</span>
+          <span class="combo-hits-label">HIT</span>
+        </div>
+        <div class="combo-rank-tag" id="combo-rank"></div>
       </div>
-      <div class="combo-rank-tag" id="combo-rank"></div>
+      <div id="hud-buff-strip" aria-live="polite">
+        <span class="hud-buff-chip resonance" id="buff-resonance">☽ 共鳴</span>
+        <span class="hud-buff-chip armor" id="buff-armor">⚡ 霸體</span>
+        <span class="hud-buff-chip combo-bonus" id="buff-combo-bonus">✦ ×1.2</span>
+      </div>
+      <div id="musou-combo-badge" aria-live="polite"></div>
     </div>
 
     <!-- Initial Loading Screen -->

@@ -161,7 +161,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
       {mode === 'menu' && (
         <nav
           aria-label="篝火主選單"
-          className="pointer-events-auto fixed left-[max(1.25rem,env(safe-area-inset-left))] bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex flex-col gap-2.5 w-[224px]"
+          className="pointer-events-auto fixed left-[max(1.25rem,calc(env(safe-area-inset-left)+0.5rem))] bottom-[max(1.25rem,calc(env(safe-area-inset-bottom)+0.25rem))] z-20 flex flex-col gap-2.5 w-[224px]"
         >
           <button
             type="button"
