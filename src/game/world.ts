@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MAP_CONFIGS, type MapConfig } from './maps';
 import type { SwordHitbox } from './player';
+import { createSkyRuinsWorld } from './skyRuinsWorld';
 import { soundManager } from './sound';
 
 export interface WorldObstacle {
@@ -29,6 +30,24 @@ export interface WorldOptions {
   maxAnisotropy?: number;
 }
 
+export interface WorldLightBridge {
+  id: string;
+  name: string;
+  activated: boolean;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface WorldResonancePylon {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  activated: boolean;
+}
+
 export interface WorldCombatResult {
   /** 本幀拾取的水晶碎片數量 */
   collectedShards: number;
@@ -44,6 +63,14 @@ export interface WorldCombatResult {
   trapSourcePos: THREE.Vector3 | null;
   /** 噴火陷阱造成的擊退初速度 */
   trapKnockbackSpeed: number;
+  /** 本幀被共鳴光波點亮並召喚出的光之橋數量 */
+  activatedBridgeCount?: number;
+  /** 本幀開啟的光之橋名稱清單 */
+  activatedBridgeNames?: string[];
+  /** 本幀點亮共鳴水晶柱是否賦予暴擊與無雙加速回能增益 */
+  grantedSkyResonanceBuff?: boolean;
+  /** 玩家以未帶共鳴光波的普通攻擊敲擊休眠水晶柱時的引導提示標記 */
+  hitDormantPylonWithoutResonance?: boolean;
 }
 
 export interface WorldController {
@@ -59,14 +86,24 @@ export interface WorldController {
     hitboxes: readonly SwordHitbox[],
     playerInvulnerable?: boolean
   ) => WorldCombatResult;
-  /** 依據三層戰場平台與兩段斜坡計算精確地形高度 Y */
+  /** 依據地形平台與斜坡計算精確地形高度 Y（懸空裂隙區域回傳深淵高度） */
   getGroundHeight: (x: number, z: number) => number;
-  /** 限制角色／怪物在三座平台與斜坡通道的合法邊界內移動，並進行障礙物圓柱碰撞推擠 */
-  resolveCollisions: (position: THREE.Vector3, radius: number) => void;
+  /** 限制角色／怪物在合法平台與已開啟光之橋範圍內移動（allowAirChasm=true 時允許高空滑翔跨越斷橋裂隙） */
+  resolveCollisions: (
+    position: THREE.Vector3,
+    radius: number,
+    allowAirChasm?: boolean
+  ) => void;
+  /** 檢查指定座標是否位於當前可行走地面（含已啟用光之橋） */
+  isWalkablePoint?: (x: number, z: number, margin?: number) => boolean;
   /** 取得場景內所有障礙物圓柱碰撞資訊 */
   getObstacles: () => readonly WorldObstacle[];
-  /** 取得第二層雙據點資訊（西側朱紅鳥居、東側白玉星象台） */
+  /** 取得雙據點資訊 */
   getOutposts: () => readonly WorldOutpost[];
+  /** 取得月光光之橋狀態（第 3 關浮空遺蹟專用） */
+  getLightBridges?: () => readonly WorldLightBridge[];
+  /** 取得月光共鳴水晶柱狀態（第 3 關浮空遺蹟專用） */
+  getResonancePylons?: () => readonly WorldResonancePylon[];
   /** 設定指定據點的佔領狀態，並即時切換據點方尖碑發光色（暗紅 ↔ 亮青藍） */
   setOutpostCaptured: (id: string, captured: boolean) => void;
   /** 釋放所有場景幾何體、材質、貼圖與光源資源 */
@@ -206,6 +243,10 @@ export function createWorld(
   mapConfig: MapConfig = MAP_CONFIGS.moonlight_ruins,
   options: WorldOptions = {}
 ): WorldController {
+  if (mapConfig.id === 'abyssal_throne') {
+    return createSkyRuinsWorld(scene, mapConfig, options);
+  }
+
   const enableShadows = options.enableShadows ?? true;
   const maxAnisotropy = Math.max(1, options.maxAnisotropy ?? 4);
 

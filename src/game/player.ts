@@ -57,6 +57,8 @@ export interface SwordHitbox {
   isUlt?: boolean;
   /** 是否為無雙大招終結一擊（觸發強震動與高頓幀） */
   isUltFinale?: boolean;
+  /** 是否為月光共鳴波動（可用於點亮浮空遺蹟共鳴水晶塔） */
+  isResonanceWave?: boolean;
   /** 命中敵人或 Boss 時觸發的回調（用於單體飛行道具消耗或吸血回復） */
   onHit?: (hitX: number, hitZ: number) => void;
   /** 額外整合的飛行道具與範圍特效判定框（供單一 getSwordHitbox 呼叫者同步取得） */
@@ -111,6 +113,14 @@ export interface PlayerController {
   triggerUltimate: (targets?: readonly THREE.Vector3[]) => void;
   /** 同步角色是否站立於戰場「地面月光共鳴陣」內（賦予弱攻月光劍氣波加成） */
   setMoonlightResonance: (active: boolean) => void;
+  /** 啟動／延長浮空遺蹟共鳴晶塔賦予的「祈月會心＋無雙充能」增益（秒） */
+  setSkyResonanceBuff: (duration: number) => void;
+  /** 取得浮空遺蹟共鳴增益剩餘秒數 */
+  getSkyBuffRemaining: () => number;
+  /** 判斷角色目前是否踩在地面上（供深淵裂隙空中滑翔碰撞切換使用） */
+  isGrounded: () => boolean;
+  /** 墜落星海裂隙時將角色安全拉回最近的安全石台座標並附加短暫無敵保護 */
+  rescueToPosition: (x: number, y: number, z: number) => void;
   /** 通知隨行星靈玩家剛命中敵人或 Boss，觸發星靈輪流突進協戰 */
   notifyCombatHit: (targetPos?: THREE.Vector3 | null) => void;
   /** 直接恢復指定生命值（不消耗藥水，用於據點壓制獎勵） */
@@ -952,6 +962,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     // 地面月光共鳴陣強化狀態（弱攻附帶額外月光劍氣波）
     moonlightResonance: false,
     resonanceWaveFired: false,
+    // 浮空遺蹟晶塔共鳴增益剩餘時間（提升全武器暴擊率與無雙充能速度）
+    skyBuffTimer: 0,
 
     // 披風滑翔狀態
     gliding: false,
@@ -1058,11 +1070,24 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     critChance: number,
     critMult: number
   ): { damage: number; isCrit: boolean } {
-    const isCrit = Math.random() < critChance;
+    const bonusChance = state.skyBuffTimer > 0 ? 0.25 : 0;
+    const isCrit = Math.random() < Math.min(0.98, critChance + bonusChance);
     return {
       damage: isCrit ? Math.round(baseDmg * critMult) : baseDmg,
       isCrit,
     };
+  }
+
+  function maybeRollNonKatanaSkyCrit(): void {
+    if (
+      currentWeapon !== 'katana' &&
+      state.skyBuffTimer > 0 &&
+      state.currentDamage > 0 &&
+      Math.random() < 0.28
+    ) {
+      state.currentIsCrit = true;
+      state.currentDamage = Math.round(state.currentDamage * 1.5);
+    }
   }
 
   function spawnKatanaFlashLine(
@@ -1199,7 +1224,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     scene.add(group);
 
     const attackId = allocAttackId();
-    const scaledDamage = scaleDamage(damage);
+    const skyCrit = state.skyBuffTimer > 0 && Math.random() < 0.28;
+    const scaledDamage = scaleDamage(skyCrit ? Math.round(damage * 1.5) : damage);
     const proj: ActiveProjectile = {
       kind: 'magic_orb',
       mesh: group,
@@ -1232,6 +1258,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         radius: 0.48,
         isRadial: true,
         knockbackScale: 0.5,
+        isCrit: skyCrit,
       },
     };
     proj.hitbox.onHit = (hitX, hitZ) => {
@@ -1310,7 +1337,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     const range = opts?.range ?? 14.5;
     const maxLife = range / speed;
     const attackId = allocAttackId();
-    const damage = scaleDamage(opts?.damage ?? 26);
+    const skyCrit = state.skyBuffTimer > 0 && Math.random() < 0.28;
+    const rawDamage = opts?.damage ?? 26;
+    const damage = scaleDamage(skyCrit ? Math.round(rawDamage * 1.5) : rawDamage);
     const piercing = opts?.piercing ?? false;
     const homing = opts?.homing ?? false;
     const radius = opts?.radius ?? 0.4;
@@ -1347,6 +1376,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         radius,
         isRadial: true,
         knockbackScale: piercing ? 1.15 : 0.4,
+        isCrit: skyCrit,
       },
     };
     proj.hitbox.onHit = (hitX, hitZ) => {
@@ -1414,6 +1444,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       poiseDamage?: number;
       shieldBreakMult?: number;
       isHeavyOrUlt?: boolean;
+      isResonanceWave?: boolean;
     }
   ): void {
     const kind = opts?.kind ?? 'crescent_wave';
@@ -1453,11 +1484,14 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     const speed = opts?.speed ?? 18.0;
     const maxLife = opts?.life ?? 0.9;
     const attackId = allocAttackId();
-    const damage = scaleDamage(opts?.damage ?? 85);
+    const skyCrit = state.skyBuffTimer > 0 && Math.random() < 0.28;
+    const rawDamage = opts?.damage ?? 85;
+    const damage = scaleDamage(skyCrit ? Math.round(rawDamage * 1.5) : rawDamage);
     const rightX = dirZ;
     const rightZ = -dirX;
     const halfW = 1.4 * baseScale;
     const trailColor = opts?.colorHex ?? (isTwinWave ? 0x2dd4bf : 0x38bdf8);
+    const isResonanceWave = opts?.isResonanceWave ?? (opts?.colorHex === 0x7dd3fc);
 
     const proj: ActiveProjectile = {
       kind,
@@ -1494,6 +1528,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         poiseDamage: opts?.poiseDamage ?? (isTwinWave ? 20 : 48),
         shieldBreakMult: opts?.shieldBreakMult,
         isHeavyOrUlt: opts?.isHeavyOrUlt ?? !isTwinWave,
+        isCrit: skyCrit,
+        isResonanceWave,
         onHit: (hitX, hitZ) => {
           spawnSkillBurst(hitX, waveY + 0.08, hitZ, trailColor, 10, 6.0, 0.32);
         },
@@ -1775,11 +1811,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     isUltFinale = false
   ): void {
     const attackId = allocAttackId();
+    const skyBonusCrit = !isCrit && state.skyBuffTimer > 0 && damage > 0 && Math.random() < 0.28;
+    const effectiveDamage = skyBonusCrit ? Math.round(damage * 1.5) : damage;
     frameAoEPulses.push({
       active: true,
       comboStep,
       attackId,
-      damage: scaleDamage(damage),
+      damage: scaleDamage(effectiveDamage),
       origin: new THREE.Vector3(x, y, z),
       forward: new THREE.Vector3(0, 0, 1),
       bladeBase: new THREE.Vector3(x, y, z),
@@ -1792,7 +1830,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       poiseDamage: poiseOverride ?? (comboStep >= 3 ? 52 : 24),
       shieldBreakMult,
       isHeavyOrUlt: comboStep >= 3,
-      isCrit,
+      isCrit: isCrit || skyBonusCrit,
       isUlt,
       isUltFinale,
       onHit,
@@ -1849,6 +1887,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   }
 
   function startLightStep(step: number): void {
+    beginLightStepImpl(step);
+    maybeRollNonKatanaSkyCrit();
+  }
+
+  function beginLightStepImpl(step: number): void {
     state.actionMode = 'light';
     state.gliding = false;
     state.lightStep = step;
@@ -1864,6 +1907,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     state.crimsonHealNotified = false;
     state.resonanceWaveFired = false;
     state.bodyBackflipAngle = 0;
+    state.currentIsCrit = false;
     state.currentShieldBreakMult = 1.0;
     state.currentOnHit = undefined;
     slashVfx2.visible = false;
@@ -2118,6 +2162,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   }
 
   function startHeavyAction(kind: HeavyKind, chainStep = 1): void {
+    beginHeavyActionImpl(kind, chainStep);
+    maybeRollNonKatanaSkyCrit();
+  }
+
+  function beginHeavyActionImpl(kind: HeavyKind, chainStep = 1): void {
     state.actionMode = 'heavy';
     state.gliding = false;
     state.heavyKind = kind;
@@ -2134,6 +2183,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     state.crimsonHealNotified = false;
     state.bodyBackflipAngle = 0;
     state.beamZoneRef = null;
+    state.currentIsCrit = false;
     state.currentShieldBreakMult = 1.0;
     state.currentOnHit = undefined;
     slashVfx2.visible = false;
@@ -4134,6 +4184,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     if (state.invulnTimer > 0) {
       state.invulnTimer = Math.max(0, state.invulnTimer - dt);
     }
+    if (state.skyBuffTimer > 0) {
+      state.skyBuffTimer = Math.max(0, state.skyBuffTimer - dt);
+    }
 
     // 雙刀無雙：幻月千影斬（連續 6 段高頻斬擊＋殘影突進）
     if (state.ultTwinTimer > 0) {
@@ -4496,11 +4549,16 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       }
     } else {
       state.gliding = false;
-      state.y = THREE.MathUtils.damp(state.y, resolvedGroundY, 32, dt);
-      if (Math.abs(state.y - resolvedGroundY) < 0.001) {
-        state.y = resolvedGroundY;
+      if (state.y - resolvedGroundY > 0.45) {
+        state.grounded = false;
+        state.vy = Math.min(state.vy, 0);
+      } else {
+        state.y = THREE.MathUtils.damp(state.y, resolvedGroundY, 32, dt);
+        if (Math.abs(state.y - resolvedGroundY) < 0.001) {
+          state.y = resolvedGroundY;
+        }
+        state.vy = 0;
       }
-      state.vy = 0;
     }
 
     state.squash = THREE.MathUtils.damp(state.squash, 1, 12, dt);
@@ -6340,8 +6398,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     hitboxCache.knockbackScale = state.currentKnockbackScale;
     hitboxCache.poiseDamage = poiseDamage;
     hitboxCache.shieldBreakMult = currentWeapon === 'katana' ? state.currentShieldBreakMult : undefined;
-    hitboxCache.isHeavyOrUlt = isHeavyOrUlt;
-    hitboxCache.isCrit = currentWeapon === 'katana' ? state.currentIsCrit : false;
+    hitboxCache.isHeavyOrUlt = isHeavyOrUlt || state.currentIsCrit;
+    hitboxCache.isCrit = state.currentIsCrit;
     hitboxCache.isUlt = false;
     hitboxCache.isUltFinale = false;
     hitboxCache.onHit = onHit;
@@ -6507,6 +6565,28 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         spirits.onResonancePulse(_vec3A, undefined, state.hasLockedTarget ? state.lockedTarget : null);
       }
       state.moonlightResonance = active;
+    },
+    setSkyResonanceBuff: (duration: number) => {
+      if (Number.isFinite(duration) && duration > 0) {
+        state.skyBuffTimer = Math.max(state.skyBuffTimer, duration);
+      }
+    },
+    getSkyBuffRemaining: () => state.skyBuffTimer,
+    isGrounded: () => state.grounded,
+    rescueToPosition: (x: number, y: number, z: number) => {
+      state.x = x;
+      state.y = y;
+      state.z = z;
+      state.vy = 0;
+      state.lungeVx = 0;
+      state.lungeVz = 0;
+      state.grounded = true;
+      state.gliding = false;
+      state.dodging = false;
+      state.hurtInvulnTimer = Math.max(state.hurtInvulnTimer, 0.9);
+      root.position.set(x, y, z);
+      spawnSkillBurst(x, y + 0.9, z, 0x38bdf8, 16, 5.4, 0.36);
+      spawnImpactRing(x, z, 0x7dd3fc, 0.4, 2.6, 0.3, y + 0.08);
     },
     notifyCombatHit: (targetPos?: THREE.Vector3 | null) => {
       spirits.notifyAttackHit(targetPos);

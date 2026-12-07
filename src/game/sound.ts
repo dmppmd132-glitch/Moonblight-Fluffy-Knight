@@ -1384,6 +1384,192 @@ class SoundManager {
       sliceSrc.stop(now + sliceDur + 0.01);
     }
   }
+
+  /**
+   * 蒼白聖女專屬：空靈詠唱蓄力音（柔和歌聲諧波和弦 ＋ 飄渺月風濾波氣流，約 0.8 秒）
+   */
+  public playSaintessChant(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+    const dur = 0.82;
+    const choirNotes: Array<{ startHz: number; endHz: number; type: OscillatorType; peak: number; delay: number }> = [
+      { startHz: 440, endHz: 493.88, type: 'sine', peak: 0.12, delay: 0 },
+      { startHz: 659.25, endHz: 739.99, type: 'sine', peak: 0.1, delay: 0.04 },
+      { startHz: 1174.66, endHz: 1318.51, type: 'triangle', peak: 0.055, delay: 0.09 },
+    ];
+
+    for (let i = 0; i < choirNotes.length; i++) {
+      const n = choirNotes[i];
+      const t0 = now + n.delay;
+      const noteDur = dur - n.delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = n.type;
+      osc.frequency.setValueAtTime(n.startHz, t0);
+      osc.frequency.exponentialRampToValueAtTime(n.endHz, t0 + noteDur * 0.88);
+
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(n.peak, t0 + 0.16);
+      gain.gain.setValueAtTime(n.peak * 0.85, t0 + noteDur * 0.56);
+      gain.gain.exponentialRampToValueAtTime(0.0006, t0 + noteDur);
+
+      osc.connect(gain).connect(out);
+      osc.start(t0);
+      osc.stop(t0 + noteDur + 0.02);
+    }
+
+    if (this.noiseBuffer) {
+      const airSrc = ctx.createBufferSource();
+      airSrc.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(4.2, now);
+      bp.frequency.setValueAtTime(980, now);
+      bp.frequency.exponentialRampToValueAtTime(2200, now + dur);
+
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, now);
+      nGain.gain.linearRampToValueAtTime(0.075, now + 0.18);
+      nGain.gain.exponentialRampToValueAtTime(0.0006, now + dur);
+
+      airSrc.connect(bp).connect(nGain).connect(out);
+      airSrc.start(now);
+      airSrc.stop(now + dur + 0.02);
+    }
+  }
+
+  /**
+   * 蒼白聖女專屬：高能幻影月光射線發射聲（穿透高頻光束掃頻 ＋ 厚實能量震波）
+   */
+  public playSaintessBeam(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+    const dur = 0.48;
+
+    const beamOsc = ctx.createOscillator();
+    const beamFilter = ctx.createBiquadFilter();
+    const beamGain = ctx.createGain();
+    beamOsc.type = 'sawtooth';
+    beamOsc.frequency.setValueAtTime(860, now);
+    beamOsc.frequency.exponentialRampToValueAtTime(145, now + dur);
+
+    beamFilter.type = 'bandpass';
+    beamFilter.Q.setValueAtTime(2.8, now);
+    beamFilter.frequency.setValueAtTime(2800, now);
+    beamFilter.frequency.exponentialRampToValueAtTime(420, now + dur);
+
+    beamGain.gain.setValueAtTime(0.001, now);
+    beamGain.gain.linearRampToValueAtTime(0.32, now + 0.014);
+    beamGain.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+
+    beamOsc.connect(beamFilter).connect(beamGain).connect(out);
+    beamOsc.start(now);
+    beamOsc.stop(now + dur + 0.02);
+
+    const subOsc = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(160, now);
+    subOsc.frequency.exponentialRampToValueAtTime(42, now + 0.32);
+
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.36, now + 0.008);
+    subGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.34);
+
+    subOsc.connect(subGain).connect(out);
+    subOsc.start(now);
+    subOsc.stop(now + 0.35);
+
+    if (this.noiseBuffer) {
+      const plasmaSrc = ctx.createBufferSource();
+      plasmaSrc.buffer = this.noiseBuffer;
+
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.Q.setValueAtTime(1.8, now);
+      hp.frequency.setValueAtTime(3400, now);
+      hp.frequency.exponentialRampToValueAtTime(760, now + 0.38);
+
+      const pGain = ctx.createGain();
+      pGain.gain.setValueAtTime(0.001, now);
+      pGain.gain.linearRampToValueAtTime(0.28, now + 0.01);
+      pGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.39);
+
+      plasmaSrc.connect(hp).connect(pGain).connect(out);
+      plasmaSrc.start(now);
+      plasmaSrc.stop(now + 0.4);
+    }
+  }
+
+  /**
+   * 蒼白聖女專屬：護盾破碎／共鳴晶石爆裂音效（清脆玻璃高頻碎響 ＋ 多層水晶叮噹飛濺）
+   */
+  public playShieldBreak(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+
+    const { ctx, out, now } = ready;
+
+    // 1. 護盾能量罩爆裂瞬震
+    const burstOsc = ctx.createOscillator();
+    const burstGain = ctx.createGain();
+    burstOsc.type = 'triangle';
+    burstOsc.frequency.setValueAtTime(220, now);
+    burstOsc.frequency.exponentialRampToValueAtTime(48, now + 0.28);
+    burstGain.gain.setValueAtTime(0.001, now);
+    burstGain.gain.linearRampToValueAtTime(0.34, now + 0.006);
+    burstGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.29);
+    burstOsc.connect(burstGain).connect(out);
+    burstOsc.start(now);
+    burstOsc.stop(now + 0.3);
+
+    // 2. 清脆玻璃／水晶爆裂高頻碎片噪音
+    if (this.noiseBuffer) {
+      const glassSrc = ctx.createBufferSource();
+      glassSrc.buffer = this.noiseBuffer;
+
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(3200, now);
+      hp.Q.setValueAtTime(1.7, now);
+
+      const gGain = ctx.createGain();
+      gGain.gain.setValueAtTime(0.001, now);
+      gGain.gain.linearRampToValueAtTime(0.36, now + 0.004);
+      gGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.28);
+
+      glassSrc.connect(hp).connect(gGain).connect(out);
+      glassSrc.start(now);
+      glassSrc.stop(now + 0.29);
+    }
+
+    // 3. 多層水晶碎片星散清脆餘音
+    const shards: Array<{ startHz: number; endHz: number; delay: number; dur: number; peak: number }> = [
+      { startHz: 2860, endHz: 2120, delay: 0.0, dur: 0.36, peak: 0.16 },
+      { startHz: 3920, endHz: 3040, delay: 0.022, dur: 0.32, peak: 0.13 },
+      { startHz: 4680, endHz: 3520, delay: 0.048, dur: 0.28, peak: 0.1 },
+      { startHz: 2340, endHz: 1760, delay: 0.095, dur: 0.3, peak: 0.085 },
+    ];
+    for (let i = 0; i < shards.length; i++) {
+      const s = shards[i];
+      const t0 = now + s.delay;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = i % 2 === 0 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(s.startHz, t0);
+      osc.frequency.exponentialRampToValueAtTime(s.endHz, t0 + s.dur);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(s.peak, t0 + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0006, t0 + s.dur);
+      osc.connect(g).connect(out);
+      osc.start(t0);
+      osc.stop(t0 + s.dur + 0.01);
+    }
+  }
 }
 
 export const soundManager = new SoundManager();

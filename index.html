@@ -463,6 +463,11 @@
         transition: width 0.12s ease-out;
       }
 
+      .boss-hp-fill.shielded {
+        background: linear-gradient(90deg, #38bdf8, #818cf8, #c084fc);
+        box-shadow: 0 0 10px rgba(125, 211, 252, 0.85);
+      }
+
       .boss-poise-track {
         width: 100%;
         height: 3px;
@@ -978,6 +983,12 @@
         color: #f5d0fe;
       }
 
+      .hud-buff-chip.sky-buff {
+        background: rgba(159, 18, 57, 0.5);
+        border: 1px solid rgba(251, 113, 133, 0.62);
+        color: #ffe4e6;
+      }
+
       #musou-combo-badge {
         display: none;
         padding: 1px 6px;
@@ -1342,8 +1353,8 @@
     <!-- Top-Center Slim Boss HP + Poise Bar -->
     <div id="boss-hud" aria-live="polite">
       <div class="boss-hud-header">
-        <span class="boss-hud-title" id="boss-hud-name">日蝕重裝巨像</span>
-        <span class="boss-hud-hp-num" id="boss-hud-hp-text">650 / 650</span>
+        <span class="boss-hud-title" id="boss-hud-name">月蝕織夢者・蒼白聖女</span>
+        <span class="boss-hud-hp-num" id="boss-hud-hp-text">760 / 760</span>
       </div>
       <div class="boss-hp-track">
         <div class="boss-hp-fill" id="boss-hp-fill"></div>
@@ -1484,6 +1495,7 @@
       </div>
       <div id="hud-buff-strip" aria-live="polite">
         <span class="hud-buff-chip resonance" id="buff-resonance">☽ 共鳴</span>
+        <span class="hud-buff-chip sky-buff" id="buff-sky-resonance">✦ 祈月會心</span>
         <span class="hud-buff-chip armor" id="buff-armor">⚡ 霸體</span>
         <span class="hud-buff-chip combo-bonus" id="buff-combo-bonus">✦ ×1.2</span>
       </div>

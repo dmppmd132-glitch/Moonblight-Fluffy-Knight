@@ -14,6 +14,7 @@ import {
 import { createBoss, type BossController } from './game/boss';
 import {
   createEnemyManager,
+  type EnemyArchetype,
   type EnemyEntity,
   type EnemyManager,
 } from './game/enemies';
@@ -330,6 +331,7 @@ const combatState = {
   bossPoise: 210,
   bossMaxPoise: 210,
   bossStaggered: false,
+  bossShielded: false,
   bossName: '',
   bossSpawned: false,
   bossVictoryDelayTimer: -1,
@@ -392,6 +394,7 @@ const comboHudEl = document.getElementById('combo-counter-hud') as HTMLElement;
 const comboNumEl = document.getElementById('combo-num') as HTMLElement;
 const comboRankEl = document.getElementById('combo-rank') as HTMLElement;
 const buffResonanceEl = document.getElementById('buff-resonance') as HTMLElement;
+const buffSkyResonanceEl = document.getElementById('buff-sky-resonance') as HTMLElement;
 const buffArmorEl = document.getElementById('buff-armor') as HTMLElement;
 const buffComboBonusEl = document.getElementById('buff-combo-bonus') as HTMLElement;
 let bossAlertHideTimeout: number | null = null;
@@ -401,6 +404,10 @@ let lastStageStatusText = '';
 let lastStaminaPctStr = '';
 let lastInvulnUi = false;
 let lastResonanceUi = false;
+let lastSkyBuffUi = false;
+const lastSafePlayerPos = new THREE.Vector3(0, 0, 70);
+let altarHintShown = false;
+let bossCrystalResonanceActive = false;
 
 // 78x78 半透明圓形 2D 雷達小地圖（緊貼左上角三條狀態細條下方，靜態地形快取於離屏 Canvas）
 const MINIMAP_SIZE = 78;
@@ -436,8 +443,13 @@ const minimapStaticCanvas = document.createElement('canvas');
 minimapStaticCanvas.width = minimapCanvas.width;
 minimapStaticCanvas.height = minimapCanvas.height;
 const minimapStaticCtx = minimapStaticCanvas.getContext('2d');
-if (minimapStaticCtx) {
+
+function redrawMinimapStatic(mapId: MapId): void {
+  if (!minimapStaticCtx) return;
   const sctx = minimapStaticCtx;
+  sctx.save();
+  sctx.setTransform(1, 0, 0, 1, 0, 0);
+  sctx.clearRect(0, 0, minimapStaticCanvas.width, minimapStaticCanvas.height);
   sctx.setTransform(minimapDpr, 0, 0, minimapDpr, 0, 0);
   sctx.beginPath();
   sctx.arc(MINIMAP_HALF, MINIMAP_HALF, MINIMAP_HALF - 1, 0, Math.PI * 2);
@@ -453,9 +465,10 @@ if (minimapStaticCtx) {
   sctx.lineTo(MINIMAP_SIZE - 3, MINIMAP_HALF);
   sctx.stroke();
 
-  // 繪製三層平台與斜坡靜態輪廓（只繪製一次）
-  sctx.fillStyle = 'rgba(148, 163, 184, 0.2)';
-  sctx.strokeStyle = 'rgba(203, 213, 225, 0.28)';
+  sctx.fillStyle =
+    mapId === 'abyssal_throne' ? 'rgba(203, 213, 225, 0.24)' : 'rgba(148, 163, 184, 0.2)';
+  sctx.strokeStyle =
+    mapId === 'abyssal_throne' ? 'rgba(125, 211, 252, 0.42)' : 'rgba(203, 213, 225, 0.28)';
   sctx.lineWidth = 0.75;
 
   const drawCircleArea = (wx: number, wz: number, r: number) => {
@@ -470,17 +483,34 @@ if (minimapStaticCtx) {
     const w = (maxX - minX) * MINIMAP_SCALE;
     const h = (maxZ - minZ) * MINIMAP_SCALE;
     sctx.fillRect(x, y, w, h);
+    sctx.strokeRect(x, y, w, h);
   };
 
-  drawCircleArea(0, 70, 18); // 第一層水鏡前庭
-  drawRectArea(-7, 7, 32, 52); // 第一段斜坡
-  drawRectArea(-11, 11, -5, 32); // 第二層中央十字廣場
-  drawRectArea(-24, 24, 4, 20); // 東西向石橋
-  drawCircleArea(-30, 12, 17); // 西側鳥居據點
-  drawCircleArea(30, 12, 17); // 東側星象台據點
-  drawRectArea(-7, 7, -30, -5); // 第二段發光神橋
-  drawCircleArea(0, -56, 25); // 第三層神殿本陣
+  if (mapId === 'abyssal_throne') {
+    drawCircleArea(0, 66, 16.5); // 第一座浮空島：碎月前庭
+    drawRectArea(-4.5, 4.5, 44.5, 52.8); // 南側斷橋起跳台
+    drawRectArea(-4.5, 4.5, 28.5, 36.5); // 中島南端接橋台
+    drawRectArea(-15.5, 15.5, -4.5, 29.5); // 第二座浮空島：雙翼神殿廣場
+    drawRectArea(-22.2, -14.2, 7.5, 16.5); // 西翼斜坡
+    drawCircleArea(-29.5, 12.0, 11.5); // 西翼碎月高台
+    drawRectArea(14.2, 22.2, 7.5, 16.5); // 東翼斜坡
+    drawCircleArea(29.5, 12.0, 11.5); // 東翼星環高台
+    drawRectArea(-4.5, 4.5, -10.0, -2.8); // 北側斷橋起跳台
+    drawRectArea(-5.2, 5.2, -26.5, -19.5); // 終焉聖壇落地石板
+    drawCircleArea(0, -47.0, 25.0); // 第三座浮空島：月蝕終焉聖壇
+  } else {
+    drawCircleArea(0, 70, 18); // 第一層水鏡前庭
+    drawRectArea(-7, 7, 32, 52); // 第一段斜坡
+    drawRectArea(-11, 11, -5, 32); // 第二層中央十字廣場
+    drawRectArea(-24, 24, 4, 20); // 東西向石橋
+    drawCircleArea(-30, 12, 17); // 西側鳥居據點
+    drawCircleArea(30, 12, 17); // 東側星象台據點
+    drawRectArea(-7, 7, -30, -5); // 第二段發光神橋
+    drawCircleArea(0, -56, 25); // 第三層神殿本陣
+  }
+  sctx.restore();
 }
+redrawMinimapStatic(selectedMapId);
 
 function drawMinimap(session: CombatSession, elapsed: number): void {
   if (!minimapCtx) return;
@@ -495,6 +525,39 @@ function drawMinimap(session: CombatSession, elapsed: number): void {
   ctx.beginPath();
   ctx.arc(MINIMAP_HALF, MINIMAP_HALF, MINIMAP_HALF - 1, 0, Math.PI * 2);
   ctx.clip();
+
+  // 第 3 關「光之橋」與「共鳴水晶塔」即時狀態
+  const lightBridges = session.world.getLightBridges?.() ?? [];
+  for (let i = 0; i < lightBridges.length; i++) {
+    const lb = lightBridges[i];
+    const x = toMapX(lb.minX);
+    const y = toMapY(lb.minZ);
+    const w = (lb.maxX - lb.minX) * MINIMAP_SCALE;
+    const h = (lb.maxZ - lb.minZ) * MINIMAP_SCALE;
+    ctx.save();
+    if (lb.activated) {
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.56)';
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 1;
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeRect(x, y, w, h);
+    } else {
+      ctx.setLineDash([2, 2]);
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.36)';
+      ctx.lineWidth = 0.85;
+      ctx.strokeRect(x, y, w, h);
+    }
+    ctx.restore();
+  }
+
+  const pylons = session.world.getResonancePylons?.() ?? [];
+  for (let i = 0; i < pylons.length; i++) {
+    const py = pylons[i];
+    ctx.beginPath();
+    ctx.arc(toMapX(py.x), toMapY(py.z), py.activated ? 2.4 : 2.1, 0, Math.PI * 2);
+    ctx.fillStyle = py.activated ? '#fde047' : '#7dd3fc';
+    ctx.fill();
+  }
 
   // 繪製第二層雙據點狀態（未佔領紅點 / 已佔領藍點）
   const outposts = session.world.getOutposts();
@@ -613,9 +676,13 @@ function updateStageStatusHud(session: CombatSession | null): void {
     if (outposts[i].captured) capturedCount += 1;
   }
   const mapName = MAP_CONFIGS[selectedMapId].name;
+  const altarText =
+    selectedMapId === 'abyssal_throne'
+      ? `${mapName} · 飛越或點亮光之橋前往北側月蝕終焉聖壇`
+      : `${mapName} · 前往第三層神殿喚醒首領`;
   const nextText =
     outposts.length > 0 && capturedCount >= outposts.length
-      ? `${mapName} · 前往第三層神殿喚醒首領`
+      ? altarText
       : `${mapName} · 據點 ${capturedCount}/${outposts.length}`;
   if (nextText !== lastStageStatusText) {
     lastStageStatusText = nextText;
@@ -631,14 +698,22 @@ function updateBossHud(): void {
     combatState.battleResult === 'playing';
   bossHudEl.classList.toggle('visible', showBoss);
   updateStageStatusHud(combatSession);
-  if (!showBoss) return;
-  bossHudName.textContent = combatState.bossName;
+  if (!showBoss) {
+    bossHpFill.classList.remove('shielded');
+    return;
+  }
+  bossHudName.textContent = combatState.bossShielded
+    ? `${combatState.bossName} · 月蝕護盾`
+    : combatState.bossName;
   const pct = Math.max(
     0,
     Math.min(100, (combatState.bossHp / Math.max(1, combatState.bossMaxHp)) * 100)
   );
   bossHpFill.style.width = `${pct}%`;
-  bossHpText.textContent = `${Math.ceil(combatState.bossHp)} / ${combatState.bossMaxHp}`;
+  bossHpFill.classList.toggle('shielded', combatState.bossShielded);
+  bossHpText.textContent = combatState.bossShielded
+    ? `免疫護盾 · ${Math.ceil(combatState.bossHp)} / ${combatState.bossMaxHp}`
+    : `${Math.ceil(combatState.bossHp)} / ${combatState.bossMaxHp}`;
 
   const poisePct = combatState.bossStaggered
     ? 0
@@ -696,6 +771,12 @@ function syncPlayerStatusBars(player: PlayerController, inResonance: boolean): v
   if (inResonance !== lastResonanceUi) {
     lastResonanceUi = inResonance;
     buffResonanceEl.classList.toggle('active', inResonance);
+  }
+
+  const hasSkyBuff = player.getSkyBuffRemaining() > 0;
+  if (hasSkyBuff !== lastSkyBuffUi) {
+    lastSkyBuffUi = hasSkyBuff;
+    buffSkyResonanceEl.classList.toggle('active', hasSkyBuff);
   }
 }
 
@@ -1367,9 +1448,11 @@ function settleBattle(result: 'victory' | 'defeat'): void {
   musouComboBadge.classList.remove('visible');
   musouComboBadge.textContent = '';
   buffResonanceEl.classList.remove('active');
+  buffSkyResonanceEl.classList.remove('active');
   buffArmorEl.classList.remove('active');
   buffComboBonusEl.classList.remove('active');
   lastResonanceUi = false;
+  lastSkyBuffUi = false;
   lastInvulnUi = false;
 
   hideBossAlertBanner();
@@ -1399,10 +1482,15 @@ function enterCampfirePhase(): void {
   musouComboBadge.classList.remove('visible');
   musouComboBadge.textContent = '';
   buffResonanceEl.classList.remove('active');
+  buffSkyResonanceEl.classList.remove('active');
   buffArmorEl.classList.remove('active');
   buffComboBonusEl.classList.remove('active');
   lastResonanceUi = false;
+  lastSkyBuffUi = false;
   lastInvulnUi = false;
+  bossCrystalResonanceActive = false;
+  combatState.bossShielded = false;
+  bossHpFill.classList.remove('shielded');
   lastStageStatusText = '';
   stageStatusHudEl.classList.remove('visible');
   combatState.bulletTimeTimer = 0;
@@ -1465,6 +1553,8 @@ function enterCombatPhase(): void {
     180
   );
   const mapConfig = MAP_CONFIGS[selectedMapId];
+  const isSkyRuins = selectedMapId === 'abyssal_throne';
+  redrawMinimapStatic(selectedMapId);
   const world = createWorld(combatScene, mapConfig);
   initBurstParticlePool(combatScene);
   const player = createPlayer(combatScene);
@@ -1478,20 +1568,46 @@ function enterCombatPhase(): void {
   );
   setWeaponType(selectedWeapon);
 
-  const pathSpawnPoints: Array<[number, number]> = [
-    [-3.5, 57],
-    [3.5, 57],
-    [0, 42],
-    [-6.5, 19],
-    [6.5, 19],
-    [0, 8],
+  const pathSpawnPoints: Array<[number, number]> = isSkyRuins
+    ? [
+        [-4.8, 61.5],
+        [4.8, 61.5],
+        [0, 50.5],
+        [-6.5, 21.5],
+        [6.5, 21.5],
+        [0, 11.5],
+      ]
+    : [
+        [-3.5, 57],
+        [3.5, 57],
+        [0, 42],
+        [-6.5, 19],
+        [6.5, 19],
+        [0, 8],
+      ];
+  const skyCliffPlacements: ReadonlyArray<{
+    x: number;
+    z: number;
+    archetype: EnemyArchetype;
+    isElite?: boolean;
+  }> = [
+    { x: 0.0, z: 32.5, archetype: 'shielded' },
+    { x: -25.5, z: 9.5, archetype: 'ranged' },
+    { x: -30.5, z: 15.8, archetype: 'ranged' },
+    { x: 25.5, z: 9.5, archetype: 'ranged' },
+    { x: 30.5, z: 15.8, archetype: 'ranged' },
+    { x: 0.0, z: 13.0, archetype: 'blademaster', isElite: true },
+    { x: 0.0, z: -4.0, archetype: 'shielded' },
+    { x: 0.0, z: -33.0, archetype: 'blademaster', isElite: true },
   ];
   const enemyManager = createEnemyManager(combatScene, mapConfig, {
     camera: combatCamera,
     obstacles: world.getObstacles(),
     spawnPoints: pathSpawnPoints.slice(0, Math.min(pathSpawnPoints.length, mapConfig.enemyCount)),
+    cliffPlacements: isSkyRuins ? skyCliffPlacements : undefined,
     getGroundHeight: (x, z) => world.getGroundHeight(x, z),
     resolveWorldCollision: (pos, r) => world.resolveCollisions(pos, r),
+    isWalkablePoint: world.isWalkablePoint,
   });
   const prewarmedBoss = createBoss(combatScene, mapConfig.bossType, {
     spawnPosition: mapConfig.bossSpawnPosition,
@@ -1538,18 +1654,24 @@ function enterCombatPhase(): void {
   combatState.bossPoise = 210;
   combatState.bossMaxPoise = 210;
   combatState.bossStaggered = false;
+  combatState.bossShielded = false;
   combatState.bossName = '';
   combatState.bossSpawned = false;
   combatState.bossVictoryDelayTimer = -1;
   combatState.lockedTarget = null;
+  lastSafePlayerPos.set(0, 0, 70);
+  altarHintShown = false;
+  bossCrystalResonanceActive = false;
   syncLockOnUi();
   lastStageStatusText = '';
   lastStaminaPctStr = '';
   lastInvulnUi = false;
   lastResonanceUi = false;
+  lastSkyBuffUi = false;
   playerStaminaFill.style.width = '100%';
   playerStaminaFill.classList.remove('invuln');
   buffResonanceEl.classList.remove('active');
+  buffSkyResonanceEl.classList.remove('active');
   buffArmorEl.classList.remove('active');
   buffComboBonusEl.classList.remove('active');
   hideBossAlertBanner();
@@ -1777,7 +1899,22 @@ function tick(): void {
         groundY,
         _targetPositions
       );
-      session.world.resolveCollisions(pPos, 0.45);
+      session.world.resolveCollisions(pPos, 0.45, !session.player.isGrounded());
+      if (
+        session.player.isGrounded() &&
+        (!session.world.isWalkablePoint || session.world.isWalkablePoint(pPos.x, pPos.z, 0.55))
+      ) {
+        lastSafePlayerPos.copy(pPos);
+      }
+      if (selectedMapId === 'abyssal_throne' && pPos.y < -4.2) {
+        session.player.rescueToPosition(
+          lastSafePlayerPos.x,
+          lastSafePlayerPos.y,
+          lastSafePlayerPos.z
+        );
+        showBossAlertBanner('💨 墜入星海裂隙，月風將你送回石台！', 1800);
+      }
+
       const hitboxes = session.player.getActiveHitboxes();
       const meleeHitbox = session.player.getSwordHitbox();
       const worldCombat = session.world.updateCombatInteractions(
@@ -1787,8 +1924,22 @@ function tick(): void {
         hitboxes,
         session.player.isInvulnerable()
       );
-      session.player.setMoonlightResonance(worldCombat.inMoonlightResonance);
-      syncPlayerStatusBars(session.player, worldCombat.inMoonlightResonance);
+      if (worldCombat.grantedSkyResonanceBuff) {
+        session.player.setSkyResonanceBuff(14.0);
+      }
+      const totalMoonlightResonance =
+        worldCombat.inMoonlightResonance || bossCrystalResonanceActive;
+      session.player.setMoonlightResonance(totalMoonlightResonance);
+      syncPlayerStatusBars(session.player, totalMoonlightResonance);
+
+      if ((worldCombat.activatedBridgeCount ?? 0) > 0) {
+        combatState.hitstopTimer = Math.max(combatState.hitstopTimer, 0.045);
+        triggerCameraShake(0.24, 0.28);
+        const bridgeTitle = worldCombat.activatedBridgeNames?.[0] ?? '月光光之橋';
+        showBossAlertBanner(`🌉 晶塔共鳴！${bridgeTitle}成形 · 暴擊與無雙充能提升`, 2800);
+      } else if (worldCombat.hitDormantPylonWithoutResonance) {
+        showBossAlertBanner('✨ 請先踩入身旁的「地面月光共鳴陣」，再揮斬引動晶塔！', 2100);
+      }
 
       if (worldCombat.trapDamaged > 0) {
         const wasHit = session.player.takeDamage(
@@ -1831,7 +1982,9 @@ function tick(): void {
       potionCooldownMask.style.transform = `scaleY(${potionCdRatio.toFixed(3)})`;
       btnPotion.classList.toggle('cooling', potionCdRatio > 0.001);
       if (combatState.ultimateCooldownTimer > 0) {
-        const ultCdRate = worldCombat.inMoonlightResonance ? 2.0 : 1.0;
+        const hasSkyBuff = session.player.getSkyBuffRemaining() > 0;
+        const ultCdRate =
+          (worldCombat.inMoonlightResonance ? 2.0 : 1.0) + (hasSkyBuff ? 1.2 : 0);
         combatState.ultimateCooldownTimer = Math.max(
           0,
           combatState.ultimateCooldownTimer - rawDt * ultCdRate
@@ -1923,7 +2076,15 @@ function tick(): void {
         }
 
         if (combatResult.guardBrokenCount > 0) {
-          showBossAlertBanner('💥 破防！黑蝕小隊長陷入硬直', 1500);
+          const hasStaggeredBlademaster = activeEnemies.some(
+            (e) => e.alive && e.archetype === 'blademaster' && e.staggerTimer > 0
+          );
+          showBossAlertBanner(
+            hasStaggeredBlademaster
+              ? '💥 破防！月影劍衛陷入硬直'
+              : '💥 破防！黑蝕守衛陷入硬直',
+            1500
+          );
         }
 
         if (combatResult.killedCount > 0) {
@@ -1939,8 +2100,8 @@ function tick(): void {
           spawnBurst(pPos.x, pPos.y + 1.0, pPos.z, 0xfacc15, 16, 4.6, 0.45);
           showBossAlertBanner(
             addedPotions > 0
-              ? '👑 擊敗黑蝕小隊長！大量碎片掉落 · 藥水 +1'
-              : '👑 擊敗黑蝕小隊長！大量微光碎片掉落',
+              ? '👑 擊敗強敵！大量碎片掉落 · 藥水 +1'
+              : '👑 擊敗強敵！大量微光碎片掉落',
             2200
           );
         }
@@ -1965,7 +2126,13 @@ function tick(): void {
                 outpost.position.x,
                 outpost.position.z,
                 guardCount,
-                { radius: 8.0, tag: outpost.id, noRespawn: true }
+                {
+                  radius: 8.0,
+                  tag: outpost.id,
+                  noRespawn: true,
+                  eliteArchetype:
+                    selectedMapId === 'abyssal_throne' ? 'blademaster' : 'slammer',
+                }
               );
               showBossAlertBanner(`⚔️ 突入${outpost.name}！清光守衛以壓制據點`, 2400);
             }
@@ -1985,7 +2152,18 @@ function tick(): void {
           }
         }
 
-        // 雙據點皆壓制完成後，於第三層奧林帕斯神殿本陣 (0, 9, -56) 召喚關卡首領
+        if (
+          selectedMapId === 'abyssal_throne' &&
+          !altarHintShown &&
+          !combatState.bossSpawned &&
+          pPos.z <= -22 &&
+          !outposts.every((o) => o.captured)
+        ) {
+          altarHintShown = true;
+          showBossAlertBanner('⚠️ 須先壓制東西雙翼據點，方能喚醒蒼白聖女！', 2600);
+        }
+
+        // 雙據點皆壓制完成後，於北側聖壇召喚關卡首領
         if (
           outposts.length > 0 &&
           outposts.every((o) => o.captured) &&
@@ -2012,13 +2190,19 @@ function tick(): void {
           combatState.bossPoise = spawnedState.poise;
           combatState.bossMaxPoise = spawnedState.maxPoise;
           combatState.bossStaggered = spawnedState.staggered;
+          combatState.bossShielded = Boolean(spawnedState.shielded);
           combatState.bossName = spawnedState.name;
           updateBossHud();
 
           cameraState.shakeDuration = 0.45;
           cameraState.shakeTimer = 0.45;
           cameraState.shakeIntensity = 0.38;
-          showBossAlertBanner(`⚠️ 雙據點壓制！${spawnedState.name}降臨第三層神殿`, 3400);
+          showBossAlertBanner(
+            selectedMapId === 'abyssal_throne'
+              ? `⚠️ 雙據點壓制！${spawnedState.name}降臨月蝕終焉聖壇`
+              : `⚠️ 雙據點壓制！${spawnedState.name}降臨第三層神殿`,
+            3400
+          );
         }
 
         if (combatResult.collectedShards > 0) {
@@ -2064,13 +2248,30 @@ function tick(): void {
         combatState.bossPoise = bossRes.poise;
         combatState.bossMaxPoise = bossRes.maxPoise;
         combatState.bossStaggered = bossRes.staggered;
+        combatState.bossShielded = Boolean(bossRes.shielded);
         combatState.bossName = bossRes.name;
+        bossCrystalResonanceActive = Boolean(bossRes.inCrystalResonance) && bossRes.hp > 0;
         updateBossHud();
 
+        if (bossRes.alertMessage) {
+          showBossAlertBanner(
+            bossRes.alertMessage.text,
+            bossRes.alertMessage.duration ?? 2400
+          );
+        }
+
         if (bossRes.bossPoiseBroken) {
-          combatState.hitstopTimer = Math.max(combatState.hitstopTimer, 0.058);
-          triggerCameraShake(0.22, 0.36);
-          showBossAlertBanner('💥 首領破防！破甲重創時機', 1600);
+          combatState.hitstopTimer = Math.max(
+            combatState.hitstopTimer,
+            bossRes.shieldBroken ? 0.068 : 0.058
+          );
+          triggerCameraShake(
+            bossRes.shieldBroken ? 0.32 : 0.22,
+            bossRes.shieldBroken ? 0.44 : 0.36
+          );
+          if (!bossRes.alertMessage) {
+            showBossAlertBanner('💥 首領破防！破甲重創時機', 1600);
+          }
         }
 
         if (bossRes.didHitBoss) {
@@ -2123,6 +2324,8 @@ function tick(): void {
         }
 
         if (bossRes.bossKilled) {
+          bossCrystalResonanceActive = false;
+          combatState.bossShielded = false;
           combatState.sessionKills += 1;
           updatePlayerHud();
           combatState.bossVictoryDelayTimer = 2.5;

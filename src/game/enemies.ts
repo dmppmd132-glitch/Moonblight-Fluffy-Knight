@@ -43,14 +43,22 @@ export interface EnemyUpdateResult {
   collectedShards: number;
 }
 
-export type EnemyArchetype = 'melee' | 'ranged' | 'shielded' | 'dasher' | 'slammer';
+export type EnemyArchetype =
+  | 'melee'
+  | 'ranged'
+  | 'shielded'
+  | 'dasher'
+  | 'slammer'
+  | 'blademaster';
 export type EnemyAttackState =
   | 'none'
   | 'dash_windup'
   | 'dash_execute'
   | 'slam_windup'
   | 'ranged_windup'
-  | 'shield_bash_windup';
+  | 'shield_bash_windup'
+  | 'blademaster_slash_windup'
+  | 'blademaster_slash_execute';
 
 export interface EnemySlamTelegraph {
   group: THREE.Group;
@@ -89,6 +97,8 @@ export interface EnemyEntity {
   shieldFlashTimer: number;
   staffPivot: THREE.Group | null;
   staffOrbMat: THREE.MeshStandardMaterial | null;
+  bladePivotL: THREE.Group | null;
+  bladePivotR: THREE.Group | null;
   extraMats: THREE.Material[];
   hpWrap: HTMLDivElement | null;
   hpFill: HTMLDivElement | null;
@@ -149,6 +159,15 @@ export interface EnemyManagerOptions {
   getGroundHeight?: (x: number, z: number) => number;
   /** 可選的世界邊界與障礙物碰撞解算函式 */
   resolveWorldCollision?: (position: THREE.Vector3, radius: number) => void;
+  /** 可選的可行走地面檢查函式（覆寫預設三層地圖可行走判斷，供浮空遺蹟使用） */
+  isWalkablePoint?: (x: number, z: number, margin?: number) => boolean;
+  /** 可選的自訂橋頭／高台守衛配置（覆寫預設三層地圖固定刷怪點） */
+  cliffPlacements?: ReadonlyArray<{
+    x: number;
+    z: number;
+    archetype: EnemyArchetype;
+    isElite?: boolean;
+  }>;
 }
 
 export interface EnemyManager {
@@ -168,7 +187,12 @@ export interface EnemyManager {
     centerX: number,
     centerZ: number,
     count: number,
-    opts?: { radius?: number; tag?: string; noRespawn?: boolean }
+    opts?: {
+      radius?: number;
+      tag?: string;
+      noRespawn?: boolean;
+      eliteArchetype?: EnemyArchetype;
+    }
   ) => EnemyEntity[];
   /** 取得目前所有怪物實體列表（供小地圖、鎖定或距離查詢使用） */
   getEnemies: () => readonly EnemyEntity[];
@@ -243,6 +267,13 @@ const ENEMY_PROJECTILE_RANGE = 15.0;
 const ENEMY_SHIELD_BASH_WINDUP_TIME = 0.72;
 const ENEMY_SHIELD_BASH_RADIUS = 2.65;
 const ENEMY_SHIELD_BASH_COOLDOWN = 3.7;
+
+const ENEMY_BLADEMASTER_WINDUP_TIME = 0.58;
+const ENEMY_BLADEMASTER_EXECUTE_TIME = 0.24;
+const ENEMY_BLADEMASTER_DASH_SPEED = 27.5;
+const ENEMY_BLADEMASTER_LENGTH = 10.6;
+const ENEMY_BLADEMASTER_LANE_WIDTH = 2.05;
+const ENEMY_BLADEMASTER_COOLDOWN = 2.85;
 
 const _projVec = new THREE.Vector3();
 const _tmpSlamPos = new THREE.Vector3();
@@ -363,6 +394,7 @@ export function createEnemyManager(
   let worldObstacles: readonly EnemyObstacle[] = options.obstacles ?? [];
   const sampleGroundY = options.getGroundHeight ?? (() => 0);
   const resolveWorldCollision = options.resolveWorldCollision;
+  const checkWalkable = options.isWalkablePoint ?? isMythicWalkablePoint;
   let nextEnemyId = 1;
   let elapsed = 0;
   const attackHitMap = new Map<number, Set<EnemyEntity>>();
@@ -405,6 +437,8 @@ export function createEnemyManager(
     staffShaft: new THREE.CylinderGeometry(0.036, 0.05, 1.25, 6),
     staffOrb: new THREE.OctahedronGeometry(0.19, 1),
     dashFin: new THREE.ConeGeometry(0.13, 0.76, 4),
+    moonBlade: new THREE.BoxGeometry(0.075, 1.38, 0.2),
+    moonBladeEdge: new THREE.BoxGeometry(0.028, 1.44, 0.08),
     projCore: new THREE.OctahedronGeometry(0.2, 1),
     projGlow: new THREE.SphereGeometry(0.36, 10, 8),
     shockwave: new THREE.RingGeometry(0.65, 1.0, 36),
@@ -521,6 +555,7 @@ export function createEnemyManager(
   >();
 
   function getBaseAuraColor(en: EnemyEntity): number {
+    if (en.archetype === 'blademaster') return 0xe11d48;
     if (en.isElite) return 0xa855f7;
     if (en.archetype === 'ranged') return 0xf97316;
     if (en.archetype === 'shielded') return 0xf59e0b;
@@ -529,6 +564,7 @@ export function createEnemyManager(
   }
 
   function getBaseEyeColor(en: EnemyEntity): number {
+    if (en.archetype === 'blademaster') return 0xf43f5e;
     if (en.isElite) return 0xfacc15;
     if (en.archetype === 'ranged') return 0xfb923c;
     if (en.archetype === 'shielded') return 0xfbbf24;
@@ -1138,7 +1174,7 @@ export function createEnemyManager(
     if (resolveWorldCollision) {
       const tx = en.patrolAnchorX + Math.cos(ang) * rad;
       const tz = en.patrolAnchorZ + Math.sin(ang) * rad;
-      if (isMythicWalkablePoint(tx, tz, 0.85)) {
+      if (checkWalkable(tx, tz, 0.85)) {
         en.patrolTargetX = tx;
         en.patrolTargetZ = tz;
       } else {
@@ -1175,7 +1211,7 @@ export function createEnemyManager(
     const entityRadius = 0.58;
     if (resolveWorldCollision) {
       const knockSpeed = Math.hypot(en.vx, en.vz);
-      if (knockSpeed > 4.6 && !isMythicWalkablePoint(pos.x, pos.z, 0.08)) {
+      if (knockSpeed > 4.6 && !checkWalkable(pos.x, pos.z, 0.08)) {
         en.fallingOff = true;
         en.fallVy = 2.6;
         en.attackState = 'none';
@@ -1228,7 +1264,7 @@ export function createEnemyManager(
     }
 
     pos.y = sampleGroundY(pos.x, pos.z);
-    if (!resolveWorldCollision || isMythicWalkablePoint(pos.x, pos.z, 0.75)) {
+    if (!resolveWorldCollision || checkWalkable(pos.x, pos.z, 0.75)) {
       en.lastSafeX = pos.x;
       en.lastSafeY = pos.y;
       en.lastSafeZ = pos.z;
@@ -1246,7 +1282,6 @@ export function createEnemyManager(
       archetype?: EnemyArchetype;
     }
   ): EnemyEntity {
-    const isElite = Boolean(waveOpts?.isElite);
     const archetypeCycle: readonly EnemyArchetype[] = [
       'melee',
       'ranged',
@@ -1254,20 +1289,25 @@ export function createEnemyManager(
       'dasher',
       'slammer',
     ];
+    const isBlademasterWanted = waveOpts?.archetype === 'blademaster';
+    const isElite = Boolean(waveOpts?.isElite) || isBlademasterWanted;
     const archetype: EnemyArchetype =
       waveOpts?.archetype ??
       (isElite ? 'slammer' : archetypeCycle[(id - 1) % archetypeCycle.length]);
-    const baseScale = isElite
-      ? 1.4
-      : archetype === 'slammer'
-        ? 1.24
-        : archetype === 'shielded'
-          ? 1.14
-          : archetype === 'ranged'
-            ? 0.96
-            : archetype === 'dasher'
-              ? 0.94
-              : 1.0;
+    const isBlademaster = archetype === 'blademaster';
+    const baseScale = isBlademaster
+      ? 1.28
+      : isElite
+        ? 1.4
+        : archetype === 'slammer'
+          ? 1.24
+          : archetype === 'shielded'
+            ? 1.14
+            : archetype === 'ranged'
+              ? 0.96
+              : archetype === 'dasher'
+                ? 0.94
+                : 1.0;
 
     const root = new THREE.Group();
     root.position.set(spawnX, sampleGroundY(spawnX, spawnZ), spawnZ);
@@ -1278,50 +1318,58 @@ export function createEnemyManager(
     root.add(bodyPivot);
 
     const armorMat = new THREE.MeshStandardMaterial({
-      color: isElite
-        ? new THREE.Color(0x1e102e)
-        : archetype === 'ranged'
-          ? new THREE.Color(0x1f142b)
-          : archetype === 'shielded'
-            ? new THREE.Color(0x231d22)
-            : coreBaseColor,
-      emissive: isElite
-        ? new THREE.Color(0x6b21a8)
-        : archetype === 'ranged'
-          ? new THREE.Color(0x9a3412)
-          : coreBaseEmissive,
-      emissiveIntensity: isElite ? 1.55 : coreBaseEmissiveIntensity,
-      roughness: isElite ? 0.28 : 0.35,
-      metalness: isElite ? 0.85 : 0.75,
+      color: isBlademaster
+        ? new THREE.Color(0x161229)
+        : isElite
+          ? new THREE.Color(0x1e102e)
+          : archetype === 'ranged'
+            ? new THREE.Color(0x1f142b)
+            : archetype === 'shielded'
+              ? new THREE.Color(0x231d22)
+              : coreBaseColor,
+      emissive: isBlademaster
+        ? new THREE.Color(0x9f1239)
+        : isElite
+          ? new THREE.Color(0x6b21a8)
+          : archetype === 'ranged'
+            ? new THREE.Color(0x9a3412)
+            : coreBaseEmissive,
+      emissiveIntensity: isBlademaster ? 1.45 : isElite ? 1.55 : coreBaseEmissiveIntensity,
+      roughness: isElite ? 0.25 : 0.35,
+      metalness: isElite ? 0.88 : 0.75,
     });
     const spikeMat = new THREE.MeshStandardMaterial({
-      color: isElite
-        ? 0x4a1d66
-        : archetype === 'slammer'
-          ? 0x2d1624
-          : archetype === 'shielded'
-            ? 0x3b2f2f
-            : archetype === 'ranged'
-              ? 0x3a1d42
-              : archetype === 'dasher'
-                ? 0x2e1726
-                : 0x1c192b,
+      color: isBlademaster
+        ? 0x3b0764
+        : isElite
+          ? 0x4a1d66
+          : archetype === 'slammer'
+            ? 0x2d1624
+            : archetype === 'shielded'
+              ? 0x3b2f2f
+              : archetype === 'ranged'
+                ? 0x3a1d42
+                : archetype === 'dasher'
+                  ? 0x2e1726
+                  : 0x1c192b,
       roughness: 0.25,
       metalness: 0.88,
     });
-    const baseEyeHex = isElite
-      ? 0xfacc15
-      : archetype === 'ranged'
-        ? 0xfb923c
-        : archetype === 'shielded'
-          ? 0xfbbf24
-          : archetype === 'dasher'
-            ? 0xf43f5e
-            : activeMapConfig.crystalColor;
+    const baseEyeHex = isBlademaster
+      ? 0xf43f5e
+      : isElite
+        ? 0xfacc15
+        : archetype === 'ranged'
+          ? 0xfb923c
+          : archetype === 'shielded'
+            ? 0xfbbf24
+            : archetype === 'dasher'
+              ? 0xf43f5e
+              : activeMapConfig.crystalColor;
     const eyeMat = new THREE.MeshStandardMaterial({
-      color: isElite ? 0xfef08a : eyeBrightColor,
+      color: isBlademaster ? 0xffe4e6 : isElite ? 0xfef08a : eyeBrightColor,
       emissive: baseEyeHex,
-      emissiveIntensity: isElite ? 4.2 : 3.2,
+      emissiveIntensity: isElite ? 4.4 : 3.2,
       roughness: 0.15,
     });
     const extraMats: THREE.Material[] = [];
@@ -1458,12 +1506,48 @@ export function createEnemyManager(
       bodyPivot.add(staffPivot);
     }
 
+    // 月影劍衛精英：雙持緋紅月影長刀
+    let bladePivotL: THREE.Group | null = null;
+    let bladePivotR: THREE.Group | null = null;
+    if (isBlademaster) {
+      const bladeSteelMat = new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        metalness: 0.92,
+        roughness: 0.18,
+      });
+      const bladeEdgeMat = new THREE.MeshStandardMaterial({
+        color: 0xffe4e6,
+        emissive: 0xe11d48,
+        emissiveIntensity: 3.4,
+        roughness: 0.15,
+      });
+      extraMats.push(bladeSteelMat, bladeEdgeMat);
+
+      const createBladePivot = (side: -1 | 1): THREE.Group => {
+        const pivot = new THREE.Group();
+        pivot.position.set(side * 0.62, 0.04, 0.16);
+        pivot.rotation.set(-0.72, side * 0.28, side * -0.45);
+        const steel = new THREE.Mesh(sharedGeos.moonBlade, bladeSteelMat);
+        steel.position.set(0, 0.45, 0.25);
+        steel.rotation.x = 0.65;
+        pivot.add(steel);
+        const edge = new THREE.Mesh(sharedGeos.moonBladeEdge, bladeEdgeMat);
+        edge.position.set(0, 0.47, 0.34);
+        edge.rotation.x = 0.65;
+        pivot.add(edge);
+        bodyPivot.add(pivot);
+        return pivot;
+      };
+      bladePivotL = createBladePivot(1);
+      bladePivotR = createBladePivot(-1);
+    }
+
     let eliteCrown: THREE.Mesh<THREE.TorusGeometry, THREE.MeshStandardMaterial> | null = null;
     if (isElite) {
       const crownMat = new THREE.MeshStandardMaterial({
-        color: 0xfacc15,
-        emissive: 0xa855f7,
-        emissiveIntensity: 1.65,
+        color: isBlademaster ? 0xfb7185 : 0xfacc15,
+        emissive: isBlademaster ? 0xe11d48 : 0xa855f7,
+        emissiveIntensity: 1.75,
         metalness: 0.9,
         roughness: 0.2,
       });
@@ -1479,15 +1563,17 @@ export function createEnemyManager(
     contactShadow.scale.setScalar(baseScale);
     root.add(contactShadow);
 
-    const baseAuraHex = isElite
-      ? 0xa855f7
-      : archetype === 'ranged'
-        ? 0xf97316
-        : archetype === 'shielded'
-          ? 0xf59e0b
-          : archetype === 'dasher'
-            ? 0xf43f5e
-            : activeMapConfig.crystalColor;
+    const baseAuraHex = isBlademaster
+      ? 0xe11d48
+      : isElite
+        ? 0xa855f7
+        : archetype === 'ranged'
+          ? 0xf97316
+          : archetype === 'shielded'
+            ? 0xf59e0b
+            : archetype === 'dasher'
+              ? 0xf43f5e
+              : activeMapConfig.crystalColor;
 
     const auraRing = new THREE.Mesh(
       sharedGeos.aura,
@@ -1512,7 +1598,7 @@ export function createEnemyManager(
       eliteRing = new THREE.Mesh(
         sharedGeos.eliteHalo,
         new THREE.MeshBasicMaterial({
-          color: 0xfacc15,
+          color: isBlademaster ? 0xfb7185 : 0xfacc15,
           transparent: true,
           opacity: 0.65,
           side: THREE.DoubleSide,
@@ -1529,14 +1615,16 @@ export function createEnemyManager(
       root.add(eliteRing);
     }
 
-    const maxHpForEntity = isElite
-      ? Math.round(scaledMaxHp * 2.25)
-      : archetype === 'shielded'
-        ? Math.round(scaledMaxHp * 1.45)
-        : archetype === 'ranged'
-          ? Math.round(scaledMaxHp * 0.85)
-          : scaledMaxHp;
-    const maxPoiseForEntity = isElite ? 105 : archetype === 'shielded' ? 65 : 0;
+    const maxHpForEntity = isBlademaster
+      ? Math.round(scaledMaxHp * 2.45)
+      : isElite
+        ? Math.round(scaledMaxHp * 2.25)
+        : archetype === 'shielded'
+          ? Math.round(scaledMaxHp * 1.45)
+          : archetype === 'ranged'
+            ? Math.round(scaledMaxHp * 0.85)
+            : scaledMaxHp;
+    const maxPoiseForEntity = isBlademaster ? 115 : isElite ? 105 : archetype === 'shielded' ? 65 : 0;
     const hasPoiseBar = maxPoiseForEntity > 0;
 
     // 3D 頭頂公告板血條（當未提供 camera 進行 DOM 投影時自動顯示）
@@ -1567,7 +1655,8 @@ export function createEnemyManager(
       hpWrap = document.createElement('div');
       hpWrap.className = isElite ? 'enemy-hp-wrap is-elite' : 'enemy-hp-wrap';
       if (isElite) {
-        hpWrap.innerHTML = `<div class="enemy-elite-tag">👑 小隊長</div><div class="enemy-hp-track"><div class="enemy-hp-fill"></div></div><div class="enemy-poise-track"><div class="enemy-poise-fill"></div></div>`;
+        const eliteTagLabel = isBlademaster ? '⚔️ 月影劍衛' : '👑 小隊長';
+        hpWrap.innerHTML = `<div class="enemy-elite-tag">${eliteTagLabel}</div><div class="enemy-hp-track"><div class="enemy-hp-fill"></div></div><div class="enemy-poise-track"><div class="enemy-poise-fill"></div></div>`;
       } else if (hasPoiseBar) {
         hpWrap.innerHTML = `<div class="enemy-hp-track"><div class="enemy-hp-fill"></div></div><div class="enemy-poise-track"><div class="enemy-poise-fill"></div></div>`;
       } else {
@@ -1598,6 +1687,8 @@ export function createEnemyManager(
       shieldFlashTimer: 0,
       staffPivot,
       staffOrbMat,
+      bladePivotL,
+      bladePivotR,
       extraMats,
       hpWrap,
       hpFill,
@@ -1654,7 +1745,12 @@ export function createEnemyManager(
     centerX: number,
     centerZ: number,
     count: number,
-    opts: { radius?: number; tag?: string; noRespawn?: boolean } = {}
+    opts: {
+      radius?: number;
+      tag?: string;
+      noRespawn?: boolean;
+      eliteArchetype?: EnemyArchetype;
+    } = {}
   ): EnemyEntity[] {
     const radius = opts.radius ?? 7.5;
     const spawned: EnemyEntity[] = [];
@@ -1670,7 +1766,9 @@ export function createEnemyManager(
       const sx = centerX + Math.cos(ang) * dist;
       const sz = centerZ + Math.sin(ang) * dist;
       const archetype: EnemyArchetype =
-        i === 0 ? 'slammer' : waveSupportRoles[(i - 1) % waveSupportRoles.length];
+        i === 0
+          ? opts.eliteArchetype ?? 'slammer'
+          : waveSupportRoles[(i - 1) % waveSupportRoles.length];
       const en = createShadowFiend(nextEnemyId++, sx, sz, {
         tag: opts.tag,
         noRespawn: opts.noRespawn ?? true,
@@ -1736,12 +1834,13 @@ export function createEnemyManager(
     );
   }
 
-  // 在三層戰場的「懸崖邊緣與窄橋通道」配置複合威脅守衛（擊退摔落懸崖可直接消滅）
+  // 在戰場的「懸崖邊緣／橋頭通道／高台」配置複合威脅守衛（擊退摔落懸崖可直接消滅）
   if (resolveWorldCollision) {
-    const cliffBridgePlacements: ReadonlyArray<{
+    const defaultCliffBridgePlacements: ReadonlyArray<{
       x: number;
       z: number;
       archetype: EnemyArchetype;
+      isElite?: boolean;
     }> = [
       { x: -4.8, z: 43.0, archetype: 'dasher' },
       { x: -16.5, z: 6.2, archetype: 'ranged' },
@@ -1751,15 +1850,19 @@ export function createEnemyManager(
       { x: -5.2, z: -32.2, archetype: 'ranged' },
       { x: 5.2, z: -32.2, archetype: 'shielded' },
     ];
-    const bridgeCount = Math.min(
-      cliffBridgePlacements.length,
-      Math.max(5, Math.min(7, activeMapConfig.enemyCount - 1))
-    );
+    const placements = options.cliffPlacements ?? defaultCliffBridgePlacements;
+    const bridgeCount = options.cliffPlacements
+      ? placements.length
+      : Math.min(
+          placements.length,
+          Math.max(5, Math.min(7, activeMapConfig.enemyCount - 1))
+        );
     for (let i = 0; i < bridgeCount; i++) {
-      const bp = cliffBridgePlacements[i];
+      const bp = placements[i];
       enemies.push(
         createShadowFiend(nextEnemyId++, bp.x, bp.z, {
           archetype: bp.archetype,
+          isElite: bp.isElite,
           tag: 'cliff_bridge',
           noRespawn: true,
         })
@@ -2310,17 +2413,24 @@ export function createEnemyManager(
         en.flashTimer -= dt;
         if (en.flashTimer <= 0) {
           en.armorMat.emissive.setHex(
-            en.isElite
-              ? 0x6b21a8
-              : en.archetype === 'ranged'
-                ? 0x9a3412
-                : coreBaseEmissive.getHex()
+            en.archetype === 'blademaster'
+              ? 0x9f1239
+              : en.isElite
+                ? 0x6b21a8
+                : en.archetype === 'ranged'
+                  ? 0x9a3412
+                  : coreBaseEmissive.getHex()
           );
-          en.armorMat.emissiveIntensity = en.isElite ? 1.55 : coreBaseEmissiveIntensity;
+          en.armorMat.emissiveIntensity =
+            en.archetype === 'blademaster'
+              ? 1.45
+              : en.isElite
+                ? 1.55
+                : coreBaseEmissiveIntensity;
           en.spikeMat.emissive.setHex(0x000000);
           en.spikeMat.emissiveIntensity = 0;
           en.eyeMat.emissive.setHex(getBaseEyeColor(en));
-          en.eyeMat.emissiveIntensity = en.isElite ? 4.2 : 3.2;
+          en.eyeMat.emissiveIntensity = en.isElite ? 4.4 : 3.2;
           en.auraRing.material.color.setHex(getBaseAuraColor(en));
           en.auraRing.material.opacity = en.isElite ? 0.54 : 0.36;
         }
@@ -2336,13 +2446,30 @@ export function createEnemyManager(
         en.specialCooldown = Math.max(0, en.specialCooldown - dt);
       }
 
-      // 懸浮呼吸與暗影披風／精英暗紫金光環／盾牌／法杖動畫
+      // 懸浮呼吸與暗影披風／精英暗紫金光環／盾牌／法杖／月影雙刀動畫
       en.mantlePivot.rotation.y += dt * (en.attackState === 'none' ? 1.4 : 4.2);
       if (en.eliteCrown) {
         en.eliteCrown.rotation.z += dt * 1.8;
       }
       if (en.eliteRing) {
         en.eliteRing.rotation.z -= dt * 1.25;
+      }
+      if (en.bladePivotL && en.bladePivotR) {
+        if (en.attackState === 'blademaster_slash_windup') {
+          en.bladePivotL.rotation.set(-1.15, 0.52, -0.78);
+          en.bladePivotR.rotation.set(-1.15, -0.52, 0.78);
+        } else if (en.attackState === 'blademaster_slash_execute') {
+          en.bladePivotL.rotation.set(0.85, -0.72, 0.45);
+          en.bladePivotR.rotation.set(0.85, 0.72, -0.45);
+        } else {
+          const bladeSway = Math.sin(elapsed * 4.0 + en.phase) * 0.08;
+          en.bladePivotL.rotation.x = THREE.MathUtils.lerp(en.bladePivotL.rotation.x, -0.72 + bladeSway, 10 * dt);
+          en.bladePivotL.rotation.y = THREE.MathUtils.lerp(en.bladePivotL.rotation.y, 0.28, 10 * dt);
+          en.bladePivotL.rotation.z = THREE.MathUtils.lerp(en.bladePivotL.rotation.z, -0.45, 10 * dt);
+          en.bladePivotR.rotation.x = THREE.MathUtils.lerp(en.bladePivotR.rotation.x, -0.72 - bladeSway, 10 * dt);
+          en.bladePivotR.rotation.y = THREE.MathUtils.lerp(en.bladePivotR.rotation.y, -0.28, 10 * dt);
+          en.bladePivotR.rotation.z = THREE.MathUtils.lerp(en.bladePivotR.rotation.z, 0.45, 10 * dt);
+        }
       }
       if (en.shieldGroup) {
         const targetShieldRotY = en.staggerTimer > 0 ? 0.95 : 0;
@@ -2503,6 +2630,104 @@ export function createEnemyManager(
             en.eyeMat.emissiveIntensity = en.isElite ? 4.2 : 3.2;
             en.auraRing.material.color.setHex(getBaseAuraColor(en));
             en.auraRing.material.opacity = en.isElite ? 0.54 : 0.36;
+          }
+        }
+      } else if (en.attackState === 'blademaster_slash_windup') {
+        // 月影劍衛蓄力拔刀：鎖定直線斬擊路徑並在地面填充緋紅預警帶
+        en.stateTimer -= dt;
+        const p = 1 - Math.max(0, en.stateTimer) / ENEMY_BLADEMASTER_WINDUP_TIME;
+        en.bodyPivot.position.y = 1.05 * en.baseScale - Math.sin(p * Math.PI * 0.5) * 0.28;
+        en.bodyPivot.position.z = -p * 0.38;
+        en.bodyPivot.rotation.x = THREE.MathUtils.lerp(0, -0.38, p);
+        if (en.lineTelegraph) {
+          en.lineTelegraph.fillStrip.scale.z = Math.max(0.05, p * en.lineTelegraph.length);
+          en.lineTelegraph.fillStrip.material.opacity = 0.38 + p * 0.42;
+          en.lineTelegraph.borderLeft.material.opacity = 0.78 + Math.sin(p * Math.PI * 10) * 0.2;
+          en.lineTelegraph.borderRight.material.opacity = en.lineTelegraph.borderLeft.material.opacity;
+        }
+        if (en.flashTimer <= 0) {
+          en.armorMat.emissive.setHex(0xe11d48);
+          en.armorMat.emissiveIntensity = 1.8 + p * 2.8;
+          en.eyeMat.emissive.setHex(0xffe4e6);
+          en.eyeMat.emissiveIntensity = 5.6 + p * 2.8;
+          en.auraRing.material.color.setHex(0xe11d48);
+          en.auraRing.material.opacity = 0.62 + p * 0.34;
+        }
+
+        if (en.stateTimer <= 0) {
+          clearEnemyLineTelegraph(en);
+          en.attackState = 'blademaster_slash_execute';
+          en.stateTimer = ENEMY_BLADEMASTER_EXECUTE_TIME;
+          en.dashHitDealt = false;
+          en.bodyPivot.position.z = 0;
+          en.bodyPivot.rotation.x = 0.34;
+          spawnBurst(
+            en.root.position.x,
+            en.root.position.y + 0.95,
+            en.root.position.z,
+            0xe11d48,
+            14,
+            6.5,
+            0.34
+          );
+          soundManager.playKatanaDraw();
+        }
+      } else if (en.attackState === 'blademaster_slash_execute') {
+        // 月影劍衛高速突進交叉雙斬
+        en.stateTimer -= dt;
+        const dashSpeed =
+          en.slowTimer > 0 ? ENEMY_BLADEMASTER_DASH_SPEED * 0.68 : ENEMY_BLADEMASTER_DASH_SPEED;
+        en.root.position.x += en.lockedDirX * dashSpeed * dt;
+        en.root.position.z += en.lockedDirZ * dashSpeed * dt;
+
+        if (Math.random() < 0.85) {
+          spawnBurst(
+            en.root.position.x - en.lockedDirX * 0.35,
+            en.root.position.y + 0.9,
+            en.root.position.z - en.lockedDirZ * 0.35,
+            Math.random() < 0.5 ? 0xe11d48 : 0x7dd3fc,
+            2,
+            3.2,
+            0.22
+          );
+        }
+
+        if (
+          !en.dashHitDealt &&
+          !playerInvulnerable &&
+          dist < 1.85 &&
+          playerPos.y - en.root.position.y < 1.05
+        ) {
+          en.dashHitDealt = true;
+          playerDamaged += Math.round(enemyAttackDamage * 1.45);
+          if (!attackerPos) {
+            attackerPos = en.root.position.clone();
+          }
+          spawnEnemyShockwave(
+            playerPos.x,
+            sampleGroundY(playerPos.x, playerPos.z),
+            playerPos.z,
+            0xe11d48,
+            2.6
+          );
+          spawnBurst(playerPos.x, playerPos.y + 0.9, playerPos.z, 0xfb7185, 14, 5.8, 0.34);
+          soundManager.playKatanaSlash(3);
+        }
+
+        if (en.stateTimer <= 0) {
+          en.attackState = 'none';
+          en.stateTimer = 0;
+          en.attackCooldown = 0.85;
+          en.vx = en.lockedDirX * 3.8;
+          en.vz = en.lockedDirZ * 3.8;
+          en.bodyPivot.rotation.x = 0;
+          if (en.flashTimer <= 0) {
+            en.armorMat.emissive.setHex(0x9f1239);
+            en.armorMat.emissiveIntensity = 1.45;
+            en.eyeMat.emissive.setHex(getBaseEyeColor(en));
+            en.eyeMat.emissiveIntensity = 4.4;
+            en.auraRing.material.color.setHex(getBaseAuraColor(en));
+            en.auraRing.material.opacity = 0.54;
           }
         }
       } else if (en.attackState === 'ranged_windup') {
@@ -2670,19 +2895,46 @@ export function createEnemyManager(
           }
         } else if (dist > 1.15) {
           const baseChase =
-            en.archetype === 'dasher'
-              ? 2.65
-              : en.archetype === 'slammer'
-                ? 2.05
-                : en.archetype === 'shielded'
-                  ? 1.78
-                  : 2.35;
+            en.archetype === 'blademaster'
+              ? 3.25
+              : en.archetype === 'dasher'
+                ? 2.65
+                : en.archetype === 'slammer'
+                  ? 2.05
+                  : en.archetype === 'shielded'
+                    ? 1.78
+                    : 2.35;
           const chaseSpeed = en.slowTimer > 0 ? baseChase * 0.45 : baseChase;
           en.root.position.x += dirX * chaseSpeed * dt;
           en.root.position.z += dirZ * chaseSpeed * dt;
         }
 
         if (
+          en.archetype === 'blademaster' &&
+          en.specialCooldown <= 0 &&
+          dist >= 2.1 &&
+          dist <= 10.2
+        ) {
+          // 月影劍衛精英：高速居合拔刀直線斬預警
+          en.attackState = 'blademaster_slash_windup';
+          en.stateTimer = ENEMY_BLADEMASTER_WINDUP_TIME;
+          en.specialCooldown = ENEMY_BLADEMASTER_COOLDOWN + Math.random() * 0.6;
+          en.lockedDirX = dirX;
+          en.lockedDirZ = dirZ;
+          en.root.rotation.y = Math.atan2(dirX, dirZ);
+          en.vx = 0;
+          en.vz = 0;
+          spawnEnemyLineTelegraph(
+            en,
+            dirX,
+            dirZ,
+            ENEMY_BLADEMASTER_LENGTH,
+            ENEMY_BLADEMASTER_LANE_WIDTH,
+            0xe11d48,
+            0xfde047
+          );
+          spawnBurst(en.root.position.x, en.root.position.y + 0.95, en.root.position.z, 0xe11d48, 8, 4.0, 0.28);
+        } else if (
           en.archetype === 'ranged' &&
           en.specialCooldown <= 0 &&
           dist >= 3.8 &&
@@ -2803,14 +3055,15 @@ export function createEnemyManager(
             ENEMY_SLAM_RADIUS,
             0xef4444
           );
-        } else if (en.archetype !== 'ranged' && dist < 1.35) {
+        } else if (en.archetype !== 'ranged' && dist < (en.archetype === 'blademaster' ? 1.65 : 1.35)) {
           if (en.attackCooldown > 0 && en.attackCooldown <= 0.25 && en.flashTimer <= 0) {
             en.eyeMat.emissiveIntensity = 5.2;
             en.auraRing.material.opacity = 0.62;
           }
 
           if (en.attackCooldown <= 0) {
-            en.attackCooldown = en.archetype === 'shielded' ? 1.65 : 1.4;
+            en.attackCooldown =
+              en.archetype === 'blademaster' ? 0.92 : en.archetype === 'shielded' ? 1.65 : 1.4;
             en.telegraphTimer = 0;
 
             // 既有近戰普通揮擊：向前微幅突刺並發出紅光閃爍
@@ -2976,6 +3229,12 @@ export function createEnemyManager(
         return en.root.position.clone();
       }
       if (en.attackState === 'dash_windup' && en.stateTimer <= 0.28 && dist <= 8.5) {
+        return en.root.position.clone();
+      }
+      if (en.attackState === 'blademaster_slash_execute' && dist <= 5.6) {
+        return en.root.position.clone();
+      }
+      if (en.attackState === 'blademaster_slash_windup' && en.stateTimer <= 0.28 && dist <= 10.6) {
         return en.root.position.clone();
       }
       if (

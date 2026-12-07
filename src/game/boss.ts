@@ -4,7 +4,14 @@ import type { SwordHitbox } from './player';
 import { spawnBreakPopup, spawnDamagePopup } from './combatPopups';
 
 export type BossType = 'direwolf' | 'executioner' | 'warden';
-export type BossAttackType = 'slam' | 'cleave' | 'charge' | 'execution';
+export type BossAttackType =
+  | 'slam'
+  | 'cleave'
+  | 'charge'
+  | 'execution'
+  | 'star_ring'
+  | 'phantom_beam'
+  | 'eclipse_nova';
 
 export interface BossObstacle {
   x: number;
@@ -13,7 +20,7 @@ export interface BossObstacle {
 }
 
 export interface BossOptions {
-  /** 首領類型（預設 'warden'；第 1 關 'direwolf'、第 2 關 'executioner'） */
+  /** 首領類型（預設 'warden'；第 1 關 'direwolf'、第 2 關 'executioner'、第 3 關蒼白聖女） */
   bossType?: BossType;
   /** 初始生成座標（預設位於競技場深處 x: 0, z: -10.5） */
   spawnPosition?: { x: number; y?: number; z: number };
@@ -45,6 +52,10 @@ export interface BossUpdateResult {
   poise: number;
   maxPoise: number;
   staggered: boolean;
+  shielded?: boolean;
+  shieldBroken?: boolean;
+  inCrystalResonance?: boolean;
+  alertMessage?: { text: string; duration?: number };
   name: string;
 }
 
@@ -54,6 +65,7 @@ export interface BossStateSnapshot {
   poise: number;
   maxPoise: number;
   staggered: boolean;
+  shielded?: boolean;
   name: string;
   alive: boolean;
   dying: boolean;
@@ -122,20 +134,40 @@ type BossPhaseState =
   | 'dying'
   | 'dead';
 
-// 第 3 關「日蝕重裝巨像」數值
-const WARDEN_NAME = '日蝕重裝巨像';
-const WARDEN_MAX_HP = 650;
-const WARDEN_SHARD_DROP_COUNT = 35;
+// 第 3 關「月蝕織夢者・蒼白聖女（Pale Saintess）」數值
+const SAINTESS_NAME = '月蝕織夢者・蒼白聖女';
+const SAINTESS_MAX_HP = 760;
+const SAINTESS_SHARD_DROP_COUNT = 38;
 
+const SAINTESS_STAR_CHARGE_TIME = 1.45;
+const SAINTESS_STAR_INNER_RADIUS = 4.2;
+const SAINTESS_STAR_SAFE_OUTER = 7.8;
+const SAINTESS_STAR_OUTER_RADIUS = 13.2;
+const SAINTESS_STAR_DAMAGE = 28;
+
+const SAINTESS_BEAM_CHARGE_TIME = 1.0;
+const SAINTESS_BEAM_DURATION = 0.38;
+const SAINTESS_BEAM_RECOVER_TIME = 1.15;
+const SAINTESS_BEAM_LENGTH = 26.0;
+const SAINTESS_BEAM_WIDTH = 2.5;
+const SAINTESS_BEAM_DAMAGE = 30;
+
+const SAINTESS_NOVA_CHARGE_TIME = 0.75;
+const SAINTESS_NOVA_ORB_COUNT = 5;
+const SAINTESS_NOVA_ORB_SPEED = 8.8;
+const SAINTESS_NOVA_DAMAGE = 18;
+
+const SAINTESS_SHIELD_HP_RATIO = 0.5;
+const SAINTESS_SHIELD_BREAK_DURATION = 3.5;
+
+// 保留非第 3 關共用的預設參數常數（供舊型態相容）
 const WARDEN_SLAM_CHARGE_TIME = 1.3;
 const WARDEN_SLAM_RADIUS = 4.6;
 const WARDEN_SLAM_DAMAGE = 32;
-
 const WARDEN_CLEAVE_CHARGE_TIME = 0.9;
 const WARDEN_CLEAVE_RADIUS = 5.4;
 const WARDEN_CLEAVE_ARC_RAD = Math.PI * 0.78;
 const WARDEN_CLEAVE_DAMAGE = 24;
-
 const WARDEN_CHARGE_CHARGE_TIME = 1.0;
 const WARDEN_CHARGE_LENGTH = 14.0;
 const WARDEN_CHARGE_WIDTH = 2.8;
@@ -590,7 +622,7 @@ function createExecutionerGreataxeGeometries(): {
  * 建立關卡守關 Boss：
  * - `'direwolf'`: 第 1 關「月光腐化巨狼（Moonblight Direwolf）」
  * - `'executioner'`: 第 2 關「猩紅處刑者（Crimson Executioner）」
- * - `'warden'`: 第 3 關「日蝕重裝巨像（Eclipse Colossal Warden）」
+ * - `'warden'`: 第 3 關「月蝕織夢者・蒼白聖女（Pale Saintess）」
  */
 export function createBoss(
   scene: THREE.Scene,
@@ -615,22 +647,23 @@ export function createBoss(
 
   const isDirewolf = bossType === 'direwolf';
   const isExecutioner = bossType === 'executioner';
+  const isSaintess = !isDirewolf && !isExecutioner;
   const BOSS_NAME = isDirewolf
     ? DIREWOLF_NAME
     : isExecutioner
       ? EXECUTIONER_NAME
-      : WARDEN_NAME;
+      : SAINTESS_NAME;
   const BOSS_MAX_HP = isDirewolf
     ? DIREWOLF_MAX_HP
     : isExecutioner
       ? EXECUTIONER_MAX_HP
-      : WARDEN_MAX_HP;
-  const BOSS_MAX_POISE = isDirewolf ? 120 : isExecutioner ? 165 : 210;
+      : SAINTESS_MAX_HP;
+  const BOSS_MAX_POISE = isDirewolf ? 120 : isExecutioner ? 165 : 190;
   const BOSS_SHARD_DROP_COUNT = isDirewolf
     ? DIREWOLF_SHARD_DROP_COUNT
     : isExecutioner
       ? EXECUTIONER_SHARD_DROP_COUNT
-      : WARDEN_SHARD_DROP_COUNT;
+      : SAINTESS_SHARD_DROP_COUNT;
 
   const SLAM_CHARGE_TIME = isDirewolf
     ? DIREWOLF_SLAM_CHARGE_TIME
@@ -741,7 +774,7 @@ export function createBoss(
   root.add(bodyRig);
 
   // =========================================================================
-  // 1A. 若為「日蝕重裝巨像 (warden)」或「猩紅處刑者 (executioner)」：人形重甲關節引用
+  // 1A. 若為「猩紅處刑者 (executioner)」：人形重甲關節引用
   // =========================================================================
   let wardenParts: {
     obsidianMat: THREE.MeshStandardMaterial;
@@ -768,6 +801,34 @@ export function createBoss(
   } | null = null;
 
   // =========================================================================
+  // 1A-S. 若為第 3 關「月蝕織夢者・蒼白聖女 (Pale Saintess)」：漂浮法師與短披風／開衩短衣擺
+  // =========================================================================
+  let saintessParts: {
+    paleClothMat: THREE.MeshStandardMaterial;
+    indigoVestmentMat: THREE.MeshStandardMaterial;
+    moonSilverMat: THREE.MeshStandardMaterial;
+    runeGlowMat: THREE.MeshStandardMaterial;
+    shieldShellMat: THREE.MeshBasicMaterial;
+    shieldRingMat: THREE.MeshBasicMaterial;
+    coreLight: THREE.PointLight;
+    torsoPivot: THREE.Group;
+    headPivot: THREE.Group;
+    haloCrownGroup: THREE.Group;
+    armPivotR: THREE.Group;
+    armPivotL: THREE.Group;
+    staffPivot: THREE.Group;
+    staffStarCore: THREE.Mesh;
+    legPivots: THREE.Group[];
+    capePivot: THREE.Group;
+    skirtFlaps: THREE.Mesh[];
+    runeShardRing: THREE.Group;
+    runeShards: THREE.Mesh[];
+    shieldGroup: THREE.Group;
+    shieldRingA: THREE.Mesh;
+    shieldRingB: THREE.Mesh;
+  } | null = null;
+
+  // =========================================================================
   // 1B. 若為「月光腐化巨狼 (direwolf)」：Low-Poly 巨狼模型與水晶簇
   // =========================================================================
   let wolfParts: {
@@ -783,92 +844,84 @@ export function createBoss(
     spineCrystals: THREE.Mesh[];
   } | null = null;
 
-  if (!isDirewolf && !isExecutioner) {
-    const obsidianMat = trackMat(
+  if (isSaintess) {
+    // 蒼白聖女（Pale Saintess）純程式碼 3D 幾何模型（修長懸浮月蝕法師，絕無拖地布料）
+    const paleClothMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x1b1f29,
+        color: 0xeff4fb,
+        metalness: 0.08,
+        roughness: 0.78,
+        side: THREE.DoubleSide,
+      })
+    );
+    const paleSkinMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        metalness: 0.04,
+        roughness: 0.64,
+      })
+    );
+    const indigoVestmentMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x1e1b4b,
+        metalness: 0.16,
+        roughness: 0.68,
+        emissive: 0x110e2e,
+        emissiveIntensity: 0.22,
+        side: THREE.DoubleSide,
+      })
+    );
+    const moonSilverMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xdbeafe,
         metalness: 0.9,
-        roughness: 0.3,
+        roughness: 0.2,
+        emissive: 0x1e3a5f,
+        emissiveIntensity: 0.25,
       })
     );
-    const darkIronMat = trackMat(
+    const runeGlowMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x11141c,
-        metalness: 0.86,
-        roughness: 0.42,
-      })
-    );
-    const goldTrimMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xd6a63e,
-        emissive: 0x6d4206,
-        emissiveIntensity: 0.55,
-        metalness: 0.92,
-        roughness: 0.24,
-      })
-    );
-    const eclipseCoreMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xfde68a,
-        emissive: 0xf59e0b,
-        emissiveIntensity: 3.3,
+        color: 0xa5f3fc,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 2.6,
         roughness: 0.14,
+        metalness: 0.22,
+      })
+    );
+    const violetOrbMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xe9d5ff,
+        emissive: 0xa855f7,
+        emissiveIntensity: 2.8,
+        roughness: 0.12,
         metalness: 0.18,
       })
     );
-    const visorGlowMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xfef08a,
-        emissive: 0xff8c00,
-        emissiveIntensity: 3.8,
-        roughness: 0.1,
-      })
-    );
-    const axeEdgeGlowMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xfcd34d,
-        emissive: 0xd97706,
-        emissiveIntensity: 2.2,
-        metalness: 0.35,
-        roughness: 0.18,
-      })
-    );
 
+    // 1) 懸浮雙腿（纖細銀甲脛鎧，完全露出於膝上開衩短衣擺下方）
     const legPivots: THREE.Group[] = [];
-    const sabatonGeo = trackGeo(new THREE.BoxGeometry(0.56, 0.28, 0.86));
-    const greaveGeo = trackGeo(new THREE.CylinderGeometry(0.28, 0.34, 0.92, 8));
-    const kneeGuardGeo = trackGeo(new THREE.OctahedronGeometry(0.24, 0));
-    const thighGeo = trackGeo(new THREE.CylinderGeometry(0.34, 0.29, 0.62, 8));
+    const thighGeo = trackGeo(new THREE.CylinderGeometry(0.11, 0.085, 0.44, 8));
+    const greaveGeo = trackGeo(new THREE.CylinderGeometry(0.085, 0.055, 0.5, 8));
+    const sabatonGeo = trackGeo(new THREE.ConeGeometry(0.075, 0.26, 6));
 
     for (let side = -1; side <= 1; side += 2) {
       const leg = new THREE.Group();
-      leg.position.set(side * 0.54, 1.38, 0);
+      leg.position.set(side * 0.18, 1.32, 0);
 
-      const thigh = new THREE.Mesh(thighGeo, darkIronMat);
-      thigh.position.y = -0.28;
+      const thigh = new THREE.Mesh(thighGeo, indigoVestmentMat);
+      thigh.position.y = -0.22;
       thigh.castShadow = true;
       leg.add(thigh);
 
-      const knee = new THREE.Mesh(kneeGuardGeo, goldTrimMat);
-      knee.position.set(0, -0.54, 0.26);
-      knee.scale.set(1.0, 1.15, 0.72);
-      knee.castShadow = true;
-      leg.add(knee);
-
-      const greave = new THREE.Mesh(greaveGeo, obsidianMat);
-      greave.position.y = -0.94;
+      const greave = new THREE.Mesh(greaveGeo, moonSilverMat);
+      greave.position.y = -0.64;
       greave.castShadow = true;
       leg.add(greave);
 
-      const shinBand = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(0.42, 0.1, 0.52)),
-        goldTrimMat
-      );
-      shinBand.position.set(0, -0.96, 0.14);
-      leg.add(shinBand);
-
-      const sabaton = new THREE.Mesh(sabatonGeo, obsidianMat);
-      sabaton.position.set(0, -1.24, 0.14);
+      const sabaton = new THREE.Mesh(sabatonGeo, moonSilverMat);
+      sabaton.rotation.x = Math.PI * 0.68;
+      sabaton.position.set(0, -0.94, 0.08);
       sabaton.castShadow = true;
       leg.add(sabaton);
 
@@ -876,334 +929,387 @@ export function createBoss(
       legPivots.push(leg);
     }
 
+    // 2) 修長軀幹與後開衩短衣擺（下緣嚴格停在膝蓋上方，絕不拖地）
     const torsoPivot = new THREE.Group();
-    torsoPivot.position.set(0, 1.42, 0);
+    torsoPivot.position.set(0, 1.38, 0);
     bodyRig.add(torsoPivot);
 
-    const waistBlock = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.68, 0.62, 0.44, 8)),
-      darkIronMat
+    const waistCorset = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.24, 0.2, 0.38, 10)),
+      indigoVestmentMat
     );
-    waistBlock.position.y = 0.18;
-    waistBlock.castShadow = true;
-    torsoPivot.add(waistBlock);
+    waistCorset.position.y = 0.2;
+    waistCorset.castShadow = true;
+    torsoPivot.add(waistCorset);
 
-    const beltTrim = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(0.69, 0.048, 8, 12)),
-      goldTrimMat
+    const chestBodice = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.32, 0.24, 0.48, 10)),
+      paleClothMat
     );
-    beltTrim.rotation.x = Math.PI / 2;
-    beltTrim.position.y = 0.34;
-    torsoPivot.add(beltTrim);
+    chestBodice.position.y = 0.56;
+    chestBodice.scale.set(1.06, 1, 0.84);
+    chestBodice.castShadow = true;
+    torsoPivot.add(chestBodice);
 
-    for (let side = -1; side <= 1; side += 2) {
-      const tasset = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(0.54, 0.56, 0.14)),
-        obsidianMat
-      );
-      tasset.position.set(side * 0.54, 0.02, 0.44);
-      tasset.rotation.set(-0.22, side * 0.25, 0);
-      tasset.castShadow = true;
-      torsoPivot.add(tasset);
-    }
-
-    const chestCore = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.96, 0.7, 1.24, 8)),
-      obsidianMat
+    const waistSash = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.235, 0.042, 8, 18)),
+      moonSilverMat
     );
-    chestCore.position.y = 0.96;
-    chestCore.scale.set(1.08, 1, 0.84);
-    chestCore.castShadow = true;
-    chestCore.receiveShadow = true;
-    torsoPivot.add(chestCore);
+    waistSash.rotation.x = Math.PI / 2;
+    waistSash.scale.set(1.06, 0.88, 1);
+    waistSash.position.y = 0.08;
+    torsoPivot.add(waistSash);
 
-    const chestPlateFrame = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(0.46, 0.055, 10, 24)),
-      goldTrimMat
+    const sternumSigil = new THREE.Mesh(
+      trackGeo(new THREE.OctahedronGeometry(0.095, 0)),
+      runeGlowMat
     );
-    chestPlateFrame.position.set(0, 1.02, 0.72);
-    torsoPivot.add(chestPlateFrame);
+    sternumSigil.scale.set(0.85, 1.45, 0.55);
+    sternumSigil.position.set(0, 0.62, 0.26);
+    torsoPivot.add(sternumSigil);
 
-    const eclipseCoreMesh = new THREE.Mesh(
-      trackGeo(new THREE.SphereGeometry(0.3, 20, 16)),
-      eclipseCoreMat
-    );
-    eclipseCoreMesh.position.set(0, 1.02, 0.74);
-    torsoPivot.add(eclipseCoreMesh);
+    // 前側短版聖女徽帶（止於大腿中段 y_local = -0.34，距離地面 > 1.55m）
+    const frontTabardShape = new THREE.Shape();
+    frontTabardShape.moveTo(-0.11, 0);
+    frontTabardShape.lineTo(0.11, 0);
+    frontTabardShape.lineTo(0.14, -0.32);
+    frontTabardShape.lineTo(0.0, -0.44);
+    frontTabardShape.lineTo(-0.14, -0.32);
+    frontTabardShape.closePath();
 
-    const coreOrbitRingA = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(0.39, 0.026, 8, 28)),
-      goldTrimMat
-    );
-    coreOrbitRingA.position.set(0, 1.02, 0.76);
-    torsoPivot.add(coreOrbitRingA);
-
-    const coreOrbitRingB = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(0.44, 0.02, 8, 28)),
-      eclipseCoreMat
-    );
-    coreOrbitRingB.position.set(0, 1.02, 0.76);
-    coreOrbitRingB.rotation.x = Math.PI * 0.35;
-    torsoPivot.add(coreOrbitRingB);
-
-    const coreLight = new THREE.PointLight(0xf59e0b, 2.6, 8.5, 1.8);
-    coreLight.position.set(0, 1.02, 1.1);
-    torsoPivot.add(coreLight);
-
-    for (let side = -1; side <= 1; side += 2) {
-      const chestRib = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(0.55, 0.1, 0.14)),
-        goldTrimMat
-      );
-      chestRib.position.set(side * 0.56, 1.24, 0.68);
-      chestRib.rotation.z = side * 0.34;
-      torsoPivot.add(chestRib);
-    }
-
-    const floatingPauldrons: THREE.Group[] = [];
-    const upperPauldronGeo = trackGeo(new THREE.DodecahedronGeometry(0.56, 0));
-    const lowerPauldronGeo = trackGeo(new THREE.CylinderGeometry(0.58, 0.68, 0.24, 6));
-    const pauldronSpikeGeo = trackGeo(new THREE.ConeGeometry(0.11, 0.58, 5));
-
-    for (let side = -1; side <= 1; side += 2) {
-      const pGroup = new THREE.Group();
-      pGroup.position.set(side * 1.28, 1.54, 0);
-      pGroup.rotation.z = -side * 0.24;
-
-      const upperShell = new THREE.Mesh(upperPauldronGeo, obsidianMat);
-      upperShell.scale.set(1.15, 0.78, 1.05);
-      upperShell.position.y = 0.16;
-      upperShell.castShadow = true;
-      pGroup.add(upperShell);
-
-      const trimRing = new THREE.Mesh(
-        trackGeo(new THREE.TorusGeometry(0.52, 0.04, 6, 12)),
-        goldTrimMat
-      );
-      trimRing.rotation.x = Math.PI / 2;
-      trimRing.position.y = 0.04;
-      pGroup.add(trimRing);
-
-      const lowerPlate = new THREE.Mesh(lowerPauldronGeo, obsidianMat);
-      lowerPlate.position.y = -0.18;
-      lowerPlate.castShadow = true;
-      pGroup.add(lowerPlate);
-
-      const spike = new THREE.Mesh(pauldronSpikeGeo, goldTrimMat);
-      spike.position.set(side * 0.16, 0.58, 0);
-      spike.rotation.z = -side * 0.26;
-      pGroup.add(spike);
-
-      torsoPivot.add(pGroup);
-      floatingPauldrons.push(pGroup);
-    }
-
-    const headPivot = new THREE.Group();
-    headPivot.position.set(0, 1.72, 0.06);
-    torsoPivot.add(headPivot);
-
-    const helmBody = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.39, 0.45, 0.84, 8)),
-      obsidianMat
-    );
-    helmBody.position.y = 0.44;
-    helmBody.castShadow = true;
-    headPivot.add(helmBody);
-
-    const helmCrown = new THREE.Mesh(
-      trackGeo(new THREE.ConeGeometry(0.41, 0.34, 8)),
-      goldTrimMat
-    );
-    helmCrown.position.y = 1.02;
-    helmCrown.castShadow = true;
-    headPivot.add(helmCrown);
-
-    const maskPlate = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.64, 0.68, 0.16)),
-      darkIronMat
-    );
-    maskPlate.position.set(0, 0.42, 0.38);
-    maskPlate.castShadow = true;
-    headPivot.add(maskPlate);
-
-    const visorHBar = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.48, 0.068, 0.06)),
-      visorGlowMat
-    );
-    visorHBar.position.set(0, 0.48, 0.46);
-    headPivot.add(visorHBar);
-
-    const visorVBar = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.068, 0.42, 0.06)),
-      visorGlowMat
-    );
-    visorVBar.position.set(0, 0.42, 0.46);
-    headPivot.add(visorVBar);
-
-    const browTrim = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.68, 0.08, 0.18)),
-      goldTrimMat
-    );
-    browTrim.position.set(0, 0.74, 0.38);
-    headPivot.add(browTrim);
-
-    for (let side = -1; side <= 1; side += 2) {
-      const horn = new THREE.Mesh(
-        trackGeo(new THREE.ConeGeometry(0.1, 0.56, 6)),
-        goldTrimMat
-      );
-      horn.position.set(side * 0.42, 0.82, 0.04);
-      horn.rotation.z = -side * 0.42;
-      horn.rotation.x = -0.15;
-      headPivot.add(horn);
-    }
-
-    const armPivotR = new THREE.Group();
-    armPivotR.position.set(-1.12, 1.36, 0.08);
-    torsoPivot.add(armPivotR);
-
-    const armUpperR = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.24, 0.21, 0.72, 8)),
-      darkIronMat
-    );
-    armUpperR.position.y = -0.34;
-    armUpperR.castShadow = true;
-    armPivotR.add(armUpperR);
-
-    const gauntletR = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.4, 0.66, 0.42)),
-      obsidianMat
-    );
-    gauntletR.position.set(0, -0.92, 0.1);
-    gauntletR.castShadow = true;
-    armPivotR.add(gauntletR);
-
-    const armPivotL = new THREE.Group();
-    armPivotL.position.set(1.12, 1.36, 0.08);
-    torsoPivot.add(armPivotL);
-
-    const armUpperL = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.24, 0.21, 0.72, 8)),
-      darkIronMat
-    );
-    armUpperL.position.y = -0.34;
-    armUpperL.castShadow = true;
-    armPivotL.add(armUpperL);
-
-    const gauntletL = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.4, 0.66, 0.42)),
-      obsidianMat
-    );
-    gauntletL.position.set(0, -0.92, 0.1);
-    gauntletL.castShadow = true;
-    armPivotL.add(gauntletL);
-
-    const gauntletGoldL = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.44, 0.12, 0.46)),
-      goldTrimMat
-    );
-    gauntletGoldL.position.set(0, -0.66, 0.1);
-    armPivotL.add(gauntletGoldL);
-
-    const weaponPivot = new THREE.Group();
-    weaponPivot.position.set(0, -1.12, 0.16);
-    weaponPivot.rotation.set(Math.PI * 0.42, 0, 0);
-    armPivotR.add(weaponPivot);
-
-    const haft = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.065, 0.08, 3.45, 10)),
-      darkIronMat
-    );
-    haft.position.y = 1.05;
-    haft.castShadow = true;
-    weaponPivot.add(haft);
-
-    const pommel = new THREE.Mesh(
-      trackGeo(new THREE.OctahedronGeometry(0.16, 0)),
-      goldTrimMat
-    );
-    pommel.position.y = -0.68;
-    weaponPivot.add(pommel);
-
-    const weaponHead = new THREE.Group();
-    weaponHead.position.y = 2.48;
-    weaponPivot.add(weaponHead);
-
-    const headHub = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.38, 0.56, 0.42)),
-      goldTrimMat
-    );
-    headHub.castShadow = true;
-    weaponHead.add(headHub);
-
-    const axeShape = new THREE.Shape();
-    axeShape.moveTo(0, -0.24);
-    axeShape.quadraticCurveTo(0.55, -0.45, 0.88, -0.78);
-    axeShape.quadraticCurveTo(1.16, 0.0, 0.88, 0.82);
-    axeShape.quadraticCurveTo(0.55, 0.48, 0, 0.24);
-    axeShape.closePath();
-
-    const axeBladeGeo = trackGeo(
-      new THREE.ExtrudeGeometry(axeShape, {
-        depth: 0.1,
+    const frontTabardGeo = trackGeo(
+      new THREE.ExtrudeGeometry(frontTabardShape, {
+        depth: 0.022,
         bevelEnabled: true,
-        bevelThickness: 0.025,
-        bevelSize: 0.025,
-        bevelSegments: 2,
+        bevelThickness: 0.008,
+        bevelSize: 0.008,
+        bevelSegments: 1,
       })
     );
-    axeBladeGeo.translate(0, 0, -0.05);
+    frontTabardGeo.translate(0, 0, -0.011);
 
-    const axeBlade = new THREE.Mesh(axeBladeGeo, obsidianMat);
-    axeBlade.rotation.y = -Math.PI / 2;
-    axeBlade.position.z = 0.1;
-    axeBlade.castShadow = true;
-    weaponHead.add(axeBlade);
+    const frontTabard = new THREE.Mesh(frontTabardGeo, paleClothMat);
+    frontTabard.position.set(0, 0.06, 0.22);
+    frontTabard.rotation.x = -0.14;
+    frontTabard.castShadow = true;
+    torsoPivot.add(frontTabard);
 
-    const axeGlowRim = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(0.84, 0.036, 8, 18, Math.PI * 0.72)),
-      axeEdgeGlowMat
+    // 後開衩短衣擺（左右兩片斜張短尾擺，下緣止於膝上 y_local = -0.46，中心留出清楚開衩）
+    const slitSkirtShape = new THREE.Shape();
+    slitSkirtShape.moveTo(0.02, 0);
+    slitSkirtShape.lineTo(0.24, 0.02);
+    slitSkirtShape.lineTo(0.32, -0.36);
+    slitSkirtShape.lineTo(0.14, -0.46);
+    slitSkirtShape.lineTo(0.05, -0.26);
+    slitSkirtShape.closePath();
+
+    const slitSkirtGeo = trackGeo(
+      new THREE.ExtrudeGeometry(slitSkirtShape, {
+        depth: 0.024,
+        bevelEnabled: true,
+        bevelThickness: 0.008,
+        bevelSize: 0.008,
+        bevelSegments: 1,
+      })
     );
-    axeGlowRim.rotation.y = -Math.PI / 2;
-    axeGlowRim.rotation.z = -Math.PI * 0.36;
-    axeGlowRim.position.z = 0.14;
-    weaponHead.add(axeGlowRim);
+    slitSkirtGeo.translate(0, 0, -0.012);
 
-    const hammerBlock = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.46, 0.52, 0.58)),
-      obsidianMat
+    const skirtFlaps: THREE.Mesh[] = [];
+    for (let side = -1; side <= 1; side += 2) {
+      const flap = new THREE.Mesh(slitSkirtGeo, indigoVestmentMat);
+      flap.position.set(side * 0.04, 0.08, -0.18);
+      flap.scale.x = side;
+      flap.rotation.set(0.24, side * 0.28, side * -0.08);
+      flap.castShadow = true;
+      torsoPivot.add(flap);
+      skirtFlaps.push(flap);
+
+      const sidePanel = new THREE.Mesh(frontTabardGeo, paleClothMat);
+      sidePanel.position.set(side * 0.22, 0.07, 0.02);
+      sidePanel.scale.set(0.85, 0.88, 1);
+      sidePanel.rotation.y = side * (Math.PI * 0.45);
+      sidePanel.rotation.x = -0.18;
+      sidePanel.castShadow = true;
+      torsoPivot.add(sidePanel);
+      skirtFlaps.push(sidePanel);
+    }
+
+    // 短版肩披風（僅包覆雙肩與上背，下緣止於腰帶上方 y_local = 0.22）
+    const capePivot = new THREE.Group();
+    capePivot.position.set(0, 0.8, -0.04);
+    torsoPivot.add(capePivot);
+
+    const shoulderCollar = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.34, 0.5, 0.26, 12, 1, true)),
+      paleClothMat
     );
-    hammerBlock.position.z = -0.38;
-    hammerBlock.castShadow = true;
-    weaponHead.add(hammerBlock);
+    shoulderCollar.position.y = -0.06;
+    shoulderCollar.scale.set(1.16, 1, 0.88);
+    shoulderCollar.castShadow = true;
+    capePivot.add(shoulderCollar);
 
-    const hammerFace = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.5, 0.56, 0.1)),
-      goldTrimMat
+    const backCapeletShape = new THREE.Shape();
+    backCapeletShape.moveTo(-0.34, 0);
+    backCapeletShape.lineTo(0.34, 0);
+    backCapeletShape.lineTo(0.46, -0.42);
+    backCapeletShape.lineTo(0.18, -0.54);
+    backCapeletShape.lineTo(0.0, -0.44);
+    backCapeletShape.lineTo(-0.18, -0.54);
+    backCapeletShape.lineTo(-0.46, -0.42);
+    backCapeletShape.closePath();
+
+    const backCapeletGeo = trackGeo(
+      new THREE.ExtrudeGeometry(backCapeletShape, {
+        depth: 0.022,
+        bevelEnabled: true,
+        bevelThickness: 0.008,
+        bevelSize: 0.008,
+        bevelSegments: 1,
+      })
     );
-    hammerFace.position.z = -0.68;
-    weaponHead.add(hammerFace);
+    backCapeletGeo.translate(0, 0, -0.011);
 
-    wardenParts = {
-      obsidianMat,
-      goldTrimMat,
-      eclipseCoreMat,
+    const upperBackCape = new THREE.Mesh(backCapeletGeo, paleClothMat);
+    upperBackCape.position.set(0, -0.02, -0.2);
+    upperBackCape.rotation.x = 0.26;
+    upperBackCape.castShadow = true;
+    capePivot.add(upperBackCape);
+
+    for (let side = -1; side <= 1; side += 2) {
+      const shoulderPin = new THREE.Mesh(
+        trackGeo(new THREE.OctahedronGeometry(0.075, 0)),
+        moonSilverMat
+      );
+      shoulderPin.position.set(side * 0.34, -0.02, 0.16);
+      capePivot.add(shoulderPin);
+    }
+
+    // 3) 蒼白聖女頭部、修女頭紗與「半月光環」
+    const headPivot = new THREE.Group();
+    headPivot.position.set(0, 0.9, 0.02);
+    torsoPivot.add(headPivot);
+
+    const headSphere = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.22, 14, 12)),
+      paleSkinMat
+    );
+    headSphere.position.y = 0.18;
+    headSphere.scale.set(0.95, 1.08, 0.98);
+    headSphere.castShadow = true;
+    headPivot.add(headSphere);
+
+    const veilHood = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.26, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.65)),
+      paleClothMat
+    );
+    veilHood.position.set(0, 0.2, -0.04);
+    veilHood.rotation.x = -0.35;
+    veilHood.castShadow = true;
+    headPivot.add(veilHood);
+
+    const veilNeckTrim = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.22, 0.29, 0.24, 12, 1, true, Math.PI * 0.32, Math.PI * 1.36)),
+      indigoVestmentMat
+    );
+    veilNeckTrim.position.set(0, 0.02, -0.04);
+    headPivot.add(veilNeckTrim);
+
+    const eyeGeo = trackGeo(new THREE.OctahedronGeometry(0.036, 0));
+    for (let side = -1; side <= 1; side += 2) {
+      const eye = new THREE.Mesh(eyeGeo, runeGlowMat);
+      eye.scale.set(1.25, 0.55, 0.55);
+      eye.position.set(side * 0.085, 0.18, 0.2);
+      headPivot.add(eye);
+    }
+
+    // 頭頂與腦後懸浮「半月光環」
+    const haloCrownGroup = new THREE.Group();
+    haloCrownGroup.position.set(0, 0.44, -0.14);
+    headPivot.add(haloCrownGroup);
+
+    const crescentCrown = new THREE.Mesh(
+      trackGeo(createCrescentReliefGeometry(0.48, 0.04)),
+      moonSilverMat
+    );
+    crescentCrown.rotation.z = Math.PI * 0.5;
+    haloCrownGroup.add(crescentCrown);
+
+    const haloOuterRing = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.62, 0.024, 8, 36)),
+      runeGlowMat
+    );
+    haloCrownGroup.add(haloOuterRing);
+
+    const haloStarGem = new THREE.Mesh(
+      trackGeo(new THREE.OctahedronGeometry(0.095, 0)),
+      violetOrbMat
+    );
+    haloStarGem.position.y = 0.08;
+    haloCrownGroup.add(haloStarGem);
+
+    // 4) 雙臂與「發光星月法杖」
+    const sleeveUpperGeo = trackGeo(new THREE.CylinderGeometry(0.085, 0.075, 0.36, 8));
+    const sleeveCuffGeo = trackGeo(new THREE.CylinderGeometry(0.07, 0.13, 0.34, 8));
+    const handGeo = trackGeo(new THREE.SphereGeometry(0.07, 8, 8));
+
+    const buildSaintessArm = (side: -1 | 1): THREE.Group => {
+      const armPivot = new THREE.Group();
+      armPivot.position.set(side * 0.42, 0.68, 0.02);
+      torsoPivot.add(armPivot);
+
+      const upper = new THREE.Mesh(sleeveUpperGeo, paleClothMat);
+      upper.position.y = -0.18;
+      upper.castShadow = true;
+      armPivot.add(upper);
+
+      const forearm = new THREE.Mesh(sleeveCuffGeo, indigoVestmentMat);
+      forearm.position.set(0, -0.48, 0.04);
+      forearm.castShadow = true;
+      armPivot.add(forearm);
+
+      const hand = new THREE.Mesh(handGeo, paleSkinMat);
+      hand.position.set(0, -0.68, 0.06);
+      armPivot.add(hand);
+
+      return armPivot;
+    };
+
+    const armPivotR = buildSaintessArm(-1);
+    const armPivotL = buildSaintessArm(1);
+
+    const staffPivot = new THREE.Group();
+    staffPivot.position.set(0, -0.7, 0.08);
+    staffPivot.rotation.set(Math.PI * 0.34, 0, -0.12);
+    armPivotR.add(staffPivot);
+
+    const staffShaft = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.03, 0.036, 2.52, 10)),
+      moonSilverMat
+    );
+    staffShaft.position.y = 0.64;
+    staffShaft.castShadow = true;
+    staffPivot.add(staffShaft);
+
+    const staffFinial = new THREE.Group();
+    staffFinial.position.y = 1.96;
+    staffPivot.add(staffFinial);
+
+    const staffCrescent = new THREE.Mesh(
+      trackGeo(createCrescentReliefGeometry(0.32, 0.042)),
+      moonSilverMat
+    );
+    staffCrescent.rotation.z = -Math.PI * 0.25;
+    staffFinial.add(staffCrescent);
+
+    const staffStarCore = new THREE.Mesh(
+      trackGeo(new THREE.OctahedronGeometry(0.145, 0)),
+      runeGlowMat
+    );
+    staffStarCore.position.set(0.06, 0.04, 0);
+    staffFinial.add(staffStarCore);
+
+    const staffHaloRing = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.38, 0.018, 6, 28)),
+      violetOrbMat
+    );
+    staffHaloRing.rotation.x = Math.PI * 0.38;
+    staffFinial.add(staffHaloRing);
+
+    const coreLight = new THREE.PointLight(0x7dd3fc, 2.4, 9.5, 1.7);
+    coreLight.position.set(0, 0.85, 0.75);
+    torsoPivot.add(coreLight);
+
+    // 5) 周圍緩慢旋轉的月光符文碎片（6 枚懸浮菱晶）
+    const runeShardRing = new THREE.Group();
+    runeShardRing.position.set(0, 0.38, 0);
+    torsoPivot.add(runeShardRing);
+
+    const runeShardGeo = trackGeo(createHexCrystalGeometry(0.075, 0.34));
+    const runeShards: THREE.Mesh[] = [];
+    const shardCount = 6;
+    for (let i = 0; i < shardCount; i++) {
+      const ang = (i / shardCount) * Math.PI * 2;
+      const shard = new THREE.Mesh(runeShardGeo, i % 2 === 0 ? runeGlowMat : violetOrbMat);
+      const orbitR = 1.18;
+      shard.position.set(Math.cos(ang) * orbitR, (i % 2 === 0 ? 0.16 : -0.14), Math.sin(ang) * orbitR);
+      shard.rotation.set(0.28, -ang, 0.22);
+      runeShardRing.add(shard);
+      runeShards.push(shard);
+    }
+
+    // 6) 二階段「月蝕無敵護盾」半透明球罩（開啟後才顯示）
+    const shieldGroup = new THREE.Group();
+    shieldGroup.position.set(0, 0.28, 0);
+    shieldGroup.visible = false;
+    torsoPivot.add(shieldGroup);
+
+    const shieldShellMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.26,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    );
+    const shieldShell = new THREE.Mesh(
+      trackGeo(new THREE.IcosahedronGeometry(1.48, 1)),
+      shieldShellMat
+    );
+    shieldShell.renderOrder = 4;
+    shieldGroup.add(shieldShell);
+
+    const shieldRingMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xc084fc,
+        transparent: true,
+        opacity: 0.76,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    const shieldRingA = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(1.52, 0.032, 8, 42)),
+      shieldRingMat
+    );
+    shieldRingA.rotation.x = Math.PI * 0.35;
+    shieldGroup.add(shieldRingA);
+
+    const shieldRingB = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(1.52, 0.026, 8, 42)),
+      shieldRingMat
+    );
+    shieldRingB.rotation.y = Math.PI * 0.42;
+    shieldGroup.add(shieldRingB);
+
+    saintessParts = {
+      paleClothMat,
+      indigoVestmentMat,
+      moonSilverMat,
+      runeGlowMat,
+      shieldShellMat,
+      shieldRingMat,
       coreLight,
       torsoPivot,
       headPivot,
-      legPivots,
-      floatingPauldrons,
-      eclipseCoreMesh,
-      coreOrbitRingA,
-      coreOrbitRingB,
+      haloCrownGroup,
       armPivotR,
       armPivotL,
-      weaponGroup: weaponPivot,
-      baseArmorEmissiveHex: 0x000000,
-      baseArmorEmissiveIntensity: 0,
-      baseAccentEmissiveHex: 0x6d4206,
-      baseAccentEmissiveIntensity: 0.55,
-      coreBaseIntensity: 3.3,
+      staffPivot,
+      staffStarCore,
+      legPivots,
+      capePivot,
+      skirtFlaps,
+      runeShardRing,
+      runeShards,
+      shieldGroup,
+      shieldRingA,
+      shieldRingB,
     };
   } else if (isExecutioner) {
     // =========================================================================
@@ -2536,6 +2642,417 @@ export function createBoss(
     };
   }
 
+  const silverBorderMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    })
+  );
+  const safeRingGuideMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xbae6fd,
+      transparent: true,
+      opacity: 0.16,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+
+  // --- 2E. 蒼白聖女專屬：星隕雙環預警、幻影直線射線預警與光束、月蝕新星扇形與追蹤光球、二階段共鳴晶石 ---
+  const starRingTelegraphGroup = new THREE.Group();
+  starRingTelegraphGroup.visible = false;
+  telegraphRoot.add(starRingTelegraphGroup);
+
+  const starInnerBorder = new THREE.Mesh(
+    trackGeo(new THREE.RingGeometry(SAINTESS_STAR_INNER_RADIUS - 0.16, SAINTESS_STAR_INNER_RADIUS, 64)),
+    borderMat
+  );
+  starInnerBorder.rotation.x = -Math.PI / 2;
+  starRingTelegraphGroup.add(starInnerBorder);
+
+  const starInnerBase = new THREE.Mesh(
+    trackGeo(new THREE.CircleGeometry(SAINTESS_STAR_INNER_RADIUS, 64)),
+    baseDangerMat
+  );
+  starInnerBase.rotation.x = -Math.PI / 2;
+  starRingTelegraphGroup.add(starInnerBase);
+
+  const starInnerFill = new THREE.Mesh(
+    trackGeo(new THREE.CircleGeometry(SAINTESS_STAR_INNER_RADIUS, 64)),
+    fillDangerMat
+  );
+  starInnerFill.rotation.x = -Math.PI / 2;
+  starInnerFill.position.y = 0.02;
+  starRingTelegraphGroup.add(starInnerFill);
+
+  const starSafeGuideRing = new THREE.Mesh(
+    trackGeo(new THREE.RingGeometry(SAINTESS_STAR_INNER_RADIUS + 0.06, SAINTESS_STAR_SAFE_OUTER - 0.06, 64)),
+    safeRingGuideMat
+  );
+  starSafeGuideRing.rotation.x = -Math.PI / 2;
+  starSafeGuideRing.position.y = 0.01;
+  starRingTelegraphGroup.add(starSafeGuideRing);
+
+  const starOuterInnerBorder = new THREE.Mesh(
+    trackGeo(new THREE.RingGeometry(SAINTESS_STAR_SAFE_OUTER, SAINTESS_STAR_SAFE_OUTER + 0.16, 64)),
+    silverBorderMat
+  );
+  starOuterInnerBorder.rotation.x = -Math.PI / 2;
+  starOuterInnerBorder.position.y = 0.02;
+  starRingTelegraphGroup.add(starOuterInnerBorder);
+
+  const starOuterBaseRing = new THREE.Mesh(
+    trackGeo(new THREE.RingGeometry(SAINTESS_STAR_SAFE_OUTER, SAINTESS_STAR_OUTER_RADIUS, 64)),
+    baseDangerMat
+  );
+  starOuterBaseRing.rotation.x = -Math.PI / 2;
+  starRingTelegraphGroup.add(starOuterBaseRing);
+
+  const starOuterFillMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xf43f5e,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    })
+  );
+  const starOuterFillRing = new THREE.Mesh(
+    trackGeo(new THREE.RingGeometry(SAINTESS_STAR_SAFE_OUTER, SAINTESS_STAR_OUTER_RADIUS, 64)),
+    starOuterFillMat
+  );
+  starOuterFillRing.rotation.x = -Math.PI / 2;
+  starOuterFillRing.position.y = 0.02;
+  starRingTelegraphGroup.add(starOuterFillRing);
+
+  const starOuterSweepWave = new THREE.Mesh(
+    trackGeo(new THREE.RingGeometry(0.93, 1.0, 64)),
+    silverBorderMat
+  );
+  starOuterSweepWave.rotation.x = -Math.PI / 2;
+  starOuterSweepWave.position.y = 0.04;
+  starRingTelegraphGroup.add(starOuterSweepWave);
+
+  const starOuterBorder = new THREE.Mesh(
+    trackGeo(new THREE.RingGeometry(SAINTESS_STAR_OUTER_RADIUS - 0.18, SAINTESS_STAR_OUTER_RADIUS, 64)),
+    borderMat
+  );
+  starOuterBorder.rotation.x = -Math.PI / 2;
+  starOuterBorder.position.y = 0.03;
+  starRingTelegraphGroup.add(starOuterBorder);
+
+  // 幻影月光射線直線預警
+  const beamTelegraphGroup = new THREE.Group();
+  beamTelegraphGroup.visible = false;
+  telegraphRoot.add(beamTelegraphGroup);
+
+  const beamBaseRect = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(SAINTESS_BEAM_WIDTH, SAINTESS_BEAM_LENGTH)),
+    baseDangerMat
+  );
+  beamBaseRect.rotation.x = -Math.PI / 2;
+  beamBaseRect.position.set(0, 0, SAINTESS_BEAM_LENGTH * 0.5);
+  beamTelegraphGroup.add(beamBaseRect);
+
+  const beamFillRect = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(SAINTESS_BEAM_WIDTH, SAINTESS_BEAM_LENGTH)),
+    fillDangerMat
+  );
+  beamFillRect.rotation.x = -Math.PI / 2;
+  beamFillRect.position.set(0, 0.02, SAINTESS_BEAM_LENGTH * 0.5);
+  beamTelegraphGroup.add(beamFillRect);
+
+  const beamSideGeo = trackGeo(new THREE.PlaneGeometry(0.14, SAINTESS_BEAM_LENGTH));
+  for (let side = -1; side <= 1; side += 2) {
+    const bSide = new THREE.Mesh(beamSideGeo, silverBorderMat);
+    bSide.rotation.x = -Math.PI / 2;
+    bSide.position.set(side * (SAINTESS_BEAM_WIDTH * 0.5), 0.03, SAINTESS_BEAM_LENGTH * 0.5);
+    beamTelegraphGroup.add(bSide);
+  }
+  const beamEndCap = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(SAINTESS_BEAM_WIDTH, 0.16)),
+    borderMat
+  );
+  beamEndCap.rotation.x = -Math.PI / 2;
+  beamEndCap.position.set(0, 0.03, SAINTESS_BEAM_LENGTH);
+  beamTelegraphGroup.add(beamEndCap);
+
+  // 幻影貫穿月光射線光束實體（預先配置並重複利用）
+  const phantomBeamGroup = addObj(new THREE.Group());
+  phantomBeamGroup.visible = false;
+  const beamCoreMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xf8fafc,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  const beamAuraMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.58,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+  const beamGroundMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    })
+  );
+  const beamCoreMesh = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.28, 0.28, SAINTESS_BEAM_LENGTH, 12)),
+    beamCoreMat
+  );
+  beamCoreMesh.rotation.x = Math.PI / 2;
+  beamCoreMesh.position.set(0, 1.15, SAINTESS_BEAM_LENGTH * 0.5);
+  phantomBeamGroup.add(beamCoreMesh);
+
+  const beamAuraMesh = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.76, 0.76, SAINTESS_BEAM_LENGTH, 12)),
+    beamAuraMat
+  );
+  beamAuraMesh.rotation.x = Math.PI / 2;
+  beamAuraMesh.position.set(0, 1.15, SAINTESS_BEAM_LENGTH * 0.5);
+  phantomBeamGroup.add(beamAuraMesh);
+
+  const beamGroundStrip = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(SAINTESS_BEAM_WIDTH * 0.85, SAINTESS_BEAM_LENGTH)),
+    beamGroundMat
+  );
+  beamGroundStrip.rotation.x = -Math.PI / 2;
+  beamGroundStrip.position.set(0, 0.08, SAINTESS_BEAM_LENGTH * 0.5);
+  phantomBeamGroup.add(beamGroundStrip);
+
+  // 月蝕新星扇形方向預警
+  const novaTelegraphGroup = new THREE.Group();
+  novaTelegraphGroup.visible = false;
+  telegraphRoot.add(novaTelegraphGroup);
+
+  const novaArcSpan = 1.24;
+  const novaRadius = 6.0;
+  const novaThetaStart = -Math.PI / 2 - novaArcSpan * 0.5;
+  const novaSector = new THREE.Mesh(
+    trackGeo(new THREE.CircleGeometry(novaRadius, 32, novaThetaStart, novaArcSpan)),
+    safeRingGuideMat
+  );
+  novaSector.rotation.x = -Math.PI / 2;
+  novaTelegraphGroup.add(novaSector);
+
+  const novaArcEdge = new THREE.Mesh(
+    trackGeo(new THREE.RingGeometry(novaRadius - 0.14, novaRadius, 32, 1, novaThetaStart, novaArcSpan)),
+    silverBorderMat
+  );
+  novaArcEdge.rotation.x = -Math.PI / 2;
+  novaArcEdge.position.y = 0.02;
+  novaTelegraphGroup.add(novaArcEdge);
+
+  // 月蝕新星追蹤光球物件池
+  interface SaintessNovaOrb {
+    group: THREE.Group;
+    coreMat: THREE.MeshBasicMaterial;
+    haloMat: THREE.MeshBasicMaterial;
+    active: boolean;
+    x: number;
+    y: number;
+    z: number;
+    dirX: number;
+    dirZ: number;
+    life: number;
+    maxLife: number;
+  }
+  const novaOrbs: SaintessNovaOrb[] = [];
+  if (isSaintess) {
+    const orbCoreGeo = trackGeo(new THREE.SphereGeometry(0.26, 12, 10));
+    const orbHaloGeo = trackGeo(new THREE.SphereGeometry(0.46, 10, 8));
+    for (let i = 0; i < 8; i++) {
+      const grp = addObj(new THREE.Group());
+      grp.visible = false;
+      const coreMat = trackMat(
+        new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.96 })
+      );
+      const haloMat = trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0xa855f7,
+          transparent: true,
+          opacity: 0.55,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      grp.add(new THREE.Mesh(orbCoreGeo, coreMat));
+      grp.add(new THREE.Mesh(orbHaloGeo, haloMat));
+      novaOrbs.push({
+        group: grp,
+        coreMat,
+        haloMat,
+        active: false,
+        x: 0,
+        y: 0,
+        z: 0,
+        dirX: 0,
+        dirZ: 1,
+        life: 0,
+        maxLife: 3.4,
+      });
+    }
+  }
+
+  // 二階段祭壇兩側「小型共鳴晶石」（血量 <= 50% 時升起）
+  interface PhaseResonanceCrystal {
+    group: THREE.Group;
+    crystalMesh: THREE.Mesh;
+    ringMesh: THREE.Mesh;
+    groundRing: THREE.Mesh;
+    crystalMat: THREE.MeshStandardMaterial;
+    groundRingMat: THREE.MeshBasicMaterial;
+    groundDiscMat: THREE.MeshBasicMaterial;
+    x: number;
+    y: number;
+    z: number;
+    alive: boolean;
+    riseProgress: number;
+    flashTimer: number;
+    hitAttackIds: Set<number>;
+    promptedIds: Set<number>;
+  }
+  const phaseCrystals: PhaseResonanceCrystal[] = [];
+  if (isSaintess) {
+    const cPlinthGeo = trackGeo(new THREE.CylinderGeometry(0.62, 0.82, 0.28, 6));
+    const cShaftGeo = trackGeo(createHexCrystalGeometry(0.46, 1.48));
+    const cOrbitGeo = trackGeo(new THREE.TorusGeometry(0.76, 0.042, 8, 24));
+    const cGroundRingGeo = trackGeo(new THREE.RingGeometry(3.45, 3.85, 40));
+    const cGroundDiscGeo = trackGeo(new THREE.CircleGeometry(3.45, 36));
+    const cPlinthMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.5, roughness: 0.55 })
+    );
+    const cOrbitMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xe0f2fe,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 1.8,
+        metalness: 0.7,
+        roughness: 0.22,
+      })
+    );
+
+    const crystalSpecs: ReadonlyArray<{ dx: number; dz: number }> = [
+      { dx: -8.6, dz: 4.5 },
+      { dx: 8.6, dz: 4.5 },
+    ];
+    for (let i = 0; i < crystalSpecs.length; i++) {
+      const sp = crystalSpecs[i];
+      const cx = spawnX + sp.dx;
+      const cz = spawnZ + sp.dz;
+      const cy = sampleGroundY(cx, cz);
+
+      const grp = addObj(new THREE.Group());
+      grp.position.set(cx, cy, cz);
+      grp.visible = false;
+
+      const plinth = new THREE.Mesh(cPlinthGeo, cPlinthMat);
+      plinth.position.y = 0.14;
+      grp.add(plinth);
+
+      const crystalMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0xbae6fd,
+          emissive: 0x38bdf8,
+          emissiveIntensity: 2.25,
+          roughness: 0.16,
+          metalness: 0.25,
+          flatShading: true,
+        })
+      );
+      const crystalMesh = new THREE.Mesh(cShaftGeo, crystalMat);
+      crystalMesh.position.y = 0.45;
+      grp.add(crystalMesh);
+
+      const ringMesh = new THREE.Mesh(cOrbitGeo, cOrbitMat);
+      ringMesh.rotation.x = Math.PI * 0.4;
+      ringMesh.position.y = 1.25;
+      grp.add(ringMesh);
+
+      const groundRingMat = trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0x7dd3fc,
+          transparent: true,
+          opacity: 0.72,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        })
+      );
+      const groundRing = new THREE.Mesh(cGroundRingGeo, groundRingMat);
+      groundRing.rotation.x = -Math.PI / 2;
+      groundRing.position.y = 0.06;
+      grp.add(groundRing);
+
+      const groundDiscMat = trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.12,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+        })
+      );
+      const groundDisc = new THREE.Mesh(cGroundDiscGeo, groundDiscMat);
+      groundDisc.rotation.x = -Math.PI / 2;
+      groundDisc.position.y = 0.04;
+      grp.add(groundDisc);
+
+      phaseCrystals.push({
+        group: grp,
+        crystalMesh,
+        ringMesh,
+        groundRing,
+        crystalMat,
+        groundRingMat,
+        groundDiscMat,
+        x: cx,
+        y: cy,
+        z: cz,
+        alive: false,
+        riseProgress: 0,
+        flashTimer: 0,
+        hitAttackIds: new Set<number>(),
+        promptedIds: new Set<number>(),
+      });
+    }
+  }
+
   // =========================================================================
   // 3. 特效粒子、衝擊波、晶刺噴發與死亡微光碎片掉落
   // =========================================================================
@@ -2545,8 +3062,8 @@ export function createBoss(
   const sharedSpikeEruptGeo = trackGeo(createHexCrystalGeometry(0.14, 1.0));
   const lootShardMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: isDirewolf ? 0x7dd3fc : isExecutioner ? 0xfca5a5 : 0xfde68a,
-      emissive: isDirewolf ? 0x0ea5e9 : isExecutioner ? 0xff2a3c : 0xf59e0b,
+      color: isDirewolf ? 0x7dd3fc : isExecutioner ? 0xfca5a5 : 0xdbeafe,
+      emissive: isDirewolf ? 0x0ea5e9 : isExecutioner ? 0xff2a3c : 0x7dd3fc,
       emissiveIntensity: 2.8,
       roughness: 0.14,
       metalness: 0.25,
@@ -2797,17 +3314,45 @@ export function createBoss(
   let pendingCameraShake: { duration: number; intensity: number } | undefined;
   let pendingKnockbackSpeed: number | undefined;
 
-  soundManager.playBossRoar();
+  let saintessPhase2Triggered = false;
+  let saintessShieldActive = false;
+  let saintessShieldBrokenThisFrame = false;
+  let saintessAlertCooldown = 0;
+  let pendingAlertMessage: { text: string; duration?: number } | undefined;
+  let beamHitDealt = false;
+  let beamOriginX = spawnX;
+  let beamOriginZ = spawnZ;
+  let beamEndX = spawnX;
+  let beamEndZ = spawnZ;
+
+  if (options.initiallyActive !== false) {
+    if (isSaintess) {
+      soundManager.playSaintessChant();
+    } else {
+      soundManager.playBossRoar();
+    }
+  }
+
+  function clearSaintessOrbs(): void {
+    for (let i = 0; i < novaOrbs.length; i++) {
+      novaOrbs[i].active = false;
+      novaOrbs[i].group.visible = false;
+    }
+  }
 
   function hideAllTelegraphs(): void {
     slamTelegraphGroup.visible = false;
     cleaveTelegraphGroup.visible = false;
     chargeTelegraphGroup.visible = false;
+    starRingTelegraphGroup.visible = false;
+    beamTelegraphGroup.visible = false;
+    novaTelegraphGroup.visible = false;
+    phantomBeamGroup.visible = false;
     clearExecutionTelegraph();
   }
 
   function resolveBossCollisions(): void {
-    const bossRadius = isDirewolf ? 1.15 : isExecutioner ? 1.25 : 1.35;
+    const bossRadius = isDirewolf ? 1.15 : isExecutioner ? 1.25 : 1.05;
     if (resolveWorldCollision) {
       resolveWorldCollision(root.position, bossRadius);
     } else {
@@ -2838,11 +3383,61 @@ export function createBoss(
     telegraphRoot.position.y = root.position.y + 0.06;
   }
 
+  function activateSaintessPhase2(): void {
+    if (!isSaintess || saintessPhase2Triggered) return;
+    saintessPhase2Triggered = true;
+    saintessShieldActive = true;
+    if (saintessParts) {
+      saintessParts.shieldGroup.visible = true;
+    }
+    for (let i = 0; i < phaseCrystals.length; i++) {
+      const pc = phaseCrystals[i];
+      pc.alive = true;
+      pc.riseProgress = 0;
+      pc.flashTimer = 0;
+      pc.hitAttackIds.clear();
+      pc.promptedIds.clear();
+      pc.group.visible = true;
+      pc.crystalMesh.position.y = -0.8;
+    }
+    spawnShockwave(root.position.x, root.position.z, 0x7dd3fc, 5.2);
+    spawnSparks(root.position.x, root.position.y + 1.6, root.position.z, 0x38bdf8, 28, 8.2, 0.52);
+    soundManager.playSaintessChant();
+    pendingCameraShake = { duration: 0.28, intensity: 0.34 };
+    pendingAlertMessage = {
+      text: '🛡️ 蒼白聖女展開月蝕護盾！擊碎祭壇兩側共鳴晶石破除護盾！',
+      duration: 3200,
+    };
+  }
+
   function beginAttackTelegraph(type: BossAttackType, playerPos: THREE.Vector3): void {
     telegraphRoot.position.y = root.position.y + 0.06;
     currentAttack = type;
     phaseState = 'telegraph';
     stateTimer = 0;
+
+    if (isSaintess && type === 'phantom_beam') {
+      // 瞬移至祭壇邊緣再鎖定玩家發射射線
+      const awayX = root.position.x - playerPos.x;
+      const awayZ = root.position.z - playerPos.z;
+      const baseAngle =
+        Math.hypot(awayX, awayZ) > 0.2
+          ? Math.atan2(awayX, awayZ)
+          : Math.random() * Math.PI * 2;
+      const jitter = (Math.random() - 0.5) * 1.45;
+      const blinkAngle = baseAngle + jitter;
+      const blinkRadius = 11.2;
+      const oldX = root.position.x;
+      const oldZ = root.position.z;
+      spawnSparks(oldX, root.position.y + 1.4, oldZ, 0x7dd3fc, 16, 6.2, 0.36);
+
+      root.position.x = spawnX + Math.sin(blinkAngle) * blinkRadius;
+      root.position.z = spawnZ + Math.cos(blinkAngle) * blinkRadius;
+      resolveBossCollisions();
+      spawnShockwave(root.position.x, root.position.z, 0xa855f7, 2.8);
+      spawnSparks(root.position.x, root.position.y + 1.4, root.position.z, 0xe0f2fe, 18, 6.5, 0.38);
+      soundManager.playDodge();
+    }
 
     const dx = playerPos.x - root.position.x;
     const dz = playerPos.z - root.position.z;
@@ -2858,7 +3453,34 @@ export function createBoss(
 
     hideAllTelegraphs();
 
-    if (type === 'slam') {
+    if (type === 'star_ring') {
+      stateDuration = SAINTESS_STAR_CHARGE_TIME;
+      starRingTelegraphGroup.visible = true;
+      starRingTelegraphGroup.position.set(lockedOriginX, 0, lockedOriginZ);
+      starInnerFill.scale.set(0.01, 0.01, 1);
+      starOuterSweepWave.scale.set(SAINTESS_STAR_SAFE_OUTER, SAINTESS_STAR_SAFE_OUTER, 1);
+      starOuterFillMat.opacity = 0.2;
+      soundManager.playSaintessChant();
+    } else if (type === 'phantom_beam') {
+      stateDuration = SAINTESS_BEAM_CHARGE_TIME;
+      beamHitDealt = false;
+      beamOriginX = lockedOriginX;
+      beamOriginZ = lockedOriginZ;
+      beamEndX = beamOriginX + Math.sin(lockedYaw) * SAINTESS_BEAM_LENGTH;
+      beamEndZ = beamOriginZ + Math.cos(lockedYaw) * SAINTESS_BEAM_LENGTH;
+      beamTelegraphGroup.visible = true;
+      beamTelegraphGroup.position.set(lockedOriginX, 0, lockedOriginZ);
+      beamTelegraphGroup.rotation.y = lockedYaw;
+      beamFillRect.scale.set(1, 0.01, 1);
+      beamFillRect.position.z = 0.01;
+      soundManager.playSaintessChant();
+    } else if (type === 'eclipse_nova') {
+      stateDuration = SAINTESS_NOVA_CHARGE_TIME;
+      novaTelegraphGroup.visible = true;
+      novaTelegraphGroup.position.set(lockedOriginX, 0, lockedOriginZ);
+      novaTelegraphGroup.rotation.y = lockedYaw;
+      soundManager.playMagicCast();
+    } else if (type === 'slam') {
       stateDuration = SLAM_CHARGE_TIME;
       slamTelegraphGroup.visible = true;
       slamTelegraphGroup.position.set(lockedOriginX, 0, lockedOriginZ);
@@ -2903,6 +3525,14 @@ export function createBoss(
 
   function applyFlashWhite(): void {
     flashTimer = 0.11;
+    if (saintessParts) {
+      saintessParts.paleClothMat.emissive.setHex(0xffffff);
+      saintessParts.paleClothMat.emissiveIntensity = 1.65;
+      saintessParts.indigoVestmentMat.emissive.setHex(0xffffff);
+      saintessParts.indigoVestmentMat.emissiveIntensity = 1.6;
+      saintessParts.moonSilverMat.emissive.setHex(0xffffff);
+      saintessParts.moonSilverMat.emissiveIntensity = 1.9;
+    }
     if (wardenParts) {
       wardenParts.obsidianMat.emissive.setHex(0xffffff);
       wardenParts.obsidianMat.emissiveIntensity = 1.8;
@@ -2922,6 +3552,14 @@ export function createBoss(
   }
 
   function restoreMaterials(): void {
+    if (saintessParts) {
+      saintessParts.paleClothMat.emissive.setHex(0x000000);
+      saintessParts.paleClothMat.emissiveIntensity = 0;
+      saintessParts.indigoVestmentMat.emissive.setHex(0x110e2e);
+      saintessParts.indigoVestmentMat.emissiveIntensity = 0.22;
+      saintessParts.moonSilverMat.emissive.setHex(0x1e3a5f);
+      saintessParts.moonSilverMat.emissiveIntensity = 0.25;
+    }
     if (wardenParts) {
       wardenParts.obsidianMat.emissive.setHex(wardenParts.baseArmorEmissiveHex);
       wardenParts.obsidianMat.emissiveIntensity = wardenParts.baseArmorEmissiveIntensity;
@@ -2938,6 +3576,125 @@ export function createBoss(
       wolfParts.armorMat.emissive.setHex(0x000000);
       wolfParts.armorMat.emissiveIntensity = 0;
     }
+  }
+
+  function checkPhaseCrystalsHit(
+    playerPos: THREE.Vector3,
+    swordHitbox: SwordHitbox | readonly SwordHitbox[]
+  ): { inCrystalResonance: boolean; poiseBrokenFromShield: boolean } {
+    if (!isSaintess || !saintessShieldActive) {
+      return { inCrystalResonance: false, poiseBrokenFromShield: false };
+    }
+
+    const hitboxes: readonly SwordHitbox[] = Array.isArray(swordHitbox)
+      ? swordHitbox
+      : [swordHitbox];
+
+    let inCrystalResonance = false;
+    let aliveCount = 0;
+
+    for (let i = 0; i < phaseCrystals.length; i++) {
+      const pc = phaseCrystals[i];
+      if (!pc.alive) continue;
+      aliveCount += 1;
+
+      const playerDist = Math.hypot(playerPos.x - pc.x, playerPos.z - pc.z);
+      if (playerDist <= 4.1 && Math.abs(playerPos.y - pc.y) < 2.4) {
+        inCrystalResonance = true;
+      }
+
+      for (let h = 0; h < hitboxes.length; h++) {
+        const hb = hitboxes[h];
+        if (!hb.active) continue;
+
+        const dx = pc.x - hb.origin.x;
+        const dz = pc.z - hb.origin.z;
+        const dist = Math.hypot(dx, dz);
+        const bladeDist = distanceToSegmentXZ(
+          pc.x,
+          pc.z,
+          hb.bladeBase.x,
+          hb.bladeBase.z,
+          hb.bladeTip.x,
+          hb.bladeTip.z
+        );
+        const dot = dist > 0.01 ? (dx * hb.forward.x + dz * hb.forward.z) / dist : 1;
+        const hitByArc =
+          hb.reach > 0 && dist < hb.reach + 1.45 && (hb.isRadial ? true : dot > -0.35);
+        const hitByBlade = bladeDist < hb.radius + 1.45;
+        if (!hitByArc && !hitByBlade) continue;
+
+        const isResonanceStrike =
+          Boolean(hb.isResonanceWave) ||
+          Boolean(hb.isHeavyOrUlt) ||
+          Boolean(hb.isUlt) ||
+          Boolean(hb.isRadial) ||
+          playerDist <= 4.3 ||
+          dist <= 4.3;
+
+        if (isResonanceStrike) {
+          if (pc.hitAttackIds.has(hb.attackId)) continue;
+          pc.hitAttackIds.add(hb.attackId);
+          pc.alive = false;
+          pc.group.visible = false;
+          aliveCount -= 1;
+          hb.onHit?.(pc.x, pc.z);
+          spawnShockwave(pc.x, pc.z, 0x7dd3fc, 4.4);
+          spawnSparks(pc.x, pc.y + 1.2, pc.z, 0x38bdf8, 26, 8.5, 0.52);
+          soundManager.playShieldBreak();
+          pendingCameraShake = { duration: 0.2, intensity: 0.28 };
+          break;
+        } else if (!pc.promptedIds.has(hb.attackId)) {
+          pc.promptedIds.add(hb.attackId);
+          pc.flashTimer = 0.22;
+          soundManager.playHit();
+          if (saintessAlertCooldown <= 0) {
+            saintessAlertCooldown = 1.8;
+            pendingAlertMessage = {
+              text: '✨ 踏入晶石旁月光環或施放共鳴光波／重擊即可擊碎晶石！',
+              duration: 2100,
+            };
+          }
+        }
+      }
+    }
+
+    if (aliveCount === 1 && pendingCameraShake && !saintessShieldBrokenThisFrame) {
+      pendingAlertMessage = {
+        text: '💎 共鳴晶石碎裂 (1/2)！擊碎另一側晶石破除護盾！',
+        duration: 2400,
+      };
+    }
+
+    if (aliveCount <= 0 && saintessShieldActive) {
+      saintessShieldActive = false;
+      saintessShieldBrokenThisFrame = true;
+      if (saintessParts) {
+        saintessParts.shieldGroup.visible = false;
+      }
+      clearSaintessOrbs();
+      hideAllTelegraphs();
+      phaseState = 'staggered';
+      currentAttack = null;
+      poise = 0;
+      staggerTimer = SAINTESS_SHIELD_BREAK_DURATION;
+      const bx = root.position.x;
+      const bz = root.position.z;
+      const hitY = root.position.y + 2.35;
+      spawnBreakPopup(bx, hitY + 0.35, bz);
+      spawnShockwave(bx, bz, 0x7dd3fc, 6.2);
+      spawnShockwave(bx, bz, 0xfde047, 4.2);
+      spawnSparks(bx, root.position.y + 1.5, bz, 0xe0f2fe, 38, 10.5, 0.68);
+      soundManager.playShieldBreak();
+      pendingCameraShake = { duration: 0.34, intensity: 0.44 };
+      pendingAlertMessage = {
+        text: '💥 月蝕護盾破除！聖女進入 3.5 秒破防虛弱（暴擊與無雙傷害大幅提升）',
+        duration: 2800,
+      };
+      return { inCrystalResonance: false, poiseBrokenFromShield: true };
+    }
+
+    return { inCrystalResonance, poiseBrokenFromShield: false };
   }
 
   function checkBossSwordHit(
@@ -3000,7 +3757,7 @@ export function createBoss(
       const hitByArc =
         hb.reach > 0 && dist < hb.reach + 0.9 && (hb.isRadial ? true : dot > -0.25);
       const hitByBlade =
-        bladeDist < hb.radius + (isDirewolf ? 1.18 : isExecutioner ? 1.24 : 1.3);
+        bladeDist < hb.radius + (isDirewolf ? 1.18 : isExecutioner ? 1.24 : 1.12);
 
       if (!hitByArc && !hitByBlade) {
         continue;
@@ -3014,8 +3771,38 @@ export function createBoss(
       }
       hitAttackIds.add(hb.attackId);
       hb.onHit?.(bx, bz);
-      const dealtDamage =
-        phaseState === 'staggered' ? Math.round(hb.damage * 1.25) : hb.damage;
+
+      // 若蒼白聖女處於二階段無敵月蝕護盾期間，反彈攻擊並引導擊碎晶石
+      if (isSaintess && saintessShieldActive) {
+        spawnSparks(
+          bx - (dist > 0.01 ? (dx / dist) * 0.9 : 0),
+          root.position.y + 1.65,
+          bz - (dist > 0.01 ? (dz / dist) * 0.9 : 0),
+          0x7dd3fc,
+          10,
+          5.8,
+          0.28
+        );
+        soundManager.playHit();
+        if (saintessAlertCooldown <= 0) {
+          saintessAlertCooldown = 2.0;
+          pendingAlertMessage = {
+            text: '🛡️ 月蝕護盾無敵中！先擊碎祭壇兩側「小型共鳴晶石」！',
+            duration: 2200,
+          };
+        }
+        continue;
+      }
+
+      const staggerMult =
+        phaseState === 'staggered'
+          ? isSaintess
+            ? hb.isCrit || hb.isUlt
+              ? 1.85
+              : 1.45
+            : 1.25
+          : 1;
+      const dealtDamage = Math.round(hb.damage * staggerMult);
       hp = Math.max(0, hp - dealtDamage);
       didHitAny = true;
       if (hb.isHeavyOrUlt) {
@@ -3032,7 +3819,7 @@ export function createBoss(
       }
       applyFlashWhite();
 
-      const hitY = root.position.y + (isDirewolf ? 1.85 : isExecutioner ? 2.25 : 2.55);
+      const hitY = root.position.y + (isDirewolf ? 1.85 : isExecutioner ? 2.25 : 2.35);
       spawnDamagePopup(
         bx,
         hitY,
@@ -3041,7 +3828,11 @@ export function createBoss(
         hb.isCrit ? 'crit' : hb.isUlt ? 'ult' : 'normal'
       );
 
-      if (hp > 0 && phaseState !== 'staggered') {
+      if (hp > 0 && isSaintess && !saintessPhase2Triggered && hp <= BOSS_MAX_HP * SAINTESS_SHIELD_HP_RATIO) {
+        activateSaintessPhase2();
+      }
+
+      if (hp > 0 && phaseState !== 'staggered' && !(isSaintess && saintessShieldActive)) {
         const poiseDmg =
           (hb.poiseDamage ?? 18) * (hb.shieldBreakMult && hb.shieldBreakMult > 1 ? 1.2 : 1);
         poise = Math.max(0, poise - poiseDmg);
@@ -3049,7 +3840,7 @@ export function createBoss(
         if (poise <= 0) {
           phaseState = 'staggered';
           currentAttack = null;
-          staggerTimer = 2.2;
+          staggerTimer = isSaintess ? 2.6 : 2.2;
           hideAllTelegraphs();
           poiseBroken = true;
           soundManager.playGuardBreak();
@@ -3071,9 +3862,9 @@ export function createBoss(
       const sparkZ = bz - (dist > 0.01 ? (dz / dist) * 0.7 : 0);
       spawnSparks(
         sparkX,
-        root.position.y + (isDirewolf ? 1.35 : isExecutioner ? 1.6 : 1.85),
+        root.position.y + (isDirewolf ? 1.35 : isExecutioner ? 1.6 : 1.75),
         sparkZ,
-        isDirewolf ? 0x38bdf8 : isExecutioner ? 0xff2a3c : 0xfbbf24,
+        isDirewolf ? 0x38bdf8 : isExecutioner ? 0xff2a3c : 0xa5f3fc,
         16,
         6.8,
         0.36
@@ -3084,11 +3875,20 @@ export function createBoss(
         phaseState = 'dying';
         currentAttack = null;
         deathTimer = 1.15;
+        saintessShieldActive = false;
+        if (saintessParts) {
+          saintessParts.shieldGroup.visible = false;
+        }
+        for (let i = 0; i < phaseCrystals.length; i++) {
+          phaseCrystals[i].alive = false;
+          phaseCrystals[i].group.visible = false;
+        }
+        clearSaintessOrbs();
         hideAllTelegraphs();
-        const deathColor = isDirewolf ? 0x38bdf8 : isExecutioner ? 0xff2a3c : 0xf59e0b;
+        const deathColor = isDirewolf ? 0x38bdf8 : isExecutioner ? 0xff2a3c : 0xc084fc;
         spawnSparks(
           bx,
-          root.position.y + (isDirewolf ? 1.45 : isExecutioner ? 1.7 : 2.0),
+          root.position.y + (isDirewolf ? 1.45 : isExecutioner ? 1.7 : 1.9),
           bz,
           deathColor,
           38,
@@ -3098,7 +3898,7 @@ export function createBoss(
         spawnShockwave(
           bx,
           bz,
-          isDirewolf ? 0x7dd3fc : isExecutioner ? 0xff4d6d : 0xfbbf24,
+          isDirewolf ? 0x7dd3fc : isExecutioner ? 0xff4d6d : 0x7dd3fc,
           isDirewolf ? 5.6 : isExecutioner ? 6.4 : 7.2
         );
         spawnBossLootExplosion(bx, bz);
@@ -3912,8 +4712,384 @@ export function createBoss(
     return { playerDamaged, attackerPos };
   }
 
+  function updateSaintessBehavior(
+    dt: number,
+    playerPos: THREE.Vector3,
+    playerInvulnerable: boolean
+  ): { playerDamaged: number; attackerPos: THREE.Vector3 | null } {
+    if (!saintessParts) {
+      return { playerDamaged: 0, attackerPos: null };
+    }
+
+    const sp = saintessParts;
+    let playerDamaged = 0;
+    let attackerPos: THREE.Vector3 | null = null;
+
+    // 浮空聖女光環、符文碎片與法杖星核持續律動
+    sp.haloCrownGroup.rotation.z = Math.sin(elapsed * 1.4) * 0.08;
+    sp.staffStarCore.rotation.y += dt * 2.6;
+    sp.staffStarCore.rotation.x += dt * 1.4;
+    sp.runeShardRing.rotation.y += dt * (phaseState === 'telegraph' ? 2.4 : 0.95);
+    for (let i = 0; i < sp.runeShards.length; i++) {
+      sp.runeShards[i].position.y =
+        (i % 2 === 0 ? 0.16 : -0.14) + Math.sin(elapsed * 3.1 + i * 1.05) * 0.1;
+    }
+    const glowWave = Math.sin(elapsed * 3.2);
+    sp.runeGlowMat.emissiveIntensity = 2.45 + glowWave * 0.45;
+    sp.coreLight.intensity = 2.3 + glowWave * 0.35;
+
+    if (saintessShieldActive && sp.shieldGroup.visible) {
+      sp.shieldRingA.rotation.z += dt * 1.3;
+      sp.shieldRingB.rotation.x -= dt * 1.55;
+      sp.shieldShellMat.opacity = 0.22 + Math.sin(elapsed * 4.5) * 0.05;
+    }
+
+    // 二階段祭壇兩側共鳴晶石升起與脈動更新
+    for (let i = 0; i < phaseCrystals.length; i++) {
+      const pc = phaseCrystals[i];
+      if (!pc.alive) continue;
+      pc.riseProgress = Math.min(1, pc.riseProgress + dt * 2.0);
+      const bob = Math.sin(elapsed * 2.8 + i * 1.7) * 0.08;
+      pc.crystalMesh.position.y = THREE.MathUtils.lerp(-0.85, 0.45, pc.riseProgress) + bob;
+      pc.crystalMesh.rotation.y += dt * 1.1;
+      pc.ringMesh.rotation.z += dt * 1.8;
+      pc.groundRing.rotation.z -= dt * 0.6;
+      if (pc.flashTimer > 0) {
+        pc.flashTimer = Math.max(0, pc.flashTimer - dt);
+        pc.crystalMat.emissive.setHex(0xffffff);
+        pc.crystalMat.emissiveIntensity = 3.6;
+      } else {
+        pc.crystalMat.emissive.setHex(0x38bdf8);
+        pc.crystalMat.emissiveIntensity = 2.1 + Math.sin(elapsed * 4 + i) * 0.4;
+      }
+      pc.groundRingMat.opacity = 0.62 + Math.sin(elapsed * 3.5 + i) * 0.14;
+    }
+
+    // 更新追蹤光球彈幕
+    for (let i = 0; i < novaOrbs.length; i++) {
+      const orb = novaOrbs[i];
+      if (!orb.active) continue;
+      orb.life -= dt;
+      if (orb.life <= 0) {
+        orb.active = false;
+        orb.group.visible = false;
+        continue;
+      }
+
+      // 前 1.9 秒具備慢速追蹤轉向，之後直行方便閃避
+      if (orb.maxLife - orb.life < 1.9) {
+        const toPx = playerPos.x - orb.x;
+        const toPz = playerPos.z - orb.z;
+        const toLen = Math.hypot(toPx, toPz);
+        if (toLen > 0.1) {
+          const desiredX = toPx / toLen;
+          const desiredZ = toPz / toLen;
+          const turnBlend = Math.min(1, dt * 1.65);
+          const nx = orb.dirX + (desiredX - orb.dirX) * turnBlend;
+          const nz = orb.dirZ + (desiredZ - orb.dirZ) * turnBlend;
+          const nLen = Math.hypot(nx, nz) || 1;
+          orb.dirX = nx / nLen;
+          orb.dirZ = nz / nLen;
+        }
+      }
+
+      orb.x += orb.dirX * SAINTESS_NOVA_ORB_SPEED * dt;
+      orb.z += orb.dirZ * SAINTESS_NOVA_ORB_SPEED * dt;
+      const gY = sampleGroundY(orb.x, orb.z);
+      orb.y = gY + 1.05 + Math.sin(elapsed * 6 + i) * 0.12;
+      orb.group.position.set(orb.x, orb.y, orb.z);
+      orb.group.rotation.y += dt * 5.0;
+
+      const hitDist = Math.hypot(playerPos.x - orb.x, playerPos.z - orb.z);
+      if (hitDist <= 0.85 && Math.abs(playerPos.y + 0.8 - orb.y) < 1.35) {
+        orb.active = false;
+        orb.group.visible = false;
+        spawnSparks(orb.x, orb.y, orb.z, 0xa855f7, 12, 5.5, 0.3);
+        if (!playerInvulnerable) {
+          playerDamaged += SAINTESS_NOVA_DAMAGE;
+          attackerPos = new THREE.Vector3(orb.x, orb.y, orb.z);
+        }
+      }
+    }
+
+    if (phaseState === 'dying') {
+      deathTimer -= dt;
+      const ratio = Math.max(0, deathTimer / 1.15);
+      bodyRig.position.y = THREE.MathUtils.lerp(bodyRig.position.y, -0.35, 6 * dt);
+      sp.torsoPivot.rotation.x = (1 - ratio) * 0.55;
+      root.scale.setScalar(0.35 + ratio * 0.65);
+
+      if (deathTimer <= 0) {
+        phaseState = 'dead';
+        root.visible = false;
+      }
+      return { playerDamaged, attackerPos };
+    }
+
+    if (phaseState === 'dead') {
+      return { playerDamaged, attackerPos };
+    }
+
+    const dx = playerPos.x - root.position.x;
+    const dz = playerPos.z - root.position.z;
+    const dist = Math.hypot(dx, dz);
+    const hoverY = 0.55 + Math.sin(elapsed * 2.5) * 0.13;
+
+    // 短披風與開衩短衣擺微幅飄動
+    sp.capePivot.rotation.x = 0.08 + Math.sin(elapsed * 3.1) * 0.06;
+    for (let i = 0; i < sp.skirtFlaps.length; i++) {
+      sp.skirtFlaps[i].rotation.x = 0.2 + Math.sin(elapsed * 2.8 + i) * 0.05;
+    }
+
+    if (phaseState === 'idle_chase') {
+      attackCooldown = Math.max(0, attackCooldown - dt);
+      bodyRig.position.y = THREE.MathUtils.lerp(bodyRig.position.y, hoverY, 7 * dt);
+
+      if (dist > 0.05) {
+        const targetYaw = Math.atan2(dx, dz);
+        root.rotation.y = lerpAngle(root.rotation.y, targetYaw, 1 - Math.exp(-6.5 * dt));
+      }
+
+      // 高機動漂浮位移：保持中距離繞行拉扯，玩家太近時側滑拉開距離
+      const strafeDir = swingPatternIndex % 2 === 0 ? 1 : -1;
+      const perpX = dist > 0.05 ? -dz / dist : 1;
+      const perpZ = dist > 0.05 ? dx / dist : 0;
+      const fwdX = dist > 0.05 ? dx / dist : 0;
+      const fwdZ = dist > 0.05 ? dz / dist : 1;
+
+      if (dist < 4.5) {
+        root.position.x += (-fwdX * 3.2 + perpX * strafeDir * 3.6) * dt;
+        root.position.z += (-fwdZ * 3.2 + perpZ * strafeDir * 3.6) * dt;
+      } else if (dist > 9.5) {
+        root.position.x += (fwdX * 4.1 + perpX * strafeDir * 2.1) * dt;
+        root.position.z += (fwdZ * 4.1 + perpZ * strafeDir * 2.1) * dt;
+      } else {
+        root.position.x += perpX * strafeDir * 3.4 * dt;
+        root.position.z += perpZ * strafeDir * 3.4 * dt;
+      }
+
+      // 懸浮法師姿態
+      sp.torsoPivot.rotation.x = THREE.MathUtils.lerp(sp.torsoPivot.rotation.x, 0.06, 6 * dt);
+      sp.torsoPivot.rotation.y = THREE.MathUtils.lerp(sp.torsoPivot.rotation.y, 0, 6 * dt);
+      sp.legPivots[0].rotation.x = THREE.MathUtils.lerp(sp.legPivots[0].rotation.x, 0.16, 6 * dt);
+      sp.legPivots[1].rotation.x = THREE.MathUtils.lerp(sp.legPivots[1].rotation.x, -0.1, 6 * dt);
+      sp.armPivotR.rotation.set(
+        THREE.MathUtils.lerp(sp.armPivotR.rotation.x, -0.45, 6 * dt),
+        THREE.MathUtils.lerp(sp.armPivotR.rotation.y, 0, 6 * dt),
+        THREE.MathUtils.lerp(sp.armPivotR.rotation.z, -0.22, 6 * dt)
+      );
+      sp.armPivotL.rotation.set(
+        THREE.MathUtils.lerp(sp.armPivotL.rotation.x, -0.2, 6 * dt),
+        THREE.MathUtils.lerp(sp.armPivotL.rotation.y, 0, 6 * dt),
+        THREE.MathUtils.lerp(sp.armPivotL.rotation.z, 0.24, 6 * dt)
+      );
+
+      if (attackCooldown <= 0) {
+        const roll = swingPatternIndex % 3;
+        swingPatternIndex += 1;
+        const chosen: BossAttackType =
+          roll === 0 ? 'star_ring' : roll === 1 ? 'phantom_beam' : 'eclipse_nova';
+        beginAttackTelegraph(chosen, playerPos);
+      }
+    } else if (phaseState === 'telegraph') {
+      stateTimer += dt;
+      const progress = Math.min(1, stateTimer / Math.max(0.01, stateDuration));
+
+      if (currentAttack === 'star_ring') {
+        starInnerFill.scale.set(progress, progress, 1);
+        starOuterFillMat.opacity = 0.18 + progress * 0.36;
+        const waveR = THREE.MathUtils.lerp(
+          SAINTESS_STAR_SAFE_OUTER,
+          SAINTESS_STAR_OUTER_RADIUS,
+          progress
+        );
+        starOuterSweepWave.scale.set(waveR, waveR, 1);
+
+        // 高舉星月法杖蓄力上升
+        bodyRig.position.y = THREE.MathUtils.lerp(hoverY, 1.08, progress);
+        sp.torsoPivot.rotation.x = THREE.MathUtils.lerp(0.06, -0.22, progress);
+        sp.armPivotR.rotation.set(THREE.MathUtils.lerp(-0.45, -2.55, progress), 0, -0.18);
+        sp.armPivotL.rotation.set(THREE.MathUtils.lerp(-0.2, -1.65, progress), 0, 0.38);
+        sp.runeGlowMat.emissiveIntensity = 2.6 + progress * 3.8;
+
+        if (stateTimer >= stateDuration) {
+          hideAllTelegraphs();
+          phaseState = 'execute';
+          stateTimer = 0;
+          stateDuration = 0.34;
+          sp.torsoPivot.rotation.x = 0.18;
+          sp.armPivotR.rotation.set(-0.25, 0, -0.18);
+
+          spawnShockwave(lockedOriginX, lockedOriginZ, 0x7dd3fc, SAINTESS_STAR_INNER_RADIUS * 1.05);
+          spawnShockwave(lockedOriginX, lockedOriginZ, 0xf43f5e, SAINTESS_STAR_OUTER_RADIUS * 1.02);
+          spawnSparks(lockedOriginX, root.position.y + 0.45, lockedOriginZ, 0xa855f7, 36, 10.5, 0.56);
+          soundManager.playBossSlam();
+          pendingCameraShake = { duration: 0.28, intensity: 0.36 };
+
+          const distToCenter = Math.hypot(
+            playerPos.x - lockedOriginX,
+            playerPos.z - lockedOriginZ
+          );
+          const inInner = distToCenter <= SAINTESS_STAR_INNER_RADIUS;
+          const inOuter =
+            distToCenter >= SAINTESS_STAR_SAFE_OUTER &&
+            distToCenter <= SAINTESS_STAR_OUTER_RADIUS;
+          if (
+            !playerInvulnerable &&
+            (inInner || inOuter) &&
+            playerPos.y - root.position.y < 1.35
+          ) {
+            playerDamaged += SAINTESS_STAR_DAMAGE;
+            attackerPos = root.position.clone();
+            pendingKnockbackSpeed = 10.5;
+          }
+        }
+      } else if (currentAttack === 'phantom_beam') {
+        beamFillRect.scale.set(1, progress, 1);
+        beamFillRect.position.z = SAINTESS_BEAM_LENGTH * 0.5 * progress;
+
+        bodyRig.position.y = THREE.MathUtils.lerp(hoverY, 0.72, progress);
+        sp.armPivotR.rotation.set(-1.35, 0, -0.08);
+        sp.armPivotL.rotation.set(-1.15, 0.3, 0.18);
+        sp.runeGlowMat.emissiveIntensity = 2.8 + progress * 4.0;
+
+        if (stateTimer >= stateDuration) {
+          hideAllTelegraphs();
+          phaseState = 'execute';
+          stateTimer = 0;
+          stateDuration = SAINTESS_BEAM_DURATION;
+          beamHitDealt = false;
+
+          phantomBeamGroup.visible = true;
+          phantomBeamGroup.position.set(beamOriginX, root.position.y, beamOriginZ);
+          phantomBeamGroup.rotation.y = lockedYaw;
+          beamCoreMat.opacity = 0.96;
+          beamAuraMat.opacity = 0.62;
+          beamGroundMat.opacity = 0.68;
+
+          spawnShockwave(beamOriginX, beamOriginZ, 0x38bdf8, 3.2);
+          spawnSparks(beamOriginX, root.position.y + 1.25, beamOriginZ, 0xe0f2fe, 22, 9.2, 0.4);
+          soundManager.playSaintessBeam();
+          pendingCameraShake = { duration: 0.24, intensity: 0.32 };
+        }
+      } else if (currentAttack === 'eclipse_nova') {
+        bodyRig.position.y = THREE.MathUtils.lerp(hoverY, 0.82, progress);
+        sp.armPivotR.rotation.set(THREE.MathUtils.lerp(-0.45, -1.75, progress), 0, -0.32);
+        sp.armPivotL.rotation.set(THREE.MathUtils.lerp(-0.2, -1.45, progress), 0, 0.32);
+        sp.runeGlowMat.emissiveIntensity = 2.6 + progress * 3.2;
+
+        if (stateTimer >= stateDuration) {
+          hideAllTelegraphs();
+          phaseState = 'execute';
+          stateTimer = 0;
+          stateDuration = 0.28;
+
+          let orbIdx = 0;
+          for (let k = 0; k < SAINTESS_NOVA_ORB_COUNT; k++) {
+            while (orbIdx < novaOrbs.length && novaOrbs[orbIdx].active) {
+              orbIdx += 1;
+            }
+            if (orbIdx >= novaOrbs.length) break;
+            const orb = novaOrbs[orbIdx];
+            const offset =
+              ((k / (SAINTESS_NOVA_ORB_COUNT - 1)) - 0.5) * 1.12;
+            const yaw = lockedYaw + offset;
+            orb.active = true;
+            orb.group.visible = true;
+            orb.x = root.position.x + Math.sin(yaw) * 1.3;
+            orb.z = root.position.z + Math.cos(yaw) * 1.3;
+            orb.y = root.position.y + 1.15;
+            orb.dirX = Math.sin(yaw);
+            orb.dirZ = Math.cos(yaw);
+            orb.life = orb.maxLife;
+            orb.group.position.set(orb.x, orb.y, orb.z);
+          }
+
+          spawnSparks(root.position.x, root.position.y + 1.4, root.position.z, 0xc084fc, 18, 6.8, 0.36);
+          soundManager.playMagicCast();
+        }
+      }
+    } else if (phaseState === 'execute') {
+      stateTimer += dt;
+      if (currentAttack === 'phantom_beam') {
+        const remain = Math.max(0, 1 - stateTimer / Math.max(0.01, stateDuration));
+        beamCoreMat.opacity = 0.96 * remain;
+        beamAuraMat.opacity = 0.62 * remain;
+        beamGroundMat.opacity = 0.68 * remain;
+        const beamPulse = 0.85 + Math.sin(elapsed * 45) * 0.15;
+        beamCoreMesh.scale.set(beamPulse, 1, beamPulse);
+
+        if (!beamHitDealt && !playerInvulnerable && playerPos.y - root.position.y < 1.85) {
+          const beamDist = distanceToSegmentXZ(
+            playerPos.x,
+            playerPos.z,
+            beamOriginX,
+            beamOriginZ,
+            beamEndX,
+            beamEndZ
+          );
+          if (beamDist <= SAINTESS_BEAM_WIDTH * 0.5 + 0.35) {
+            beamHitDealt = true;
+            playerDamaged += SAINTESS_BEAM_DAMAGE;
+            attackerPos = new THREE.Vector3(beamOriginX, root.position.y, beamOriginZ);
+            pendingKnockbackSpeed = 12.0;
+          }
+        }
+      }
+
+      if (stateTimer >= stateDuration) {
+        phantomBeamGroup.visible = false;
+        phaseState = 'recover';
+        stateTimer = 0;
+        // 射線後給予清楚 1.15 秒收招硬直窗口供緋紅太刀突進連斬
+        stateDuration =
+          currentAttack === 'phantom_beam'
+            ? SAINTESS_BEAM_RECOVER_TIME
+            : currentAttack === 'star_ring'
+              ? 0.88
+              : 0.65;
+      }
+    } else if (phaseState === 'recover') {
+      stateTimer += dt;
+      // 射線收招期間聖女微降懸浮高度、法杖垂下展現可追擊硬直
+      const targetHover = currentAttack === 'phantom_beam' ? 0.24 : hoverY;
+      bodyRig.position.y = THREE.MathUtils.lerp(bodyRig.position.y, targetHover, 7 * dt);
+      sp.torsoPivot.rotation.x = THREE.MathUtils.lerp(
+        sp.torsoPivot.rotation.x,
+        currentAttack === 'phantom_beam' ? 0.24 : 0.06,
+        6 * dt
+      );
+      sp.armPivotR.rotation.x = THREE.MathUtils.lerp(sp.armPivotR.rotation.x, 0.18, 6 * dt);
+      sp.armPivotL.rotation.x = THREE.MathUtils.lerp(sp.armPivotL.rotation.x, 0.1, 6 * dt);
+
+      if (stateTimer >= stateDuration) {
+        phaseState = 'idle_chase';
+        currentAttack = null;
+        attackCooldown = saintessShieldActive ? 1.55 : 1.15;
+      }
+    } else if (phaseState === 'staggered') {
+      staggerTimer -= dt;
+      // 護盾破除／破防倒地：低落貼近地面方便近戰與太刀無雙輸出
+      bodyRig.position.y = THREE.MathUtils.lerp(bodyRig.position.y, -0.14, 10 * dt);
+      sp.torsoPivot.rotation.x = THREE.MathUtils.lerp(sp.torsoPivot.rotation.x, 0.44, 10 * dt);
+      sp.torsoPivot.rotation.y = Math.sin(elapsed * 20) * 0.05;
+      sp.armPivotR.rotation.x = THREE.MathUtils.lerp(sp.armPivotR.rotation.x, 0.35, 8 * dt);
+      sp.armPivotL.rotation.x = THREE.MathUtils.lerp(sp.armPivotL.rotation.x, 0.3, 8 * dt);
+      sp.runeGlowMat.emissiveIntensity = 0.65;
+      if (staggerTimer <= 0) {
+        poise = BOSS_MAX_POISE;
+        phaseState = 'idle_chase';
+        currentAttack = null;
+        attackCooldown = 1.05;
+      }
+    }
+
+    resolveBossCollisions();
+    return { playerDamaged, attackerPos };
+  }
+
   let bossActive = options.initiallyActive ?? true;
-  const bossCoreLightBaseIntensity = isExecutioner ? 1.9 : 2.6;
+  const bossCoreLightBaseIntensity = isExecutioner ? 1.9 : 2.4;
   const bossBackLightBaseIntensity = 2.3;
 
   function setActive(nextActive: boolean): void {
@@ -3922,24 +5098,44 @@ export function createBoss(
     bodyRig.visible = nextActive;
     telegraphRoot.visible = nextActive;
     if (!nextActive) {
-      clearExecutionTelegraph();
-      slamTelegraphGroup.visible = false;
-      cleaveTelegraphGroup.visible = false;
-      chargeTelegraphGroup.visible = false;
+      hideAllTelegraphs();
+      clearSaintessOrbs();
+      for (let i = 0; i < phaseCrystals.length; i++) {
+        phaseCrystals[i].group.visible = false;
+      }
+      if (saintessParts) {
+        saintessParts.coreLight.intensity = 0;
+        saintessParts.shieldGroup.visible = false;
+      }
       if (wardenParts) wardenParts.coreLight.intensity = 0;
       if (wolfParts) wolfParts.backLight.intensity = 0;
     } else {
+      if (saintessParts) {
+        saintessParts.coreLight.intensity = bossCoreLightBaseIntensity;
+        saintessParts.shieldGroup.visible = false;
+      }
       if (wardenParts) wardenParts.coreLight.intensity = bossCoreLightBaseIntensity;
       if (wolfParts) wolfParts.backLight.intensity = bossBackLightBaseIntensity;
       elapsed = 0;
       poise = BOSS_MAX_POISE;
       staggerTimer = 0;
       poiseRegenDelay = 0;
+      saintessPhase2Triggered = false;
+      saintessShieldActive = false;
+      saintessAlertCooldown = 0;
+      for (let i = 0; i < phaseCrystals.length; i++) {
+        phaseCrystals[i].alive = false;
+        phaseCrystals[i].group.visible = false;
+      }
+      clearSaintessOrbs();
       phaseState = 'idle_chase';
       currentAttack = null;
       stateTimer = 0;
-      attackCooldown = isDirewolf ? 1.15 : isExecutioner ? 1.25 : 1.4;
+      attackCooldown = isDirewolf ? 1.15 : isExecutioner ? 1.25 : 1.05;
       hitAttackIds.clear();
+      if (isSaintess) {
+        soundManager.playSaintessChant();
+      }
     }
   }
 
@@ -3971,13 +5167,17 @@ export function createBoss(
         poise,
         maxPoise: BOSS_MAX_POISE,
         staggered: phaseState === 'staggered',
+        shielded: saintessShieldActive,
         name: BOSS_NAME,
       };
     }
 
     elapsed += dt;
+    saintessAlertCooldown = Math.max(0, saintessAlertCooldown - dt);
+    saintessShieldBrokenThisFrame = false;
     pendingCameraShake = undefined;
     pendingKnockbackSpeed = undefined;
+    pendingAlertMessage = undefined;
 
     if (flashTimer > 0) {
       flashTimer -= dt;
@@ -3986,6 +5186,7 @@ export function createBoss(
       }
     }
 
+    const crystalRes = checkPhaseCrystalsHit(playerPos, swordHitbox);
     const hitRes = checkBossSwordHit(swordHitbox);
     if (phaseState !== 'staggered' && phaseState !== 'dying' && phaseState !== 'dead') {
       if (poiseRegenDelay > 0) {
@@ -3996,7 +5197,9 @@ export function createBoss(
     }
     const combatRes = isDirewolf
       ? updateDirewolfBehavior(dt, playerPos, playerInvulnerable)
-      : updateWardenBehavior(dt, playerPos, playerInvulnerable);
+      : isSaintess
+        ? updateSaintessBehavior(dt, playerPos, playerInvulnerable)
+        : updateWardenBehavior(dt, playerPos, playerInvulnerable);
 
     const collectedShards = updateVfxAndLoot(dt, playerPos);
 
@@ -4006,7 +5209,7 @@ export function createBoss(
       didCritHit: hitRes.didCritHit,
       didUltHit: hitRes.didUltHit,
       didUltFinaleHit: hitRes.didUltFinaleHit,
-      bossPoiseBroken: hitRes.poiseBroken,
+      bossPoiseBroken: hitRes.poiseBroken || crystalRes.poiseBrokenFromShield,
       bossKilled: hitRes.killed,
       playerDamaged: combatRes.playerDamaged,
       attackerPos: combatRes.attackerPos,
@@ -4018,6 +5221,10 @@ export function createBoss(
       poise,
       maxPoise: BOSS_MAX_POISE,
       staggered: phaseState === 'staggered',
+      shielded: saintessShieldActive,
+      shieldBroken: saintessShieldBrokenThisFrame,
+      inCrystalResonance: crystalRes.inCrystalResonance,
+      alertMessage: pendingAlertMessage,
       name: BOSS_NAME,
     };
   }
@@ -4025,9 +5232,44 @@ export function createBoss(
   function getImminentAttackOrigin(playerPos: THREE.Vector3): THREE.Vector3 | null {
     if (phaseState === 'dying' || phaseState === 'dead') return null;
 
+    if (isSaintess) {
+      for (let i = 0; i < novaOrbs.length; i++) {
+        const orb = novaOrbs[i];
+        if (!orb.active) continue;
+        if (Math.hypot(playerPos.x - orb.x, playerPos.z - orb.z) <= 3.6) {
+          return new THREE.Vector3(orb.x, orb.y, orb.z);
+        }
+      }
+    }
+
     const remaining = stateDuration - stateTimer;
-    if (phaseState === 'telegraph' && remaining <= 0.28) {
-      if (currentAttack === 'execution') {
+    if (phaseState === 'telegraph' && remaining <= 0.3) {
+      if (currentAttack === 'star_ring') {
+        const d = Math.hypot(playerPos.x - lockedOriginX, playerPos.z - lockedOriginZ);
+        if (
+          d <= SAINTESS_STAR_INNER_RADIUS + 0.8 ||
+          (d >= SAINTESS_STAR_SAFE_OUTER - 0.6 && d <= SAINTESS_STAR_OUTER_RADIUS + 0.8)
+        ) {
+          return root.position.clone();
+        }
+      } else if (currentAttack === 'phantom_beam') {
+        if (
+          distanceToSegmentXZ(
+            playerPos.x,
+            playerPos.z,
+            beamOriginX,
+            beamOriginZ,
+            beamEndX,
+            beamEndZ
+          ) <= SAINTESS_BEAM_WIDTH * 0.5 + 1.2
+        ) {
+          return new THREE.Vector3(beamOriginX, root.position.y, beamOriginZ);
+        }
+      } else if (currentAttack === 'eclipse_nova') {
+        if (Math.hypot(playerPos.x - root.position.x, playerPos.z - root.position.z) <= 6.5) {
+          return root.position.clone();
+        }
+      } else if (currentAttack === 'execution') {
         if (Math.hypot(playerPos.x - ultTargetX, playerPos.z - ultTargetZ) <= EXECUTIONER_ULT_RADIUS + 0.9) {
           return new THREE.Vector3(ultTargetX, ultTargetY, ultTargetZ);
         }
@@ -4048,6 +5290,19 @@ export function createBoss(
       if (Math.hypot(playerPos.x - root.position.x, playerPos.z - root.position.z) <= 4.4) {
         return root.position.clone();
       }
+    } else if (phaseState === 'execute' && currentAttack === 'phantom_beam') {
+      if (
+        distanceToSegmentXZ(
+          playerPos.x,
+          playerPos.z,
+          beamOriginX,
+          beamOriginZ,
+          beamEndX,
+          beamEndZ
+        ) <= SAINTESS_BEAM_WIDTH * 0.5 + 1.2
+      ) {
+        return new THREE.Vector3(beamOriginX, root.position.y, beamOriginZ);
+      }
     }
 
     return null;
@@ -4063,6 +5318,8 @@ export function createBoss(
     sparks.length = 0;
     shockwaves.length = 0;
     crystalEruptions.length = 0;
+    novaOrbs.length = 0;
+    phaseCrystals.length = 0;
 
     for (let i = 0; i < droppedShards.length; i++) {
       scene.remove(droppedShards[i].mesh);
@@ -4084,6 +5341,7 @@ export function createBoss(
     }
     disposableTextures.length = 0;
 
+    saintessParts?.coreLight.dispose();
     wardenParts?.coreLight.dispose();
     wolfParts?.backLight.dispose();
   }
@@ -4097,6 +5355,7 @@ export function createBoss(
       poise,
       maxPoise: BOSS_MAX_POISE,
       staggered: phaseState === 'staggered',
+      shielded: saintessShieldActive,
       name: BOSS_NAME,
       alive: phaseState !== 'dead' && phaseState !== 'dying',
       dying: phaseState === 'dying',
