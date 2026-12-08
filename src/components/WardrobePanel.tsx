@@ -14,8 +14,22 @@ import {
 } from '../game/skinConfigs';
 import { soundManager } from '../game/sound';
 import { WEAPON_CONFIGS, WEAPON_LIST, type WeaponId } from '../game/weapons';
+import {
+  COSMETIC_CATALOG_BY_CATEGORY,
+  COSMETIC_CATEGORY_LABELS,
+  COSMETIC_CATEGORY_ORDER,
+  COSMETIC_RARITY_LABELS,
+  type AnyCosmeticId,
+  type AnyCosmeticItem,
+  type CosmeticCategory,
+} from '../game/cosmeticCatalog';
 
-export type WardrobeTab = 'all' | 'skins' | 'cloaks' | 'weapons';
+export type WardrobeTab =
+  | 'all'
+  | 'skins'
+  | 'cloaks'
+  | 'weapons'
+  | CosmeticCategory;
 
 export interface WardrobePanelProps {
   /** 本地存檔資料（碎片數、已解鎖造型與披風、目前穿戴項目） */
@@ -28,6 +42,10 @@ export interface WardrobePanelProps {
   onUnlockOrEquipCloak?: (cloakId: CloakId) => void;
   /** 點擊解鎖或裝備指定武器 */
   onUnlockOrEquipWeapon: (weaponId: WeaponId) => void;
+  /** 點擊解鎖或穿戴豪華版多部位外觀（頭飾 / 背飾 / 毛色 / 刀光） */
+  onUnlockOrEquipCosmetic?: (cosmeticId: AnyCosmeticId) => void;
+  /** 卸下指定部位的自訂外觀（恢復造型／武器預設） */
+  onUnequipCosmetic?: (category: CosmeticCategory) => void;
 }
 
 function toHexColor(colorNum: number): string {
@@ -40,8 +58,10 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
   onUnlockOrEquipSkin,
   onUnlockOrEquipCloak,
   onUnlockOrEquipWeapon,
+  onUnlockOrEquipCosmetic,
+  onUnequipCosmetic,
 }) => {
-  const [wardrobeTab, setWardrobeTab] = React.useState<WardrobeTab>('all');
+  const [wardrobeTab, setWardrobeTab] = React.useState<WardrobeTab>('headgear');
   const equippedWeaponConfig =
     WEAPON_CONFIGS[saveData.equippedWeapon] ?? WEAPON_CONFIGS.greatsword;
   const equippedWeaponAccent = toHexColor(equippedWeaponConfig.themeColor);
@@ -71,7 +91,7 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
               🎭 騎士衣櫃
             </h2>
             <p className="text-[11px] text-slate-400 truncate">
-              造型 · 短肩披風 · 武器即時預覽
+              多部位混搭商城 · 即時 3D 試穿預覽
             </p>
           </div>
           <button
@@ -88,10 +108,14 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
         <div className="grid grid-cols-4 gap-1" role="tablist" aria-label="衣櫃分類切換">
           {(
             [
-              { id: 'all', label: '✨ 全部' },
+              { id: 'headgear', label: '👑 頭飾' },
+              { id: 'back', label: '🪽 背飾' },
+              { id: 'furColor', label: '🎨 毛色' },
+              { id: 'trailStyle', label: '✨ 刀光' },
               { id: 'skins', label: '🎭 造型' },
               { id: 'cloaks', label: '🧥 披風' },
               { id: 'weapons', label: '⚔️ 武器' },
+              { id: 'all', label: '📦 全部' },
             ] as const
           ).map((tab) => {
             const active = wardrobeTab === tab.id;
@@ -102,9 +126,9 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => handleTabChange(tab.id)}
-                className={`min-h-[30px] px-1.5 py-1 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer touch-manipulation whitespace-nowrap ${
+                className={`min-h-[28px] px-1 py-1 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer touch-manipulation whitespace-nowrap ${
                   active
-                    ? 'border-amber-300/70 bg-amber-500/20 text-amber-100'
+                    ? 'border-amber-300/75 bg-amber-500/22 text-amber-100 shadow-[0_0_10px_rgba(251,191,36,0.16)]'
                     : 'border-slate-700/70 bg-slate-900/70 text-slate-300 hover:border-slate-500'
                 }`}
               >
@@ -117,9 +141,161 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
 
       {/* 中間獨立垂直捲動內容區 */}
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-2.5 sm:p-3 flex flex-col gap-3">
+        {/* 豪華版多部位外觀搭配商城區（頭飾 / 背飾 / 毛色 / 刀光） */}
+        {COSMETIC_CATEGORY_ORDER.filter(
+          (cat) => wardrobeTab === 'all' || wardrobeTab === cat
+        ).map((category, idx) => {
+          const meta = COSMETIC_CATEGORY_LABELS[category];
+          const items = COSMETIC_CATALOG_BY_CATEGORY[category] as readonly AnyCosmeticItem[];
+          const currentEquippedId = saveData.equippedCosmetics[category];
+          const unlockedCount = items.filter(
+            (it) => it.price <= 0 || saveData.unlockedCosmetics.includes(it.id)
+          ).length;
+
+          return (
+            <section
+              key={category}
+              className={`${
+                wardrobeTab === 'all' && idx > 0 ? 'pt-3 border-t border-slate-400/15 ' : ''
+              }flex flex-col gap-2`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-xs sm:text-sm font-semibold tracking-wider text-slate-100 truncate">
+                    {meta.title}
+                  </h3>
+                  <p className="text-[10px] text-slate-400 truncate">{meta.emptyHint}</p>
+                </div>
+                <div className="shrink-0 flex items-center gap-1.5">
+                  {currentEquippedId !== null && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundManager.unlock();
+                        soundManager.playUiClick(0.94);
+                        onUnequipCosmetic?.(category);
+                      }}
+                      className="px-2 py-0.5 rounded-md border border-slate-500/50 bg-slate-800/80 text-[10px] font-semibold text-slate-200 hover:border-amber-300/60 hover:text-amber-100 active:scale-95 transition-all cursor-pointer whitespace-nowrap touch-manipulation"
+                    >
+                      恢復預設
+                    </button>
+                  )}
+                  <span className="text-[11px] text-slate-400 tabular-nums whitespace-nowrap">
+                    {unlockedCount}/{items.length}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                {items.map((item) => {
+                  const isUnlocked =
+                    item.price <= 0 || saveData.unlockedCosmetics.includes(item.id);
+                  const isEquipped = currentEquippedId === item.id;
+                  const canAfford = saveData.shards >= item.price;
+                  const rarityMeta = COSMETIC_RARITY_LABELS[item.rarity];
+
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        soundManager.unlock();
+                        if (isEquipped) {
+                          soundManager.playUiClick(0.95);
+                          onUnequipCosmetic?.(category);
+                          return;
+                        }
+                        if (!isUnlocked && !canAfford) {
+                          soundManager.playUiLocked();
+                          return;
+                        }
+                        onUnlockOrEquipCosmetic?.(item.id);
+                      }}
+                      style={
+                        isEquipped
+                          ? {
+                              borderColor: item.accentHex,
+                              boxShadow: `0 0 14px ${item.accentHex}30`,
+                            }
+                          : undefined
+                      }
+                      className={`p-2 rounded-xl border text-left transition-all duration-150 cursor-pointer touch-manipulation active:scale-[0.98] flex flex-col justify-between gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                        isEquipped
+                          ? 'bg-slate-900/90'
+                          : isUnlocked
+                            ? 'border-slate-500/25 bg-slate-900/55 hover:border-slate-400/60 hover:bg-slate-900/80'
+                            : canAfford
+                              ? 'border-sky-400/50 bg-slate-900/65 hover:border-sky-300/80 hover:bg-slate-900/85'
+                              : 'border-slate-700/60 bg-slate-900/40 opacity-80 hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className="inline-block w-2.5 h-2.5 rounded-sm shrink-0 border border-white/25"
+                            style={{
+                              backgroundColor: item.swatchHex,
+                              boxShadow: `0 0 8px ${item.accentHex}`,
+                            }}
+                            aria-hidden="true"
+                          />
+                          <span
+                            className={`text-[9px] px-1.5 py-0.2 rounded border font-semibold shrink-0 ${rarityMeta.badgeClass}`}
+                          >
+                            {rarityMeta.label}
+                          </span>
+                        </div>
+                        <div className="mt-1 text-xs font-semibold text-slate-100 leading-tight truncate">
+                          {item.name}
+                        </div>
+                        <p className="mt-0.5 text-[10px] text-slate-400 leading-snug line-clamp-2">
+                          {item.summary}
+                        </p>
+                      </div>
+
+                      <div className="pt-1 border-t border-slate-700/40 flex items-center justify-between gap-1">
+                        {isEquipped ? (
+                          <span
+                            className="w-full py-0.5 rounded-md border text-[10px] font-semibold flex items-center justify-center gap-1"
+                            style={{
+                              color: item.accentHex,
+                              borderColor: `${item.accentHex}75`,
+                              backgroundColor: `${item.accentHex}1f`,
+                            }}
+                          >
+                            <Check className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span>穿戴中 · 點擊卸下</span>
+                          </span>
+                        ) : isUnlocked ? (
+                          <span className="w-full py-0.5 rounded-md border border-slate-500/35 bg-slate-800/75 text-[10px] font-medium text-slate-200 text-center">
+                            點擊穿戴
+                          </span>
+                        ) : (
+                          <span
+                            className={`w-full py-0.5 rounded-md border text-[10px] font-semibold tabular-nums flex items-center justify-center gap-1 ${
+                              canAfford
+                                ? 'border-sky-400/70 bg-sky-500/20 text-sky-100'
+                                : 'border-slate-700/80 bg-slate-900/60 text-slate-400/85'
+                            }`}
+                          >
+                            <Lock className="w-2.5 h-2.5 shrink-0 opacity-70" aria-hidden="true" />
+                            <span>💎 {item.price}</span>
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })}
+
         {/* 造型切換卡片區 */}
         {(wardrobeTab === 'all' || wardrobeTab === 'skins') && (
-          <section className="flex flex-col gap-2">
+          <section
+            className={`${wardrobeTab === 'all' ? 'pt-3 border-t border-slate-400/15 ' : ''}flex flex-col gap-2`}
+          >
             <div className="flex items-baseline justify-between">
               <h3 className="text-xs sm:text-sm font-semibold tracking-wider text-slate-200">
                 騎士造型

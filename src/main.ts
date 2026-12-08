@@ -40,9 +40,10 @@ import {
   type WeaponType,
 } from './game/player';
 import { CLOAK_CONFIGS, SKIN_CONFIGS, resolveTrailColors } from './game/skinConfigs';
+import { resolveCustomTrailPalette } from './game/cosmeticCatalog';
 import type { SpiritCosmeticId, SpiritSkillId } from './game/forgeAndSpirits';
 import { WEAPON_CONFIGS } from './game/weapons';
-import { saveManager } from './game/saveData';
+import { saveManager, type AnyCosmeticId, type CosmeticCategory } from './game/saveData';
 import { soundManager } from './game/sound';
 import { createWorld, type WorldController } from './game/world';
 import {
@@ -811,10 +812,10 @@ function handleDodge(): void {
     combatSession.boss?.getImminentAttackOrigin(pos) ??
     combatSession.enemyManager?.getImminentAttackerPos(pos) ??
     null;
-  const { trailColor, accentColor } = resolveTrailColors(
-    saveData.equippedSkin,
-    saveData.equippedCloak
-  );
+  const customTrail = resolveCustomTrailPalette(saveData.equippedCosmetics.trailStyle);
+  const { trailColor, accentColor } = customTrail
+    ? { trailColor: customTrail.glideColor, accentColor: customTrail.accentColor }
+    : resolveTrailColors(saveData.equippedSkin, saveData.equippedCloak);
   if (threatPos && combatSession.player.triggerPerfectDodge(threatPos)) {
     combatState.bulletTimeTimer = 0.45;
     battleHud.setBulletTimeActive(true);
@@ -1056,6 +1057,30 @@ function renderCampfireMenu(): void {
             soundManager.playSwitchWeapon();
           }
           campfire?.setCloak(saveData.equippedCloak);
+        }
+        renderCampfireMenu();
+      },
+      onUnlockOrEquipCosmetic: (cosmeticId: AnyCosmeticId) => {
+        soundManager.unlock();
+        const result = saveManager.unlockAndEquipCosmetic(cosmeticId);
+        saveData = result.data;
+        if (result.success) {
+          if (result.unlockedNew) {
+            soundManager.playUnlockSkin();
+          } else {
+            soundManager.playSwitchWeapon();
+          }
+          campfire?.setCustomCosmetics(saveData.equippedCosmetics);
+        }
+        renderCampfireMenu();
+      },
+      onUnequipCosmetic: (category: CosmeticCategory) => {
+        soundManager.unlock();
+        const result = saveManager.unequipCosmeticSlot(category);
+        saveData = result.data;
+        if (result.success) {
+          soundManager.playSwitchWeapon();
+          campfire?.setCustomCosmetics(saveData.equippedCosmetics);
         }
         renderCampfireMenu();
       },
@@ -1384,6 +1409,7 @@ function enterCampfirePhase(): void {
   campfire = createCampfireScene({
     initialSkin: saveData.equippedSkin,
     initialCloak: saveData.equippedCloak,
+    initialCosmetics: saveData.equippedCosmetics,
     initialWeapon: selectedWeapon,
     initialMode: menuMode,
     aspect: window.innerWidth / window.innerHeight,
@@ -1426,6 +1452,7 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
   const player = createPlayer(combatScene);
   player.setSkin(saveData.equippedSkin);
   player.setCloak(saveData.equippedCloak);
+  player.setCustomCosmetics(saveData.equippedCosmetics);
 
   selectedWeapon = saveData.equippedWeapon;
   const equippedWeaponLevel = saveData.weaponLevels[selectedWeapon] || 0;

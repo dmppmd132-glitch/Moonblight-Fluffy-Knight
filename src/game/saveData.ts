@@ -20,6 +20,19 @@ import {
   type SpiritSkillId,
 } from './forgeAndSpirits';
 import { WEAPON_CONFIGS, type WeaponId } from './weapons';
+import {
+  COSMETIC_ITEM_MAP,
+  DEFAULT_EQUIPPED_COSMETICS,
+  DEFAULT_UNLOCKED_COSMETICS,
+  isValidAnyCosmeticId,
+  isValidBackCosmeticId,
+  isValidFurColorCosmeticId,
+  isValidHeadgearCosmeticId,
+  isValidTrailStyleCosmeticId,
+  type AnyCosmeticId,
+  type CosmeticCategory,
+  type EquippedCosmetics,
+} from './cosmeticCatalog';
 
 export {
   CLOAK_CONFIGS,
@@ -31,6 +44,9 @@ export {
   SPIRIT_COSMETIC_ORDER,
   SPIRIT_SKILL_CONFIGS,
   SPIRIT_SKILL_ORDER,
+  type AnyCosmeticId,
+  type CosmeticCategory,
+  type EquippedCosmetics,
   type SpiritCosmeticId,
   type SpiritSkillId,
 };
@@ -74,6 +90,10 @@ export interface SaveData {
   bossRushBestWave: number;
   /** 《月蝕無盡試煉》完成前 3 波的最快通關秒數（尚未通關 3 波時為 null） */
   bossRushBestTimeSec: number | null;
+  /** 豪華版多部位外觀商城：已解鎖配件／塗裝／刀光 ID 列表 */
+  unlockedCosmetics: AnyCosmeticId[];
+  /** 豪華版多部位外觀商城：各部位目前穿戴設定（null 代表跟隨造型／武器預設） */
+  equippedCosmetics: EquippedCosmetics;
 }
 
 export interface BattleProgressInput {
@@ -143,6 +163,8 @@ const DEFAULT_SAVE_DATA: SaveData = {
   equippedSpiritSkill: 'heal_aura',
   bossRushBestWave: 0,
   bossRushBestTimeSec: null,
+  unlockedCosmetics: [...DEFAULT_UNLOCKED_COSMETICS],
+  equippedCosmetics: { ...DEFAULT_EQUIPPED_COSMETICS },
 };
 
 const VALID_BOSS_TYPES: ReadonlySet<string> = new Set<BossType>([
@@ -244,6 +266,8 @@ function cloneSaveData(data: SaveData): SaveData {
     equippedSpiritSkill: data.equippedSpiritSkill,
     bossRushBestWave: data.bossRushBestWave,
     bossRushBestTimeSec: data.bossRushBestTimeSec,
+    unlockedCosmetics: [...data.unlockedCosmetics],
+    equippedCosmetics: { ...data.equippedCosmetics },
   };
 }
 
@@ -386,6 +410,42 @@ function normalizeSaveData(raw: unknown): SaveData {
       ? Math.round(record.bossRushBestTimeSec * 100) / 100
       : null;
 
+  const unlockedCosmeticSet = new Set<AnyCosmeticId>(DEFAULT_UNLOCKED_COSMETICS);
+  if (Array.isArray(record.unlockedCosmetics)) {
+    for (const item of record.unlockedCosmetics) {
+      if (isValidAnyCosmeticId(item)) {
+        unlockedCosmeticSet.add(item);
+      }
+    }
+  }
+  const unlockedCosmetics = Array.from(unlockedCosmeticSet);
+
+  const rawEquipped =
+    record.equippedCosmetics && typeof record.equippedCosmetics === 'object'
+      ? (record.equippedCosmetics as Partial<Record<CosmeticCategory, unknown>>)
+      : {};
+  const equippedCosmetics: EquippedCosmetics = {
+    headgear:
+      isValidHeadgearCosmeticId(rawEquipped.headgear) &&
+      unlockedCosmeticSet.has(rawEquipped.headgear)
+        ? rawEquipped.headgear
+        : null,
+    back:
+      isValidBackCosmeticId(rawEquipped.back) && unlockedCosmeticSet.has(rawEquipped.back)
+        ? rawEquipped.back
+        : null,
+    furColor:
+      isValidFurColorCosmeticId(rawEquipped.furColor) &&
+      unlockedCosmeticSet.has(rawEquipped.furColor)
+        ? rawEquipped.furColor
+        : null,
+    trailStyle:
+      isValidTrailStyleCosmeticId(rawEquipped.trailStyle) &&
+      unlockedCosmeticSet.has(rawEquipped.trailStyle)
+        ? rawEquipped.trailStyle
+        : null,
+  };
+
   return {
     shards,
     unlockedSkins,
@@ -406,6 +466,8 @@ function normalizeSaveData(raw: unknown): SaveData {
     equippedSpiritSkill,
     bossRushBestWave,
     bossRushBestTimeSec,
+    unlockedCosmetics,
+    equippedCosmetics,
   };
 }
 
@@ -825,6 +887,69 @@ class SaveManager {
     const updated: SaveData = {
       ...current,
       equippedSpiritSkill: skillId,
+    };
+    this.persist(updated);
+    return { success: true, data: cloneSaveData(updated) };
+  }
+
+  public unlockAndEquipCosmetic(
+    cosmeticId: AnyCosmeticId
+  ): { success: boolean; data: SaveData; unlockedNew: boolean } {
+    if (!isValidAnyCosmeticId(cosmeticId)) {
+      return { success: false, data: this.load(), unlockedNew: false };
+    }
+
+    const item = COSMETIC_ITEM_MAP[cosmeticId];
+    const current = this.load();
+    const alreadyUnlocked =
+      current.unlockedCosmetics.includes(cosmeticId) || item.price <= 0;
+
+    if (alreadyUnlocked) {
+      const unlockedCosmetics = current.unlockedCosmetics.includes(cosmeticId)
+        ? current.unlockedCosmetics
+        : [...current.unlockedCosmetics, cosmeticId];
+      const updated: SaveData = {
+        ...current,
+        unlockedCosmetics,
+        equippedCosmetics: {
+          ...current.equippedCosmetics,
+          [item.category]: cosmeticId,
+        },
+      };
+      this.persist(updated);
+      return { success: true, data: cloneSaveData(updated), unlockedNew: false };
+    }
+
+    if (current.shards < item.price) {
+      return { success: false, data: cloneSaveData(current), unlockedNew: false };
+    }
+
+    const updated: SaveData = {
+      ...current,
+      shards: current.shards - item.price,
+      unlockedCosmetics: [...current.unlockedCosmetics, cosmeticId],
+      equippedCosmetics: {
+        ...current.equippedCosmetics,
+        [item.category]: cosmeticId,
+      },
+    };
+    this.persist(updated);
+    return { success: true, data: cloneSaveData(updated), unlockedNew: true };
+  }
+
+  public unequipCosmeticSlot(
+    category: CosmeticCategory
+  ): { success: boolean; data: SaveData } {
+    const current = this.load();
+    if (current.equippedCosmetics[category] === null) {
+      return { success: true, data: cloneSaveData(current) };
+    }
+    const updated: SaveData = {
+      ...current,
+      equippedCosmetics: {
+        ...current.equippedCosmetics,
+        [category]: null,
+      },
     };
     this.persist(updated);
     return { success: true, data: cloneSaveData(updated) };

@@ -516,6 +516,11 @@ export interface PlayerEffectsUpdateContext {
 
 export interface PlayerEffectsManager {
   setTrailColors: (trailColor: number, accentColor: number) => void;
+  setCustomSlashStyle: (
+    primaryColor: number | null,
+    coreColor: number | null,
+    iridescent?: boolean
+  ) => void;
   resetGlideTrailTimer: () => void;
   spawnGlideTrail: (
     dt: number,
@@ -564,6 +569,11 @@ export function createPlayerEffects(
 ): PlayerEffectsManager {
   let currentTrailColor = 0x38bdf8;
   let currentAccentColor = 0x7dd3fc;
+  let customSlashPrimary: number | null = null;
+  let customSlashCore: number | null = null;
+  let customSlashIridescent = false;
+  let customEffectElapsed = 0;
+  const _iridColor = new THREE.Color();
   let glideTrailTimer = 0;
   let lastGroundY = 0;
 
@@ -689,6 +699,22 @@ export function createPlayerEffects(
     }),
     crimsonWaveCore: new THREE.MeshBasicMaterial({
       color: 0xffe4e6,
+      transparent: true,
+      opacity: 0.98,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+    customWaveOuter: new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+    customWaveCore: new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
       transparent: true,
       opacity: 0.98,
       side: THREE.DoubleSide,
@@ -981,6 +1007,22 @@ export function createPlayerEffects(
     sharedMats.glideRibbonAccent.color.setHex(accentColor);
   }
 
+  function setCustomSlashStyle(
+    primaryColor: number | null,
+    coreColor: number | null,
+    iridescent = false
+  ): void {
+    customSlashPrimary = primaryColor;
+    customSlashCore = coreColor;
+    customSlashIridescent = primaryColor !== null && iridescent;
+    if (primaryColor !== null) {
+      sharedMats.customWaveOuter.color.setHex(primaryColor);
+    }
+    if (coreColor !== null) {
+      sharedMats.customWaveCore.color.setHex(coreColor);
+    }
+  }
+
   function resetGlideTrailTimer(): void {
     glideTrailTimer = 0;
   }
@@ -1212,6 +1254,10 @@ export function createPlayerEffects(
   }
 
   function spawnWeaponSlash(spec: WeaponSlashEffectSpec): void {
+    const hasCustomSlash = customSlashPrimary !== null;
+    const customPrimary = customSlashPrimary ?? 0x38bdf8;
+    const customAccent = customSlashCore ?? 0xe0f2fe;
+
     if (spec.kind === 'katana_flash') {
       spawnKatanaFlashLine(
         spec.x,
@@ -1222,7 +1268,7 @@ export function createPlayerEffects(
         spec.pitch,
         spec.roll,
         spec.maxLife,
-        spec.colorHex
+        hasCustomSlash ? customPrimary : spec.colorHex
       );
       return;
     }
@@ -1230,7 +1276,7 @@ export function createPlayerEffects(
       spawnImpactRing(
         spec.x,
         spec.z,
-        spec.colorHex,
+        hasCustomSlash ? customPrimary : spec.colorHex,
         spec.startScale,
         spec.endScale,
         spec.life,
@@ -1239,12 +1285,19 @@ export function createPlayerEffects(
       return;
     }
     if (spec.kind === 'afterimage') {
-      spawnAfterimage(spec.x, spec.y, spec.z, spec.yaw, spec.colorHex);
+      spawnAfterimage(
+        spec.x,
+        spec.y,
+        spec.z,
+        spec.yaw,
+        hasCustomSlash ? customPrimary : spec.colorHex
+      );
       return;
     }
 
     if (spec.kind === 'c1_guard_break') {
-      const color = spec.colorHex ?? 0x38bdf8;
+      const color = hasCustomSlash ? customPrimary : (spec.colorHex ?? 0x38bdf8);
+      const secondary = hasCustomSlash ? customAccent : 0xfacc15;
       const fwdX = Math.sin(spec.yaw);
       const fwdZ = Math.cos(spec.yaw);
       const fx = spec.x + fwdX * 1.45;
@@ -1258,16 +1311,17 @@ export function createPlayerEffects(
         0.04,
         0.16,
         0.26,
-        0xfacc15
+        secondary
       );
       spawnImpactRing(fx, fz, color, 0.38, 2.75, 0.24, spec.groundY + 0.065);
-      spawnImpactRing(fx, fz, 0xfacc15, 0.28, 2.15, 0.2, spec.groundY + 0.085);
-      spawnBurstParticles(fx, spec.y + 0.9, fz, 0xfde047, 12, 7.6, 0.28);
+      spawnImpactRing(fx, fz, secondary, 0.28, 2.15, 0.2, spec.groundY + 0.085);
+      spawnBurstParticles(fx, spec.y + 0.9, fz, secondary, 12, 7.6, 0.28);
       return;
     }
 
     if (spec.kind === 'c2_rising_dragon') {
-      const color = spec.colorHex ?? 0x38bdf8;
+      const color = hasCustomSlash ? customPrimary : (spec.colorHex ?? 0x38bdf8);
+      const secondary = hasCustomSlash ? customAccent : 0xfde047;
       const fwdX = Math.sin(spec.yaw);
       const fwdZ = Math.cos(spec.yaw);
       const cx = spec.x + fwdX * 1.05;
@@ -1279,7 +1333,7 @@ export function createPlayerEffects(
         slot.maxLife = 0.28;
         slot.startScale = 0.92 + k * 0.16;
         slot.endScale = 1.95 + k * 0.24;
-        slot.mesh.material.color.setHex(k === 0 ? color : 0xfde047);
+        slot.mesh.material.color.setHex(k === 0 ? color : secondary);
         slot.mesh.material.opacity = 0.92;
         slot.mesh.position.set(cx, spec.y + 0.72 + k * 0.55, cz);
         slot.mesh.rotation.set(
@@ -1292,12 +1346,13 @@ export function createPlayerEffects(
       }
       spawnImpactRing(cx, cz, color, 0.42, 2.85, 0.26, spec.groundY + 0.06);
       spawnBurstParticles(cx, spec.y + 0.85, cz, color, 10, 6.2, 0.34);
-      spawnBurstParticles(cx, spec.y + 1.35, cz, 0xfef08a, 8, 7.4, 0.38);
+      spawnBurstParticles(cx, spec.y + 1.35, cz, secondary, 8, 7.4, 0.38);
       return;
     }
 
     if (spec.kind === 'c3_whirlwind_break') {
-      const color = spec.colorHex ?? 0x38bdf8;
+      const color = hasCustomSlash ? customPrimary : (spec.colorHex ?? 0x38bdf8);
+      const secondary = hasCustomSlash ? customAccent : 0xfacc15;
       const r = spec.radius ?? 3.4;
       for (let k = 0; k < 3; k++) {
         const slot = acquireSlashArcSlot();
@@ -1306,7 +1361,7 @@ export function createPlayerEffects(
         slot.maxLife = 0.26;
         slot.startScale = 0.95;
         slot.endScale = Math.max(1.8, r * 0.62);
-        slot.mesh.material.color.setHex(k === 2 ? 0xfacc15 : color);
+        slot.mesh.material.color.setHex(k === 2 ? secondary : color);
         slot.mesh.material.opacity = 0.9;
         slot.mesh.position.set(spec.x, spec.y + 0.78 + k * 0.14, spec.z);
         slot.mesh.rotation.set(
@@ -1318,16 +1373,17 @@ export function createPlayerEffects(
         slot.mesh.visible = true;
       }
       spawnImpactRing(spec.x, spec.z, color, 0.55, r * 1.05, 0.3, spec.groundY + 0.07);
-      spawnImpactRing(spec.x, spec.z, 0xfacc15, 0.35, r * 0.85, 0.25, spec.groundY + 0.09);
-      spawnBurstParticles(spec.x, spec.y + 0.95, spec.z, 0xfacc15, 16, 8.0, 0.34);
+      spawnImpactRing(spec.x, spec.z, secondary, 0.35, r * 0.85, 0.25, spec.groundY + 0.09);
+      spawnBurstParticles(spec.x, spec.y + 0.95, spec.z, secondary, 16, 8.0, 0.34);
       return;
     }
 
     if (spec.kind === 'vortex_pull') {
-      const color = spec.colorHex ?? 0xf43f5e;
+      const color = hasCustomSlash ? customPrimary : (spec.colorHex ?? 0xf43f5e);
+      const secondary = hasCustomSlash ? customAccent : 0xfda4af;
       const r = spec.radius ?? 4.2;
       spawnImpactRing(spec.x, spec.z, color, r, 0.45, 0.3, spec.groundY + 0.065);
-      spawnImpactRing(spec.x, spec.z, 0xfda4af, r * 0.72, 0.3, 0.24, spec.groundY + 0.085);
+      spawnImpactRing(spec.x, spec.z, secondary, r * 0.72, 0.3, 0.24, spec.groundY + 0.085);
       for (let k = 0; k < 2; k++) {
         const slot = acquireSlashArcSlot();
         slot.active = true;
@@ -1335,7 +1391,7 @@ export function createPlayerEffects(
         slot.maxLife = 0.26;
         slot.startScale = 1.65;
         slot.endScale = 0.65;
-        slot.mesh.material.color.setHex(k === 0 ? color : 0xfda4af);
+        slot.mesh.material.color.setHex(k === 0 ? color : secondary);
         slot.mesh.material.opacity = 0.88;
         slot.mesh.position.set(spec.x, spec.y + 0.65 + k * 0.22, spec.z);
         slot.mesh.rotation.set(Math.PI * 0.48, k * Math.PI, k === 0 ? 0.16 : -0.16);
@@ -1347,16 +1403,18 @@ export function createPlayerEffects(
     }
 
     if (spec.kind === 'arcane_sigil') {
-      const color = spec.colorHex ?? 0xa855f7;
+      const color = hasCustomSlash ? customPrimary : (spec.colorHex ?? 0xa855f7);
+      const secondary = hasCustomSlash ? customAccent : 0xe9d5ff;
       const r = spec.radius ?? 2.8;
       spawnImpactRing(spec.x, spec.z, color, 0.45, r, 0.34, spec.groundY + 0.07);
-      spawnImpactRing(spec.x, spec.z, 0xe9d5ff, r * 0.72, r * 1.12, 0.28, spec.groundY + 0.09);
-      spawnBurstParticles(spec.x, spec.y + 0.9, spec.z, 0xd8b4fe, 14, 6.2, 0.36);
+      spawnImpactRing(spec.x, spec.z, secondary, r * 0.72, r * 1.12, 0.28, spec.groundY + 0.09);
+      spawnBurstParticles(spec.x, spec.y + 0.9, spec.z, secondary, 14, 6.2, 0.36);
       return;
     }
 
     // c4_radial_blast
-    const color = spec.colorHex ?? 0x38bdf8;
+    const color = hasCustomSlash ? customPrimary : (spec.colorHex ?? 0x38bdf8);
+    const secondary = hasCustomSlash ? customAccent : 0xe0f2fe;
     const r = spec.radius ?? 4.3;
     for (let k = 0; k < 2; k++) {
       const slot = acquireSlashArcSlot();
@@ -1365,7 +1423,7 @@ export function createPlayerEffects(
       slot.maxLife = 0.3;
       slot.startScale = 1.1;
       slot.endScale = Math.max(2.35, r * 0.68);
-      slot.mesh.material.color.setHex(k === 0 ? color : 0xe0f2fe);
+      slot.mesh.material.color.setHex(k === 0 ? color : secondary);
       slot.mesh.material.opacity = 0.94;
       slot.mesh.position.set(spec.x, spec.y + 0.82 + k * 0.12, spec.z);
       slot.mesh.rotation.set(Math.PI * 0.5, k * Math.PI, k === 0 ? 0.08 : -0.08);
@@ -1373,7 +1431,7 @@ export function createPlayerEffects(
       slot.mesh.visible = true;
     }
     spawnImpactRing(spec.x, spec.z, color, 0.7, r * 1.12, 0.34, spec.groundY + 0.065);
-    spawnImpactRing(spec.x, spec.z, 0xfef08a, 0.45, r * 0.88, 0.28, spec.groundY + 0.088);
+    spawnImpactRing(spec.x, spec.z, secondary, 0.45, r * 0.88, 0.28, spec.groundY + 0.088);
     spawnBurstParticles(spec.x, spec.y + 0.9, spec.z, color, 20, 9.2, 0.38);
   }
 
@@ -1559,26 +1617,31 @@ export function createPlayerEffects(
 
     // crescent_wave | twin_wave
     const isTwinWave = spec.kind === 'twin_wave';
+    const useCustomWave = customSlashPrimary !== null;
     const isCrimsonWave = spec.colorHex === 0xe11d48 || spec.colorHex === 0xf43f5e;
     const group = new THREE.Group();
     const outerMesh = new THREE.Mesh(
       sharedGeos.crescentWave,
-      isCrimsonWave
-        ? sharedMats.crimsonWaveOuter
-        : isTwinWave
-          ? sharedMats.twinWaveOuter
-          : sharedMats.crescentOuter
+      useCustomWave
+        ? sharedMats.customWaveOuter
+        : isCrimsonWave
+          ? sharedMats.crimsonWaveOuter
+          : isTwinWave
+            ? sharedMats.twinWaveOuter
+            : sharedMats.crescentOuter
     );
     outerMesh.rotation.x = Math.PI * 0.5;
     group.add(outerMesh);
 
     const coreMesh = new THREE.Mesh(
       sharedGeos.crescentCore,
-      isCrimsonWave
-        ? sharedMats.crimsonWaveCore
-        : isTwinWave
-          ? sharedMats.twinWaveCore
-          : sharedMats.crescentCore
+      useCustomWave
+        ? sharedMats.customWaveCore
+        : isCrimsonWave
+          ? sharedMats.crimsonWaveCore
+          : isTwinWave
+            ? sharedMats.twinWaveCore
+            : sharedMats.crescentCore
     );
     coreMesh.rotation.x = Math.PI * 0.5;
     coreMesh.scale.setScalar(1.02);
@@ -1604,7 +1667,9 @@ export function createPlayerEffects(
     const rightX = spec.dirZ;
     const rightZ = -spec.dirX;
     const halfW = 1.4 * baseScale;
-    const trailColor = spec.colorHex ?? (isTwinWave ? 0x2dd4bf : 0x38bdf8);
+    const trailColor = useCustomWave
+      ? (customSlashPrimary ?? 0x38bdf8)
+      : (spec.colorHex ?? (isTwinWave ? 0x2dd4bf : 0x38bdf8));
     const basePoise = spec.poiseDamage ?? (isTwinWave ? 20 : 48);
     const resPoiseMult = isResonanceWave ? mods.spiritPoiseBreakMult : 1.0;
     const wavePoiseMult = poiseBonusMult * resPoiseMult;
@@ -2675,6 +2740,18 @@ export function createPlayerEffects(
   // =========================================================================
   function update(dt: number, groundY: number, ctx?: PlayerEffectsUpdateContext): void {
     lastGroundY = groundY;
+    customEffectElapsed += dt;
+    if (customSlashIridescent) {
+      const h = (customEffectElapsed * 0.42) % 1;
+      _iridColor.setHSL(h, 0.88, 0.62);
+      sharedMats.customWaveOuter.color.copy(_iridColor);
+      sharedMats.glideRibbonOuter.color.copy(_iridColor);
+      customSlashPrimary = _iridColor.getHex();
+      currentTrailColor = customSlashPrimary;
+      _iridColor.setHSL((h + 0.18) % 1, 0.92, 0.74);
+      sharedMats.glideRibbonAccent.color.copy(_iridColor);
+      currentAccentColor = _iridColor.getHex();
+    }
     const targets = ctx?.targets;
     const hasLockedTarget = Boolean(ctx?.hasLockedTarget && ctx?.lockedTarget);
     const lockedTarget = ctx?.lockedTarget ?? null;
@@ -3585,6 +3662,7 @@ export function createPlayerEffects(
 
   return {
     setTrailColors,
+    setCustomSlashStyle,
     resetGlideTrailTimer,
     spawnGlideTrail,
     updateFloatingOrbs,

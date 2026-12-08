@@ -19,7 +19,7 @@ import {
 } from '../game/bossRush';
 import { MAP_LIST, type MapId } from '../game/maps';
 import type { SpiritCosmeticId, SpiritSkillId } from '../game/forgeAndSpirits';
-import type { SaveData } from '../game/saveData';
+import type { AnyCosmeticId, CosmeticCategory, SaveData } from '../game/saveData';
 import type { CampfireCameraMode } from '../game/campfireScene';
 import type { WeaponType } from '../game/rabbitModel';
 import type { CloakId, SkinId } from '../game/skinConfigs';
@@ -52,6 +52,10 @@ export interface CampfireMenuProps {
   onUnlockOrEquipCloak?: (cloakId: CloakId) => void;
   /** 點擊解鎖或裝備指定武器 */
   onUnlockOrEquipWeapon: (weaponId: WeaponId) => void;
+  /** 點擊解鎖或穿戴豪華版多部位外觀（頭飾 / 背飾 / 毛色 / 刀光） */
+  onUnlockOrEquipCosmetic?: (cosmeticId: AnyCosmeticId) => void;
+  /** 卸下指定部位的自訂外觀（恢復造型／武器預設） */
+  onUnequipCosmetic?: (category: CosmeticCategory) => void;
   /** 點擊解鎖指定關卡 */
   onUnlockMap?: (mapId: MapId) => void;
   /** 點擊強化生命上限祝福 */
@@ -83,6 +87,8 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
   onUnlockOrEquipSkin,
   onUnlockOrEquipCloak,
   onUnlockOrEquipWeapon,
+  onUnlockOrEquipCosmetic,
+  onUnequipCosmetic,
   onUnlockMap,
   onUpgradeMaxHp,
   onUpgradeWeapon,
@@ -204,6 +210,8 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
           onUnlockOrEquipSkin={onUnlockOrEquipSkin}
           onUnlockOrEquipCloak={onUnlockOrEquipCloak}
           onUnlockOrEquipWeapon={onUnlockOrEquipWeapon}
+          onUnlockOrEquipCosmetic={onUnlockOrEquipCosmetic}
+          onUnequipCosmetic={onUnequipCosmetic}
         />
       )}
 

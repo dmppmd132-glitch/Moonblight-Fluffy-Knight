@@ -15,11 +15,16 @@ import {
   type WeaponAwakeningEffect,
 } from './forgeAndSpirits';
 import { resolveTrailColors, type CloakId } from './skinConfigs';
+import {
+  DEFAULT_EQUIPPED_COSMETICS,
+  resolveCustomTrailPalette,
+  type EquippedCosmetics,
+} from './cosmeticCatalog';
 import { createPlayerEffects, type BeamZoneHandle } from './playerEffects';
 import { soundManager } from './sound';
 import { createSpiritCompanions } from './spirits';
 
-export type { CloakId, SkinId, WeaponType, WeaponId };
+export type { CloakId, EquippedCosmetics, SkinId, WeaponType, WeaponId };
 
 export interface MoveInput {
   /** 水平輸入 (-1 = 左, +1 = 右) */
@@ -123,6 +128,8 @@ export interface PlayerController {
   setSkin: (skinId: SkinId) => void;
   /** 即時切換短版肩披風款式與對應尾跡色系 */
   setCloak: (cloakId: CloakId) => void;
+  /** 套用豪華版多部位外觀搭配（頭飾／背飾／毛色／刀光風格）並同步至戰鬥特效 */
+  setCustomCosmetics: (loadout: EquippedCosmetics) => void;
   /** 套用月光鍛造台強化後的最大生命值（並補滿當前生命）、武器傷害倍率與覺醒等級 */
   applyUpgrades: (upgradedMaxHp: number, damageMultiplier: number, weaponLevel?: number) => void;
   /** 設定《凱娜》隨行星靈的外觀頭飾／光暈與輔助技能（二選一） */
@@ -401,6 +408,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     setWeaponVisual,
     applySkin,
     applyCloak,
+    applyCustomCosmetics,
     updateVisuals,
     dispose: disposeRabbitModel,
   } = buildRabbitModel(scene);
@@ -605,10 +613,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     // 浮空遺蹟晶塔共鳴增益剩餘時間（提升全武器暴擊率與無雙充能速度）
     skyBuffTimer: 0,
 
-    // 披風滑翔狀態與造型／披風尾跡追蹤
+    // 披風滑翔狀態與造型／披風／豪華版外觀搭配追蹤
     gliding: false,
     skinId: 'moonlight_knight' as SkinId,
     cloakId: 'moonlight_short_cape' as CloakId,
+    customCosmetics: { ...DEFAULT_EQUIPPED_COSMETICS } as EquippedCosmetics,
 
     // 最新移動方向（供連段鎖向、閃避與後空翻使用）
     lastInputX: 0,
@@ -669,8 +678,35 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     },
   });
 
+  function getActiveTrailColors(): { trailColor: number; accentColor: number } {
+    const customTrail = resolveCustomTrailPalette(state.customCosmetics.trailStyle);
+    if (customTrail) {
+      return {
+        trailColor: customTrail.glideColor,
+        accentColor: customTrail.accentColor,
+      };
+    }
+    return resolveTrailColors(state.skinId, state.cloakId);
+  }
+
+  function syncTrailAndSlashVisuals(): void {
+    const { trailColor, accentColor } = getActiveTrailColors();
+    playerEffects.setTrailColors(trailColor, accentColor);
+    const customTrail = resolveCustomTrailPalette(state.customCosmetics.trailStyle);
+    if (customTrail) {
+      playerEffects.setCustomSlashStyle(
+        customTrail.primaryColor,
+        customTrail.coreColor,
+        Boolean(customTrail.iridescent)
+      );
+    } else {
+      playerEffects.setCustomSlashStyle(null, null, false);
+    }
+    syncSlashColorForWeapon(currentWeapon);
+  }
+
   {
-    const { trailColor, accentColor } = resolveTrailColors(state.skinId, state.cloakId);
+    const { trailColor, accentColor } = getActiveTrailColors();
     playerEffects.setTrailColors(trailColor, accentColor);
   }
 
@@ -742,6 +778,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   }
 
   function syncSlashColorForWeapon(weapon: WeaponId, overrideHex?: number): void {
+    const customTrail = resolveCustomTrailPalette(state.customCosmetics.trailStyle);
     const useKatanaArc = weapon === 'katana' && overrideHex === undefined;
     const targetOuterGeo = useKatanaArc ? katanaSlashGeo : defaultSlashGeo;
     const targetCoreGeo = useKatanaArc ? katanaSlashCoreGeo : defaultSlashCoreGeo;
@@ -754,6 +791,19 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       }
     }
 
+    if (customTrail) {
+      if (customTrail.iridescent) {
+        const h = (state.elapsed * 0.42) % 1;
+        slashMat.color.setHSL(h, 0.9, 0.62);
+        slashCoreMat.color.setHex(customTrail.coreColor);
+      } else {
+        slashMat.color.setHex(customTrail.primaryColor);
+        slashCoreMat.color.setHex(customTrail.coreColor);
+      }
+      slamRingMat.color.setHex(customTrail.primaryColor);
+      return;
+    }
+
     if (overrideHex !== undefined) {
       slashMat.color.setHex(overrideHex);
       slashCoreMat.color.setHex(
@@ -764,15 +814,19 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     if (weapon === 'blood_scythe') {
       slashMat.color.setHex(0xf43f5e);
       slashCoreMat.color.setHex(0xfda4af);
+      slamRingMat.color.setHex(0xf43f5e);
     } else if (weapon === 'katana') {
       slashMat.color.setHex(0xe11d48);
       slashCoreMat.color.setHex(0xffe4e6);
+      slamRingMat.color.setHex(0xe11d48);
     } else if (weapon === 'twinblades') {
       slashMat.color.setHex(0x2dd4bf);
       slashCoreMat.color.setHex(0xccfbf1);
+      slamRingMat.color.setHex(0x2dd4bf);
     } else {
       slashMat.color.setHex(0x38bdf8);
       slashCoreMat.color.setHex(0xe0f2fe);
+      slamRingMat.color.setHex(0x38bdf8);
     }
   }
 
@@ -1211,6 +1265,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     dualArc = false,
     snapFreezeSec = isFinisher ? 0.022 : 0.013
   ): void {
+    const customTrail = resolveCustomTrailPalette(state.customCosmetics.trailStyle);
+    const activeColorHex = customTrail
+      ? customTrail.iridescent
+        ? slashMat.color.getHex()
+        : customTrail.primaryColor
+      : colorHex;
+
     state.slashActive = true;
     state.slashFadeTimer = 0;
     state.slashFadeDuration = isFinisher ? 0.24 : 0.19;
@@ -1230,7 +1291,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       sparkX,
       state.y + 0.92,
       sparkZ,
-      colorHex,
+      activeColorHex,
       isFinisher ? 11 : 6,
       isFinisher ? 6.2 : 4.6,
       isFinisher ? 0.26 : 0.18
@@ -1247,7 +1308,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         pitch: isFinisher ? 0.12 : 0.05,
         roll: isFinisher ? 0.34 : 0.22,
         maxLife: isFinisher ? 0.22 : 0.17,
-        colorHex,
+        colorHex: activeColorHex,
       });
     }
   }
@@ -2404,7 +2465,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           state.vy = Math.max(state.vy, 1.25);
           state.squash = 1.12;
           playerEffects.resetGlideTrailTimer();
-          const { trailColor } = resolveTrailColors(state.skinId, state.cloakId);
+          const { trailColor } = getActiveTrailColors();
           spawnSkillBurst(state.x, state.y + 0.85, state.z, trailColor, 8, 3.6, 0.28);
           soundManager.playJump();
         }
@@ -2495,7 +2556,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.dodgeDirZ = Math.cos(state.facingYaw);
     }
 
-    const { trailColor } = resolveTrailColors(state.skinId, state.cloakId);
+    const { trailColor } = getActiveTrailColors();
     spawnSkillBurst(state.x, state.y + 0.55, state.z, trailColor, 5, 3.2, 0.24);
     soundManager.playDodge();
     return true;
@@ -2515,8 +2576,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
     spirits.notifyAttackHit(threatPos ?? null);
 
-    // 閃現兩道對應造型／披風色系的月光殘影與月環爆發
-    const { trailColor, accentColor } = resolveTrailColors(state.skinId, state.cloakId);
+    // 閃現兩道對應造型／披風／刀光風格色系的月光殘影與月環爆發
+    const { trailColor, accentColor } = getActiveTrailColors();
     playerEffects.spawnWeaponSlash({
       kind: 'afterimage',
       x: state.x,
@@ -6834,6 +6895,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     earL.rotation.z = -0.14 + state.earRoll;
 
     updateVisuals(elapsed);
+    if (state.slashActive && state.customCosmetics.trailStyle === 'prism_nebula_trail') {
+      slashMat.color.setHSL((elapsed * 0.42) % 1, 0.9, 0.62);
+    }
     playerEffects.update(dt, resolvedGroundY, {
       targets,
       hasLockedTarget: state.hasLockedTarget,
@@ -7044,14 +7108,22 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     setSkin: (skinId: SkinId) => {
       state.skinId = skinId;
       applySkin(skinId);
-      const { trailColor, accentColor } = resolveTrailColors(state.skinId, state.cloakId);
-      playerEffects.setTrailColors(trailColor, accentColor);
+      syncTrailAndSlashVisuals();
     },
     setCloak: (cloakId: CloakId) => {
       state.cloakId = cloakId;
       applyCloak(cloakId);
-      const { trailColor, accentColor } = resolveTrailColors(state.skinId, state.cloakId);
-      playerEffects.setTrailColors(trailColor, accentColor);
+      syncTrailAndSlashVisuals();
+    },
+    setCustomCosmetics: (loadout: EquippedCosmetics) => {
+      state.customCosmetics = {
+        headgear: loadout.headgear ?? null,
+        back: loadout.back ?? null,
+        furColor: loadout.furColor ?? null,
+        trailStyle: loadout.trailStyle ?? null,
+      };
+      applyCustomCosmetics(state.customCosmetics);
+      syncTrailAndSlashVisuals();
     },
     applyUpgrades,
     setSpiritLoadout: (cosmeticId: SpiritCosmeticId, skillId: SpiritSkillId) => {

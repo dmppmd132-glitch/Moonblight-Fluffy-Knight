@@ -3,6 +3,7 @@ import {
   alignLimbCylinder,
   buildRabbitModel,
   type CloakId,
+  type EquippedCosmetics,
   type SkinId,
   type WeaponType,
 } from './rabbitModel';
@@ -16,6 +17,8 @@ export interface CampfireSceneOptions {
   initialSkin?: SkinId;
   /** 初始套用的短版肩披風（預設 'moonlight_short_cape'） */
   initialCloak?: CloakId;
+  /** 初始套用的豪華版多部位外觀搭配 */
+  initialCosmetics?: EquippedCosmetics;
   /** 初始展示的武器類型（預設 'greatsword'） */
   initialWeapon?: WeaponType;
   /** 初始鏡頭模式（預設 'menu'） */
@@ -33,6 +36,8 @@ export interface CampfireSceneController {
   setSkin: (skinId: SkinId) => void;
   /** 即時切換短版肩披風 */
   setCloak: (cloakId: CloakId) => void;
+  /** 即時切換豪華版頭飾／背飾／毛色／刀光搭配 */
+  setCustomCosmetics: (loadout: EquippedCosmetics) => void;
   /** 即時切換展示武器（動態切換圓木旁斜插的發光武器） */
   setWeapon: (weapon: WeaponType) => void;
   /** iPhone 15 觸控互動彩蛋：Raycaster 偵測點擊兔子、提燈、篝火或發光蘑菇 */
@@ -2413,12 +2418,20 @@ export function createCampfireScene(
     syncLeaningWeapon(currentWeapon);
   }
 
+  if (options.initialCosmetics) {
+    rabbit.applyCustomCosmetics(options.initialCosmetics);
+  }
+
   function setSkin(skinId: SkinId): void {
     rabbit.applySkin(skinId);
   }
 
   function setCloak(cloakId: CloakId): void {
     rabbit.applyCloak(cloakId);
+  }
+
+  function setCustomCosmetics(loadout: EquippedCosmetics): void {
+    rabbit.applyCustomCosmetics(loadout);
   }
 
   function setWeapon(weapon: WeaponType): void {
@@ -2738,6 +2751,7 @@ export function createCampfireScene(
     setCameraMode,
     setSkin,
     setCloak,
+    setCustomCosmetics,
     setWeapon,
     handleTap,
     update,

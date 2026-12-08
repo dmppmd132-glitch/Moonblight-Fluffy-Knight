@@ -9,12 +9,20 @@ import {
   type SkinId,
 } from './skinConfigs';
 import type { WeaponId } from './weapons';
+import { createCosmeticAttachmentsController } from './cosmeticBuilder';
+import {
+  BACK_COSMETIC_MAP,
+  DEFAULT_EQUIPPED_COSMETICS,
+  FUR_COLOR_COSMETIC_MAP,
+  type EquippedCosmetics,
+} from './cosmeticCatalog';
 
 export {
   CLOAK_CONFIGS,
   SKIN_CONFIGS,
   type CloakConfig,
   type CloakId,
+  type EquippedCosmetics,
   type SkinConfig,
   type SkinHeadgearType,
   type SkinId,
@@ -1197,6 +1205,8 @@ export interface RabbitModelRefs {
   getCurrentSkin: () => SkinId;
   applyCloak: (cloakId: CloakId) => void;
   getCurrentCloak: () => CloakId;
+  applyCustomCosmetics: (loadout: EquippedCosmetics) => void;
+  getCustomCosmetics: () => EquippedCosmetics;
   updateVisuals: (elapsed: number) => void;
   dispose: () => void;
 }
@@ -4443,6 +4453,7 @@ export function buildRabbitModel(
     }
     moonCoreGlowMat.emissiveIntensity = 2.15 + Math.sin(elapsed * 2.8) * 0.35;
     valkyrieGemMat.emissiveIntensity = 2.15 + Math.sin(elapsed * 2.8) * 0.35;
+    cosmeticAttachments.animate(elapsed);
   }
 
   function setWeaponVisual(weapon: WeaponId): void {
@@ -4552,10 +4563,13 @@ export function buildRabbitModel(
   alignLimbCylinder(leftUpperArm, leftShoulderLocal, _vec3B);
   alignLimbCylinder(leftForearm, _vec3B, leftHand.position);
 
+  const cosmeticAttachments = createCosmeticAttachmentsController(headSocket, backSocket);
+
   let currentSkin: SkinId = initialSkin;
   let currentCloak: CloakId = CLOAK_CONFIGS[initialCloak]
     ? initialCloak
     : 'moonlight_short_cape';
+  let currentCosmetics: EquippedCosmetics = { ...DEFAULT_EQUIPPED_COSMETICS };
 
   function applySkin(skinId: SkinId, cloakId: CloakId = currentCloak): void {
     const cfg = SKIN_CONFIGS[skinId] ?? SKIN_CONFIGS.moonlight_knight;
@@ -4574,6 +4588,8 @@ export function buildRabbitModel(
     darkGoldMat.color.setHex(cfg.trimColor);
     knightSilverMat.color.setHex(cfg.armorColor);
     knightHelmMat.color.setHex(cfg.armorColor).multiplyScalar(0.72);
+    astralBlueArmorMat.color.setHex(0x1d4ed8);
+    astralGoldMat.color.setHex(0xfacc15);
 
     // 還原專屬高訂造型原生披肩與光翼配色（再視所選短披風覆寫）
     hunterCrimsonMat.color.setHex(0x7f1d1d);
@@ -4634,25 +4650,57 @@ export function buildRabbitModel(
       astralLightWingMat.emissive.setHex(cloakCfg.trailColor);
     }
 
-    // 互斥切換 5 套服裝的頭飾（headSocket）
-    valkyrieCircletGroup.visible = cfg.headgear === 'valkyrie_circlet';
-    crusaderHelmGroup.visible = cfg.headgear === 'crusader_helm';
-    astralCrownGroup.visible = cfg.headgear === 'astral_crown';
-    hunterHatGroup.visible = cfg.headgear === 'hunter_tricorn';
-    kitsuneMaskGroup.visible = cfg.headgear === 'kitsune_mask';
+    // 套用豪華版自訂毛色與戰甲塗裝覆寫
+    const furOverride = currentCosmetics.furColor
+      ? FUR_COLOR_COSMETIC_MAP[currentCosmetics.furColor]
+      : undefined;
+    if (furOverride) {
+      furMat.color.setHex(furOverride.furColor);
+      furMat.sheenColor.setHex(furOverride.sheenColor);
+      furRimColorUniform.value.setRGB(
+        furOverride.rimRgb[0],
+        furOverride.rimRgb[1],
+        furOverride.rimRgb[2]
+      );
+      innerEarMat.color.setHex(furOverride.innerEarColor);
+      knightSilverMat.color.setHex(furOverride.armorColor);
+      knightHelmMat.color.setHex(furOverride.armorColor).multiplyScalar(0.72);
+      darkGoldMat.color.setHex(furOverride.trimColor);
+      astralBlueArmorMat.color.setHex(furOverride.armorColor);
+      astralGoldMat.color.setHex(furOverride.trimColor);
+      blushMat.color.setHex(furOverride.blushColor);
+      noseMat.color.setHex(furOverride.noseColor);
+    }
+
+    // 互斥切換 5 套服裝的頭飾（若裝備自訂商城頭飾，則隱藏原生頭盔以避免重疊）
+    const hasCustomHeadgear = Boolean(currentCosmetics.headgear);
+    valkyrieCircletGroup.visible = !hasCustomHeadgear && cfg.headgear === 'valkyrie_circlet';
+    crusaderHelmGroup.visible = !hasCustomHeadgear && cfg.headgear === 'crusader_helm';
+    astralCrownGroup.visible = !hasCustomHeadgear && cfg.headgear === 'astral_crown';
+    hunterHatGroup.visible = !hasCustomHeadgear && cfg.headgear === 'hunter_tricorn';
+    kitsuneMaskGroup.visible = !hasCustomHeadgear && cfg.headgear === 'kitsune_mask';
+    cosmeticAttachments.setHeadgear(currentCosmetics.headgear);
 
     // 互斥切換 5 套服裝的身甲、披風、耳環與靴子
+    const backOverride = currentCosmetics.back
+      ? BACK_COSMETIC_MAP[currentCosmetics.back]
+      : undefined;
+    const hideBaseCapeForBack = Boolean(backOverride?.replacesBaseCape);
+
     cuirassGroup.visible = useBaseKnightArmor;
     pauldronL.visible = useBaseKnightArmor;
     pauldronR.visible = useBaseKnightArmor;
     beltGroup.visible = useBaseKnightArmor;
     cloakLeatherYoke.visible = useBaseKnightArmor;
-    cape.visible = useBaseKnightArmor;
+    cape.visible = useBaseKnightArmor && !hideBaseCapeForBack;
     earCuffRing.visible = useBaseKnightArmor;
 
     astralBodyGroup.visible = isAstral;
+    astralWingL.visible = isAstral && !hideBaseCapeForBack;
+    astralWingR.visible = isAstral && !hideBaseCapeForBack;
     hunterBodyGroup.visible = isHunter;
     mikoBodyGroup.visible = isMiko;
+    cosmeticAttachments.setBackAccessory(currentCosmetics.back);
 
     footLBoots.baseBoot.visible = useBaseKnightArmor;
     footRBoots.baseBoot.visible = useBaseKnightArmor;
@@ -4668,9 +4716,20 @@ export function buildRabbitModel(
     applySkin(currentSkin, cloakId);
   }
 
+  function applyCustomCosmetics(loadout: EquippedCosmetics): void {
+    currentCosmetics = {
+      headgear: loadout.headgear ?? null,
+      back: loadout.back ?? null,
+      furColor: loadout.furColor ?? null,
+      trailStyle: loadout.trailStyle ?? null,
+    };
+    applySkin(currentSkin, currentCloak);
+  }
+
   applySkin(initialSkin, currentCloak);
 
   function dispose(): void {
+    cosmeticAttachments.dispose();
     scene.remove(root);
     scene.remove(slamRing);
     for (const geo of disposableGeometries) {
@@ -4735,6 +4794,8 @@ export function buildRabbitModel(
     getCurrentSkin: () => currentSkin,
     applyCloak,
     getCurrentCloak: () => currentCloak,
+    applyCustomCosmetics,
+    getCustomCosmetics: () => ({ ...currentCosmetics }),
     updateVisuals,
     dispose,
   };

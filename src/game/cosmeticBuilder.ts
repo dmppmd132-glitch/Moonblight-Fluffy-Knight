@@ -1,0 +1,843 @@
+import * as THREE from 'three';
+import {
+  BACK_COSMETIC_MAP,
+  HEADGEAR_COSMETIC_MAP,
+  type BackCosmeticId,
+  type BackCosmeticItem,
+  type HeadgearCosmeticId,
+  type HeadgearCosmeticItem,
+} from './cosmeticCatalog';
+
+export interface CosmeticAttachmentsController {
+  setHeadgear: (id: HeadgearCosmeticId | null) => void;
+  setBackAccessory: (id: BackCosmeticId | null) => void;
+  animate: (elapsed: number) => void;
+  dispose: () => void;
+}
+
+interface AnimatedTarget {
+  rootGroup: THREE.Group;
+  type:
+    | 'rotate_y'
+    | 'rotate_z'
+    | 'sway_x'
+    | 'wing_l'
+    | 'wing_r'
+    | 'banner_flutter'
+    | 'scarf_sway';
+  obj: THREE.Object3D;
+  base: number;
+  speed: number;
+  amp: number;
+  phase: number;
+}
+
+function createCapePanelGeometry(
+  topWidth: number,
+  bottomWidth: number,
+  height: number,
+  curveDepth: number,
+  tattered = false
+): THREE.BufferGeometry {
+  const segX = 8;
+  const segY = 7;
+  const geo = new THREE.PlaneGeometry(1, 1, segX, segY);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+
+  for (let i = 0; i < pos.count; i++) {
+    const nx = pos.getX(i); // -0.5..0.5
+    const ny = pos.getY(i); // -0.5..0.5
+    const v = 0.5 - ny; // 0 (top) -> 1 (bottom)
+    const width = THREE.MathUtils.lerp(topWidth, bottomWidth, Math.pow(v, 0.9));
+    const x = nx * width;
+    let y = -v * height;
+    if (tattered && v > 0.72) {
+      const notch = Math.sin((nx + 0.5) * Math.PI * 5.0);
+      y += Math.max(0, notch) * 0.095 * ((v - 0.72) / 0.28);
+    }
+    const z = -curveDepth * Math.sin(v * Math.PI * 0.65) - (1 - Math.abs(nx * 2)) * 0.04;
+    pos.setXYZ(i, x, y, z);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createWingFeatherGeometry(length: number, width: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, -width * 0.35);
+  shape.quadraticCurveTo(length * 0.45, -width * 0.55, length, 0);
+  shape.quadraticCurveTo(length * 0.48, width * 0.52, 0, width * 0.35);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.012,
+    bevelEnabled: true,
+    bevelThickness: 0.004,
+    bevelSize: 0.004,
+    bevelSegments: 1,
+  });
+  geo.translate(0, 0, -0.006);
+  return geo;
+}
+
+function createHornGeometry(height: number, baseR: number, curveZ: number): THREE.BufferGeometry {
+  const geo = new THREE.ConeGeometry(baseR, height, 10, 6);
+  geo.translate(0, height * 0.5, 0);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    const t = y / Math.max(0.01, height);
+    pos.setZ(i, pos.getZ(i) + curveZ * t * t);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * 在 rabbitModel 的 headSocket 與 backSocket 上組裝資料驅動的可混搭低面數 3D 飾品，
+ * 採延遲建立 + 快取重用 + 統一釋放（dispose），確保切換不漏記憶體且維持 60 FPS。
+ */
+export function createCosmeticAttachmentsController(
+  headSocket: THREE.Group,
+  backSocket: THREE.Group
+): CosmeticAttachmentsController {
+  const trackedGeometries: THREE.BufferGeometry[] = [];
+  const trackedMaterials: THREE.Material[] = [];
+
+  const trackGeo = <T extends THREE.BufferGeometry>(geo: T): T => {
+    trackedGeometries.push(geo);
+    return geo;
+  };
+  const trackMat = <T extends THREE.Material>(mat: T): T => {
+    trackedMaterials.push(mat);
+    return mat;
+  };
+
+  const headgearRoot = new THREE.Group();
+  headgearRoot.name = 'customHeadgearRoot';
+  headSocket.add(headgearRoot);
+
+  const backRoot = new THREE.Group();
+  backRoot.name = 'customBackRoot';
+  backSocket.add(backRoot);
+
+  const builtHeadgearCache = new Map<HeadgearCosmeticId, THREE.Group>();
+  const builtBackCache = new Map<BackCosmeticId, THREE.Group>();
+  const animatedTargets: AnimatedTarget[] = [];
+
+  let activeHeadgearId: HeadgearCosmeticId | null = null;
+  let activeBackId: BackCosmeticId | null = null;
+
+  function buildHeadgearGroup(item: HeadgearCosmeticItem): THREE.Group {
+    const group = new THREE.Group();
+    const primaryMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: item.primaryColor,
+        roughness: 0.36,
+        metalness: item.template === 'bunny_band' || item.template === 'samurai_band' ? 0.08 : 0.72,
+      })
+    );
+    const secondaryMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: item.secondaryColor,
+        roughness: 0.28,
+        metalness: 0.8,
+      })
+    );
+    const glowMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: item.glowColor,
+        emissive: item.glowColor,
+        emissiveIntensity: 1.85,
+        roughness: 0.16,
+        metalness: 0.15,
+      })
+    );
+
+    switch (item.template) {
+      case 'bunny_band': {
+        const arcBand = new THREE.Mesh(
+          trackGeo(new THREE.TorusGeometry(0.36, 0.024, 8, 28, Math.PI)),
+          secondaryMat
+        );
+        arcBand.position.set(0, 0.08, 0.1);
+        arcBand.rotation.x = -0.35;
+        group.add(arcBand);
+
+        const earGeo = trackGeo(new THREE.CapsuleGeometry(0.045, 0.14, 6, 10));
+        for (const side of [-1, 1]) {
+          const decoEar = new THREE.Mesh(earGeo, primaryMat);
+          decoEar.position.set(side * 0.12, 0.42, 0.13);
+          decoEar.rotation.z = side * -0.26;
+          decoEar.rotation.x = 0.18;
+          group.add(decoEar);
+
+          const inner = new THREE.Mesh(earGeo, secondaryMat);
+          inner.scale.set(0.56, 0.72, 0.4);
+          inner.position.set(side * 0.12, 0.415, 0.155);
+          inner.rotation.copy(decoEar.rotation);
+          group.add(inner);
+        }
+        const bowGem = new THREE.Mesh(
+          trackGeo(new THREE.OctahedronGeometry(0.042, 0)),
+          glowMat
+        );
+        bowGem.position.set(0, 0.35, 0.21);
+        group.add(bowGem);
+        break;
+      }
+
+      case 'samurai_band': {
+        const strap = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(0.415, 0.425, 0.072, 26, 1, true)),
+          primaryMat
+        );
+        strap.position.set(0, 0.11, 0.01);
+        strap.scale.set(1.04, 1, 0.96);
+        group.add(strap);
+
+        const crest = new THREE.Mesh(
+          trackGeo(new THREE.TorusGeometry(0.068, 0.014, 8, 18, Math.PI * 1.25)),
+          secondaryMat
+        );
+        crest.position.set(0, 0.16, 0.405);
+        crest.rotation.z = Math.PI * 0.88;
+        group.add(crest);
+
+        const tailGeo = trackGeo(new THREE.BoxGeometry(0.055, 0.24, 0.014));
+        for (const side of [-1, 1]) {
+          const tail = new THREE.Mesh(tailGeo, primaryMat);
+          tail.position.set(side * 0.07, 0.04, -0.42);
+          tail.rotation.set(0.38, side * 0.2, side * 0.25);
+          group.add(tail);
+          animatedTargets.push({
+            rootGroup: group,
+            type: 'sway_x',
+            obj: tail,
+            base: 0.38,
+            speed: 3.4,
+            amp: 0.12,
+            phase: side * 0.8,
+          });
+        }
+        break;
+      }
+
+      case 'ninja_plate': {
+        const cloth = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(0.415, 0.425, 0.075, 26, 1, true)),
+          primaryMat
+        );
+        cloth.position.set(0, 0.105, 0.01);
+        cloth.scale.set(1.04, 1, 0.96);
+        group.add(cloth);
+
+        const plate = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.24, 0.088, 0.025)),
+          secondaryMat
+        );
+        plate.position.set(0, 0.108, 0.405);
+        group.add(plate);
+
+        const emblem = new THREE.Mesh(
+          trackGeo(new THREE.TorusGeometry(0.024, 0.006, 6, 14, Math.PI * 1.35)),
+          glowMat
+        );
+        emblem.position.set(0, 0.108, 0.42);
+        emblem.rotation.z = Math.PI * 0.82;
+        group.add(emblem);
+        break;
+      }
+
+      case 'moon_horns': {
+        const hornGeo = trackGeo(createHornGeometry(0.22, 0.052, -0.065));
+        const ringGeo = trackGeo(new THREE.TorusGeometry(0.054, 0.011, 8, 16));
+        for (const side of [-1, 1]) {
+          const horn = new THREE.Mesh(hornGeo, primaryMat);
+          horn.position.set(side * 0.255, 0.24, 0.12);
+          horn.rotation.set(0.22, 0, side * -0.42);
+          horn.castShadow = true;
+          group.add(horn);
+
+          const baseRing = new THREE.Mesh(ringGeo, secondaryMat);
+          baseRing.position.set(side * 0.255, 0.242, 0.12);
+          baseRing.rotation.set(Math.PI * 0.5 + 0.22, 0, side * -0.42);
+          group.add(baseRing);
+
+          const tipOrb = new THREE.Mesh(
+            trackGeo(new THREE.OctahedronGeometry(0.024, 0)),
+            glowMat
+          );
+          tipOrb.position.set(side * 0.34, 0.425, 0.095);
+          group.add(tipOrb);
+        }
+        break;
+      }
+
+      case 'cyber_goggles': {
+        const frameBand = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(0.418, 0.422, 0.048, 24, 1, true)),
+          primaryMat
+        );
+        frameBand.position.set(0, 0.145, 0.01);
+        frameBand.scale.set(1.04, 1, 0.96);
+        group.add(frameBand);
+
+        const lensOuterGeo = trackGeo(new THREE.CylinderGeometry(0.072, 0.072, 0.055, 16));
+        const lensGlowGeo = trackGeo(new THREE.CylinderGeometry(0.056, 0.056, 0.06, 14));
+        for (const side of [-1, 1]) {
+          const housing = new THREE.Mesh(lensOuterGeo, secondaryMat);
+          housing.rotation.x = Math.PI * 0.5;
+          housing.rotation.z = side * -0.18;
+          housing.position.set(side * 0.115, 0.16, 0.385);
+          group.add(housing);
+
+          const lens = new THREE.Mesh(lensGlowGeo, glowMat);
+          lens.rotation.copy(housing.rotation);
+          lens.position.copy(housing.position);
+          group.add(lens);
+        }
+
+        const bridge = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.11, 0.024, 0.032)),
+          secondaryMat
+        );
+        bridge.position.set(0, 0.16, 0.39);
+        group.add(bridge);
+        break;
+      }
+
+      case 'oni_horns': {
+        const hornGeo = trackGeo(createHornGeometry(0.32, 0.068, 0.09));
+        const band = new THREE.Mesh(
+          trackGeo(new THREE.TorusGeometry(0.39, 0.018, 8, 28, Math.PI * 1.05)),
+          secondaryMat
+        );
+        band.position.set(0, 0.14, 0.05);
+        band.rotation.x = -0.32;
+        group.add(band);
+
+        for (const side of [-1, 1]) {
+          const horn = new THREE.Mesh(hornGeo, primaryMat);
+          horn.position.set(side * 0.25, 0.23, 0.13);
+          horn.rotation.set(0.35, side * 0.18, side * -0.38);
+          horn.castShadow = true;
+          group.add(horn);
+
+          const wrap = new THREE.Mesh(
+            trackGeo(new THREE.TorusGeometry(0.062, 0.012, 8, 14)),
+            secondaryMat
+          );
+          wrap.position.set(side * 0.258, 0.26, 0.145);
+          wrap.rotation.set(Math.PI * 0.5 + 0.35, 0, side * -0.38);
+          group.add(wrap);
+        }
+
+        const centerGem = new THREE.Mesh(
+          trackGeo(new THREE.OctahedronGeometry(0.044, 0)),
+          glowMat
+        );
+        centerGem.position.set(0, 0.175, 0.395);
+        group.add(centerGem);
+        break;
+      }
+
+      case 'laurel_wreath': {
+        const circlet = new THREE.Mesh(
+          trackGeo(new THREE.TorusGeometry(0.31, 0.015, 8, 28)),
+          primaryMat
+        );
+        circlet.rotation.x = Math.PI * 0.5 - 0.18;
+        circlet.position.set(0, 0.24, 0.06);
+        group.add(circlet);
+
+        const leafGeo = trackGeo(new THREE.ConeGeometry(0.032, 0.095, 5));
+        for (const side of [-1, 1]) {
+          for (let i = 0; i < 5; i++) {
+            const ang = (0.28 + i * 0.22) * side;
+            const leaf = new THREE.Mesh(leafGeo, i % 2 === 0 ? primaryMat : secondaryMat);
+            leaf.position.set(
+              Math.sin(ang) * 0.315,
+              0.255 + i * 0.012,
+              0.06 + Math.cos(ang) * 0.295
+            );
+            leaf.rotation.set(0.32, ang, side * -0.58);
+            group.add(leaf);
+          }
+        }
+        const crestGem = new THREE.Mesh(
+          trackGeo(new THREE.OctahedronGeometry(0.036, 0)),
+          glowMat
+        );
+        crestGem.position.set(0, 0.26, 0.36);
+        group.add(crestGem);
+        break;
+      }
+
+      case 'starlight_halo': {
+        const haloPivot = new THREE.Group();
+        haloPivot.position.set(0, 0.52, -0.02);
+        group.add(haloPivot);
+
+        const outerRing = new THREE.Mesh(
+          trackGeo(new THREE.TorusGeometry(0.33, 0.015, 10, 32)),
+          glowMat
+        );
+        outerRing.rotation.x = Math.PI * 0.5;
+        haloPivot.add(outerRing);
+
+        const innerRing = new THREE.Mesh(
+          trackGeo(new THREE.TorusGeometry(0.24, 0.009, 8, 28)),
+          secondaryMat
+        );
+        innerRing.rotation.x = Math.PI * 0.5;
+        haloPivot.add(innerRing);
+
+        const starGeo = trackGeo(new THREE.OctahedronGeometry(0.036, 0));
+        for (let i = 0; i < 4; i++) {
+          const ang = (i * Math.PI) / 2;
+          const star = new THREE.Mesh(starGeo, i % 2 === 0 ? glowMat : secondaryMat);
+          star.position.set(Math.cos(ang) * 0.33, 0, Math.sin(ang) * 0.33);
+          haloPivot.add(star);
+        }
+
+        animatedTargets.push({
+          rootGroup: group,
+          type: 'rotate_y',
+          obj: haloPivot,
+          base: 0,
+          speed: 1.35,
+          amp: 1,
+          phase: 0,
+        });
+        break;
+      }
+
+      case 'eclipse_crown': {
+        const crownGroup = new THREE.Group();
+        crownGroup.position.set(0, 0.315, 0.07);
+        crownGroup.rotation.x = 0.14;
+        group.add(crownGroup);
+
+        const baseRing = new THREE.Mesh(
+          trackGeo(new THREE.TorusGeometry(0.145, 0.018, 10, 24)),
+          primaryMat
+        );
+        baseRing.rotation.x = Math.PI * 0.5;
+        crownGroup.add(baseRing);
+
+        const spireGeo = trackGeo(new THREE.ConeGeometry(0.032, 0.125, 5));
+        const count = 6;
+        for (let i = 0; i < count; i++) {
+          const ang = (i / count) * Math.PI * 2;
+          const spire = new THREE.Mesh(spireGeo, i % 2 === 0 ? primaryMat : secondaryMat);
+          spire.position.set(Math.sin(ang) * 0.14, 0.062, Math.cos(ang) * 0.14);
+          spire.scale.y = i === 0 ? 1.28 : 0.92;
+          crownGroup.add(spire);
+        }
+
+        const gem = new THREE.Mesh(
+          trackGeo(new THREE.OctahedronGeometry(0.042, 0)),
+          glowMat
+        );
+        gem.position.set(0, 0.08, 0.145);
+        crownGroup.add(gem);
+        break;
+      }
+    }
+
+    return group;
+  }
+
+  function buildBackGroup(item: BackCosmeticItem): THREE.Group {
+    const group = new THREE.Group();
+    const primaryMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: item.primaryColor,
+        roughness: 0.62,
+        metalness: item.template === 'dual_katanas' || item.template === 'eclipse_wheel' ? 0.78 : 0.16,
+        side: THREE.DoubleSide,
+      })
+    );
+    const secondaryMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: item.secondaryColor,
+        roughness: 0.34,
+        metalness: 0.72,
+        side: THREE.DoubleSide,
+      })
+    );
+    const glowMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: item.glowColor,
+        emissive: item.glowColor,
+        emissiveIntensity: 1.75,
+        transparent: true,
+        opacity: 0.92,
+        roughness: 0.2,
+        side: THREE.DoubleSide,
+      })
+    );
+
+    switch (item.template) {
+      case 'ribbon_scarf': {
+        const collar = new THREE.Mesh(
+          trackGeo(new THREE.TorusGeometry(0.225, 0.038, 10, 26)),
+          primaryMat
+        );
+        collar.rotation.x = Math.PI * 0.52;
+        collar.position.set(0, 0.58, 0.01);
+        group.add(collar);
+
+        const ribbonGeo = trackGeo(createCapePanelGeometry(0.11, 0.17, 0.52, 0.16, false));
+        for (const side of [-1, 1]) {
+          const scarfPivot = new THREE.Group();
+          scarfPivot.position.set(side * 0.11, 0.57, -0.19);
+          scarfPivot.rotation.set(0.45, side * 0.18, side * 0.12);
+          group.add(scarfPivot);
+
+          const scarfTail = new THREE.Mesh(ribbonGeo, primaryMat);
+          scarfPivot.add(scarfTail);
+
+          const stripe = new THREE.Mesh(
+            trackGeo(createCapePanelGeometry(0.04, 0.07, 0.5, 0.165, false)),
+            glowMat
+          );
+          stripe.position.z = -0.005;
+          scarfPivot.add(stripe);
+
+          animatedTargets.push({
+            rootGroup: group,
+            type: 'scarf_sway',
+            obj: scarfPivot,
+            base: 0.45,
+            speed: 3.1,
+            amp: 0.11,
+            phase: side * 0.9,
+          });
+        }
+        break;
+      }
+
+      case 'tattered_cloak':
+      case 'long_cape':
+      case 'royal_cape': {
+        const isTattered = item.template === 'tattered_cloak';
+        const isRoyal = item.template === 'royal_cape';
+        const capePivot = new THREE.Group();
+        capePivot.position.set(0, 0.585, -0.21);
+        capePivot.rotation.x = 0.36;
+        group.add(capePivot);
+
+        const capeMesh = new THREE.Mesh(
+          trackGeo(
+            createCapePanelGeometry(
+              0.38,
+              isRoyal ? 0.72 : 0.62,
+              isTattered ? 0.56 : 0.62,
+              0.18,
+              isTattered
+            )
+          ),
+          primaryMat
+        );
+        capeMesh.castShadow = true;
+        capePivot.add(capeMesh);
+
+        // 領口裝飾邊條與高領（皇家／長披風）
+        const collarTrim = new THREE.Mesh(
+          trackGeo(new THREE.TorusGeometry(0.22, 0.02, 8, 26, Math.PI * 1.15)),
+          secondaryMat
+        );
+        collarTrim.position.set(0, 0.585, -0.01);
+        collarTrim.rotation.set(Math.PI * 0.5, 0, Math.PI * 0.42);
+        group.add(collarTrim);
+
+        if (isRoyal || item.template === 'long_cape') {
+          const emblem = new THREE.Mesh(
+            trackGeo(new THREE.OctahedronGeometry(0.055, 0)),
+            isRoyal ? glowMat : secondaryMat
+          );
+          emblem.scale.set(0.9, 1.35, 0.35);
+          emblem.position.set(0, -0.22, -0.175);
+          capePivot.add(emblem);
+        }
+
+        animatedTargets.push({
+          rootGroup: group,
+          type: 'sway_x',
+          obj: capePivot,
+          base: 0.36,
+          speed: 2.2,
+          amp: 0.055,
+          phase: 0,
+        });
+        break;
+      }
+
+      case 'war_banner': {
+        const pole = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(0.018, 0.02, 1.28, 10)),
+          secondaryMat
+        );
+        pole.position.set(-0.18, 0.78, -0.26);
+        pole.rotation.set(-0.16, 0, 0.08);
+        pole.castShadow = true;
+        group.add(pole);
+
+        const topBar = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(0.012, 0.012, 0.38, 8)),
+          secondaryMat
+        );
+        topBar.rotation.z = Math.PI * 0.5;
+        topBar.position.set(0, 0.58, 0);
+        pole.add(topBar);
+
+        const flagPivot = new THREE.Group();
+        flagPivot.position.set(0, 0.56, 0);
+        pole.add(flagPivot);
+
+        const banner = new THREE.Mesh(
+          trackGeo(createCapePanelGeometry(0.32, 0.32, 0.78, 0.04, false)),
+          primaryMat
+        );
+        banner.position.set(0.06, 0, -0.01);
+        banner.castShadow = true;
+        flagPivot.add(banner);
+
+        const moonCrest = new THREE.Mesh(
+          trackGeo(new THREE.TorusGeometry(0.075, 0.014, 8, 18, Math.PI * 1.35)),
+          secondaryMat
+        );
+        moonCrest.position.set(0.06, -0.26, -0.045);
+        moonCrest.rotation.z = Math.PI * 0.8;
+        flagPivot.add(moonCrest);
+
+        animatedTargets.push({
+          rootGroup: group,
+          type: 'banner_flutter',
+          obj: flagPivot,
+          base: 0,
+          speed: 3.0,
+          amp: 0.08,
+          phase: 0.5,
+        });
+        break;
+      }
+
+      case 'dual_katanas': {
+        const sayaGeo = trackGeo(new THREE.CylinderGeometry(0.022, 0.018, 1.08, 10));
+        const guardGeo = trackGeo(new THREE.CylinderGeometry(0.062, 0.062, 0.014, 16));
+        const gripGeo = trackGeo(new THREE.CylinderGeometry(0.018, 0.02, 0.24, 8));
+
+        for (const side of [-1, 1]) {
+          const kGroup = new THREE.Group();
+          kGroup.position.set(0, 0.45, -0.26);
+          kGroup.rotation.set(0.14, 0, side * 0.62);
+          group.add(kGroup);
+
+          const saya = new THREE.Mesh(sayaGeo, primaryMat);
+          saya.castShadow = true;
+          kGroup.add(saya);
+
+          const guard = new THREE.Mesh(guardGeo, secondaryMat);
+          guard.position.y = 0.52;
+          kGroup.add(guard);
+
+          const grip = new THREE.Mesh(gripGeo, glowMat);
+          grip.position.y = 0.65;
+          kGroup.add(grip);
+
+          const cap = new THREE.Mesh(
+            trackGeo(new THREE.SphereGeometry(0.022, 8, 8)),
+            secondaryMat
+          );
+          cap.position.y = -0.54;
+          kGroup.add(cap);
+        }
+        break;
+      }
+
+      case 'dark_wings':
+      case 'holy_wings': {
+        const isHoly = item.template === 'holy_wings';
+        const featherSpecs = isHoly
+          ? [
+              { len: 0.62, w: 0.13, ang: 0.56, y: 0.08 },
+              { len: 0.56, w: 0.12, ang: 0.32, y: 0.04 },
+              { len: 0.48, w: 0.11, ang: 0.08, y: 0.0 },
+              { len: 0.38, w: 0.095, ang: -0.18, y: -0.04 },
+            ]
+          : [
+              { len: 0.64, w: 0.125, ang: 0.62, y: 0.09 },
+              { len: 0.54, w: 0.115, ang: 0.3, y: 0.04 },
+              { len: 0.44, w: 0.1, ang: 0.0, y: -0.01 },
+              { len: 0.32, w: 0.085, ang: -0.32, y: -0.05 },
+            ];
+        const fGeos = featherSpecs.map((s) => trackGeo(createWingFeatherGeometry(s.len, s.w)));
+
+        for (const side of [-1, 1]) {
+          const wingPivot = new THREE.Group();
+          wingPivot.position.set(side * 0.12, 0.53, -0.23);
+          wingPivot.rotation.set(0.14, side > 0 ? Math.PI + 0.42 : -0.42, 0);
+          group.add(wingPivot);
+
+          const spine = new THREE.Mesh(
+            trackGeo(new THREE.CylinderGeometry(0.018, 0.024, 0.24, 8)),
+            secondaryMat
+          );
+          spine.rotation.z = -1.08;
+          spine.position.set(0.08, 0.04, 0);
+          wingPivot.add(spine);
+
+          for (let i = 0; i < featherSpecs.length; i++) {
+            const spec = featherSpecs[i];
+            const feather = new THREE.Mesh(
+              fGeos[i],
+              i === 0 && !isHoly ? glowMat : i === featherSpecs.length - 1 && isHoly ? glowMat : primaryMat
+            );
+            feather.position.set(0.05, spec.y, -i * 0.012);
+            feather.rotation.z = spec.ang;
+            feather.castShadow = true;
+            wingPivot.add(feather);
+          }
+
+          animatedTargets.push({
+            rootGroup: group,
+            type: side < 0 ? 'wing_l' : 'wing_r',
+            obj: wingPivot,
+            base: side > 0 ? Math.PI + 0.42 : -0.42,
+            speed: 3.4,
+            amp: 0.16,
+            phase: 0,
+          });
+        }
+        break;
+      }
+
+      case 'eclipse_wheel': {
+        const wheelPivot = new THREE.Group();
+        wheelPivot.position.set(0, 0.62, -0.32);
+        group.add(wheelPivot);
+
+        const outerRing = new THREE.Mesh(
+          trackGeo(new THREE.TorusGeometry(0.46, 0.022, 10, 36)),
+          primaryMat
+        );
+        wheelPivot.add(outerRing);
+
+        const innerRing = new THREE.Mesh(
+          trackGeo(new THREE.TorusGeometry(0.32, 0.012, 8, 28)),
+          glowMat
+        );
+        wheelPivot.add(innerRing);
+
+        const nodeGeo = trackGeo(new THREE.OctahedronGeometry(0.044, 0));
+        for (let i = 0; i < 6; i++) {
+          const ang = (i / 6) * Math.PI * 2;
+          const node = new THREE.Mesh(nodeGeo, i % 2 === 0 ? glowMat : secondaryMat);
+          node.position.set(Math.cos(ang) * 0.46, Math.sin(ang) * 0.46, 0);
+          wheelPivot.add(node);
+        }
+
+        animatedTargets.push({
+          rootGroup: group,
+          type: 'rotate_z',
+          obj: wheelPivot,
+          base: 0,
+          speed: 0.85,
+          amp: 1,
+          phase: 0,
+        });
+        break;
+      }
+    }
+
+    return group;
+  }
+
+  function setHeadgear(id: HeadgearCosmeticId | null): void {
+    activeHeadgearId = id && HEADGEAR_COSMETIC_MAP[id] ? id : null;
+    for (const [key, grp] of builtHeadgearCache.entries()) {
+      grp.visible = key === activeHeadgearId;
+    }
+    if (!activeHeadgearId) return;
+
+    let target = builtHeadgearCache.get(activeHeadgearId);
+    if (!target) {
+      target = buildHeadgearGroup(HEADGEAR_COSMETIC_MAP[activeHeadgearId]);
+      builtHeadgearCache.set(activeHeadgearId, target);
+      headgearRoot.add(target);
+    }
+    target.visible = true;
+  }
+
+  function setBackAccessory(id: BackCosmeticId | null): void {
+    activeBackId = id && BACK_COSMETIC_MAP[id] ? id : null;
+    for (const [key, grp] of builtBackCache.entries()) {
+      grp.visible = key === activeBackId;
+    }
+    if (!activeBackId) return;
+
+    let target = builtBackCache.get(activeBackId);
+    if (!target) {
+      target = buildBackGroup(BACK_COSMETIC_MAP[activeBackId]);
+      builtBackCache.set(activeBackId, target);
+      backRoot.add(target);
+    }
+    target.visible = true;
+  }
+
+  function animate(elapsed: number): void {
+    for (let i = 0; i < animatedTargets.length; i++) {
+      const t = animatedTargets[i];
+      if (!t.rootGroup.visible) continue;
+      switch (t.type) {
+        case 'rotate_y':
+          t.obj.rotation.y = t.base + elapsed * t.speed;
+          break;
+        case 'rotate_z':
+          t.obj.rotation.z = t.base + elapsed * t.speed;
+          break;
+        case 'sway_x':
+        case 'scarf_sway':
+          t.obj.rotation.x = t.base + Math.sin(elapsed * t.speed + t.phase) * t.amp;
+          break;
+        case 'banner_flutter':
+          t.obj.rotation.y = t.base + Math.sin(elapsed * t.speed + t.phase) * t.amp;
+          break;
+        case 'wing_l':
+          t.obj.rotation.y = t.base + Math.sin(elapsed * t.speed) * t.amp;
+          break;
+        case 'wing_r':
+          t.obj.rotation.y = t.base - Math.sin(elapsed * t.speed) * t.amp;
+          break;
+      }
+    }
+  }
+
+  function dispose(): void {
+    headSocket.remove(headgearRoot);
+    backSocket.remove(backRoot);
+    builtHeadgearCache.clear();
+    builtBackCache.clear();
+    animatedTargets.length = 0;
+    for (let i = 0; i < trackedGeometries.length; i++) {
+      trackedGeometries[i].dispose();
+    }
+    trackedGeometries.length = 0;
+    for (let i = 0; i < trackedMaterials.length; i++) {
+      trackedMaterials[i].dispose();
+    }
+    trackedMaterials.length = 0;
+  }
+
+  return {
+    setHeadgear,
+    setBackAccessory,
+    animate,
+    dispose,
+  };
+}
