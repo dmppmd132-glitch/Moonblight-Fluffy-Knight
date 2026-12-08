@@ -653,13 +653,13 @@ body.phase-combat.mode-boss-rush #boss-alert-banner {
   will-change: transform;
 }
 
-/* Bottom-Right Arena-of-Valor Style Radial Action Wheel (iPhone 15 6.1" Thumb Arc) */
+/* Bottom-Right Crimson Moonblight Gold-Rim Radial Thumb Combat Cluster */
 .action-cluster {
   position: fixed;
   right: max(26px, calc(var(--safe-right) + 12px));
   bottom: max(24px, calc(var(--safe-bottom) + 10px));
-  width: 228px;
-  height: 248px;
+  width: 232px;
+  height: 256px;
   z-index: 22;
   pointer-events: none;
   user-select: none;
@@ -670,33 +670,77 @@ body.phase-combat.mode-boss-rush #boss-alert-banner {
   position: absolute;
   pointer-events: auto;
   border-radius: 50%;
-  border: 1.5px solid var(--border-subtle);
-  background: var(--surface-btn);
+  border: 1.5px solid rgba(180, 190, 212, 0.45);
+  background: radial-gradient(circle at 35% 28%, rgba(34, 44, 66, 0.88), rgba(10, 14, 26, 0.94));
   color: var(--text-primary);
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
   cursor: pointer;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+  overflow: visible;
+  box-shadow:
+    0 0 0 1.5px rgba(8, 12, 22, 0.88),
+    0 6px 16px rgba(0, 0, 0, 0.56),
+    inset 0 1px 4px rgba(255, 255, 255, 0.14);
+  transition: transform 0.05s ease-out, opacity 0.08s ease-out, box-shadow 0.08s ease-out;
+  will-change: transform;
+}
+
+.action-btn .orb-sheen {
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse 72% 48% at 34% 20%,
+    rgba(255, 255, 255, 0.24) 0%,
+    rgba(255, 255, 255, 0.05) 52%,
+    transparent 72%
+  );
+  pointer-events: none;
+}
+
+.action-btn .btn-mask-clip,
+#btn-potion .potion-mask-clip {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
   overflow: hidden;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
-  transition: transform 0.05s ease-out, background-color 0.06s ease-out, border-color 0.06s ease-out, box-shadow 0.06s ease-out;
-}
-
-.action-btn svg {
   pointer-events: none;
 }
 
-.action-btn span {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+.action-btn .rim-ornament {
+  position: absolute;
+  inset: -6px;
+  width: calc(100% + 12px);
+  height: calc(100% + 12px);
   pointer-events: none;
+}
+
+.action-btn .action-icon {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.action-btn .action-label {
+  position: absolute;
+  bottom: -15px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
   line-height: 1;
+  white-space: nowrap;
+  color: #f3e3bf;
+  text-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.98),
+    0 0 7px rgba(0, 0, 0, 0.88);
+  pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -707,176 +751,299 @@ body.phase-combat.mode-boss-rush #boss-alert-banner {
 .action-cluster #btn-attack:active,
 .action-cluster #btn-dodge.pressed,
 .action-cluster #btn-dodge:active,
-.action-cluster #btn-switch-weapon.skill-ready.pressed,
-.action-cluster #btn-switch-weapon.skill-ready:active,
 .action-cluster #btn-jump.pressed,
 .action-cluster #btn-jump:active,
 .action-cluster #btn-lock.pressed,
 .action-cluster #btn-lock:active {
   transform: scale(0.92);
-  background: rgba(30, 58, 102, 0.92);
-  border-color: #f0f9ff;
+  border-color: #fef3c7;
   box-shadow:
-    0 0 0 3px rgba(224, 242, 254, 0.62),
-    0 0 22px rgba(125, 211, 252, 0.88),
-    inset 0 0 12px rgba(255, 255, 255, 0.24);
+    0 0 0 2.5px rgba(254, 243, 199, 0.68),
+    0 0 20px rgba(226, 200, 140, 0.72),
+    inset 0 0 12px rgba(255, 255, 255, 0.26);
 }
 
-/* 主圓心：弱攻 (78px 拇指自然落點＋擴展隱形熱區) */
+/* 主圓心：弱攻 (78px 月光銀／冰藍核心 + 暗金月蝕外框與雙刃徽記) */
 #btn-attack {
   right: 2px;
-  bottom: 20px;
+  bottom: 18px;
   width: 78px;
   height: 78px;
-  overflow: visible;
-  border-color: rgba(56, 189, 248, 0.72);
-  background: radial-gradient(circle at 35% 30%, rgba(30, 64, 110, 0.82), rgba(11, 22, 40, 0.86));
-  box-shadow: 0 0 20px rgba(56, 189, 248, 0.3), 0 6px 18px rgba(0, 0, 0, 0.52);
+  border: 2px solid #d5b26b;
+  background: radial-gradient(
+    circle at 34% 28%,
+    rgba(72, 86, 136, 0.92),
+    rgba(24, 30, 60, 0.94) 64%,
+    rgba(12, 16, 36, 0.96) 100%
+  );
+  box-shadow:
+    0 0 0 2px rgba(10, 14, 28, 0.92),
+    0 0 0 3.2px rgba(213, 178, 107, 0.42),
+    0 0 22px rgba(147, 197, 253, 0.28),
+    inset 0 1px 5px rgba(224, 231, 255, 0.34),
+    0 8px 20px rgba(0, 0, 0, 0.62);
 }
 
 #btn-attack::after {
   content: "";
   position: absolute;
-  inset: -6px;
+  inset: -7px;
   border-radius: 50%;
 }
 
-#btn-attack svg {
-  width: 28px;
-  height: 28px;
-  color: #bae6fd;
+#btn-attack .attack-icon {
+  width: 40px;
+  height: 40px;
+  color: #e8efff;
 }
 
-#btn-attack span {
+#btn-attack .action-label {
+  bottom: -16px;
   font-size: 11px;
+  color: #f7e9cb;
 }
 
-/* 外環 1（7 點鐘方向）：閃避 (54px) */
+#btn-attack.pressed,
+#btn-attack:active {
+  box-shadow:
+    0 0 0 2.5px rgba(254, 240, 138, 0.72),
+    0 0 24px rgba(147, 197, 253, 0.85),
+    inset 0 0 14px rgba(255, 255, 255, 0.28);
+}
+
+/* 外環 1（7 點鐘方向）：閃避 (52px 深夜空銀框) */
 #btn-dodge {
-  right: 102px;
-  bottom: 0px;
-  width: 54px;
-  height: 54px;
+  right: 104px;
+  bottom: 10px;
+  width: 52px;
+  height: 52px;
+  border: 1.5px solid rgba(191, 203, 222, 0.62);
+  background: radial-gradient(
+    circle at 34% 28%,
+    rgba(50, 58, 76, 0.9),
+    rgba(16, 20, 32, 0.95) 75%
+  );
 }
 
-#btn-dodge svg {
-  width: 20px;
-  height: 20px;
+#btn-dodge .dodge-icon {
+  width: 24px;
+  height: 24px;
   color: #e2e8f0;
 }
 
-/* 外環 2（8 點半方向）：重擊 (54px) */
+/* 外環 2（8 點半方向）：重擊 (56px 緋紅月蝕金邊 + 即時 C1～C4 派生角標) */
 #btn-switch-weapon {
   right: 118px;
-  bottom: 68px;
-  width: 54px;
-  height: 54px;
-  border-color: rgba(148, 163, 184, 0.42);
-  background: rgba(15, 23, 42, 0.8);
-  --skill-color: #38bdf8;
+  bottom: 84px;
+  width: 56px;
+  height: 56px;
+  --skill-color: #dc2626;
+  border: 2px solid #d4af68;
+  background: radial-gradient(
+    circle at 34% 28%,
+    rgba(185, 28, 28, 0.92),
+    rgba(105, 16, 24, 0.94) 66%,
+    rgba(42, 8, 16, 0.96) 100%
+  );
+  box-shadow:
+    0 0 0 2px rgba(24, 10, 14, 0.92),
+    0 0 0 3px rgba(220, 38, 38, 0.36),
+    0 0 16px rgba(220, 38, 38, 0.42),
+    inset 0 1px 4px rgba(254, 202, 202, 0.3),
+    0 6px 16px rgba(0, 0, 0, 0.58);
 }
 
-#btn-switch-weapon.skill-ready {
-  border-color: var(--skill-color);
-  background: rgba(15, 23, 42, 0.9);
-  box-shadow: 0 0 16px color-mix(in srgb, var(--skill-color) 55%, transparent);
+#btn-switch-weapon .heavy-icon {
+  width: 28px;
+  height: 28px;
+  color: #ffe4e6;
 }
 
-#btn-switch-weapon .switch-icon {
-  font-size: 14px;
-  line-height: 1;
+#btn-switch-weapon.combo-primed {
+  border-color: #facc15;
+  background: radial-gradient(
+    circle at 34% 28%,
+    rgba(220, 38, 38, 0.96),
+    rgba(136, 19, 55, 0.95) 66%,
+    rgba(58, 10, 20, 0.98) 100%
+  );
+  box-shadow:
+    0 0 0 2px rgba(32, 10, 14, 0.92),
+    0 0 0 3.5px rgba(250, 204, 21, 0.78),
+    0 0 22px rgba(239, 68, 68, 0.74),
+    inset 0 0 10px rgba(254, 226, 226, 0.34);
+}
+
+#btn-switch-weapon.skill-ready.pressed,
+#btn-switch-weapon.skill-ready:active,
+#btn-switch-weapon.pressed,
+#btn-switch-weapon:active {
+  transform: scale(0.92);
+  border-color: #fef08a;
+  box-shadow:
+    0 0 0 3px rgba(250, 204, 21, 0.8),
+    0 0 24px rgba(248, 113, 113, 0.9),
+    inset 0 0 12px rgba(255, 255, 255, 0.32);
+}
+
+#btn-switch-weapon .heavy-combo-hint {
+  position: absolute;
+  right: -18px;
+  bottom: -2px;
+  z-index: 4;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  background: rgba(24, 12, 16, 0.94);
+  border: 1px solid rgba(212, 175, 104, 0.78);
+  color: #f6dfad;
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.78);
   pointer-events: none;
+  transition: transform 0.08s ease-out, border-color 0.08s ease-out, color 0.08s ease-out, box-shadow 0.08s ease-out;
 }
 
-#btn-switch-weapon span {
-  font-size: 10px;
-  letter-spacing: 0.02em;
+#btn-switch-weapon.combo-primed .heavy-combo-hint {
+  background: linear-gradient(135deg, rgba(153, 27, 27, 0.96), rgba(88, 12, 24, 0.96));
+  border-color: #fde047;
+  color: #fef08a;
+  box-shadow:
+    0 0 12px rgba(250, 204, 21, 0.62),
+    0 2px 6px rgba(0, 0, 0, 0.82);
+  transform: scale(1.06);
 }
 
-/* 外環 3（10 點半方向）：無雙大招 (58px，紫金光暈) */
+/* 外環 3（10 點半方向）：無雙大招 (58px 未滿低調夜紫 -> 就緒月蝕紫金光暈) */
 #btn-ultimate {
-  right: 84px;
-  bottom: 132px;
+  right: 80px;
+  bottom: 150px;
   width: 58px;
   height: 58px;
-  border-color: rgba(168, 85, 247, 0.5);
-  background: rgba(24, 16, 42, 0.82);
-  color: #e9d5ff;
+  border: 1.5px solid rgba(167, 139, 250, 0.36);
+  background: radial-gradient(
+    circle at 35% 28%,
+    rgba(44, 30, 68, 0.88),
+    rgba(16, 12, 28, 0.94) 76%
+  );
+  color: #c4b5fd;
+  box-shadow:
+    0 0 0 1.5px rgba(10, 8, 20, 0.9),
+    0 6px 14px rgba(0, 0, 0, 0.54);
+}
+
+#btn-ultimate .ult-ornament {
+  color: #94a3b8;
+  opacity: 0.24;
+  transition: opacity 0.14s ease-out, color 0.14s ease-out;
+}
+
+#btn-ultimate .ult-icon {
+  width: 30px;
+  height: 30px;
+  color: #a78bfa;
+  opacity: 0.72;
+}
+
+#btn-ultimate .action-label {
+  font-variant-numeric: tabular-nums;
+  color: #d8b4fe;
 }
 
 #btn-ultimate.ult-ready {
-  border-color: rgba(250, 204, 21, 0.92);
-  background: radial-gradient(circle at 35% 28%, rgba(126, 34, 206, 0.8), rgba(30, 18, 52, 0.92));
+  border: 2px solid #f2cc6c;
+  background: radial-gradient(
+    circle at 35% 28%,
+    rgba(147, 51, 234, 0.92),
+    rgba(59, 7, 100, 0.95) 68%,
+    rgba(28, 10, 52, 0.97) 100%
+  );
   color: #fef08a;
-  box-shadow: 0 0 18px rgba(250, 204, 21, 0.48), 0 0 10px rgba(168, 85, 247, 0.52);
+  box-shadow:
+    0 0 0 2px rgba(28, 14, 48, 0.92),
+    0 0 22px rgba(250, 204, 21, 0.54),
+    0 0 14px rgba(168, 85, 247, 0.66),
+    inset 0 1px 6px rgba(254, 240, 138, 0.42);
+}
+
+#btn-ultimate.ult-ready .ult-ornament {
+  color: #f6d578;
+  opacity: 1;
+}
+
+#btn-ultimate.ult-ready .ult-icon {
+  color: #fde68a;
+  opacity: 1;
+}
+
+#btn-ultimate.ult-ready .action-label {
+  color: #fef3c7;
 }
 
 #btn-ultimate.ult-ready.pressed,
 #btn-ultimate.ult-ready:active {
+  transform: scale(0.92);
   border-color: #fef9c3;
   box-shadow:
-    0 0 0 3px rgba(254, 240, 138, 0.68),
-    0 0 24px rgba(250, 204, 21, 0.9),
-    inset 0 0 12px rgba(255, 255, 255, 0.26);
+    0 0 0 3px rgba(254, 240, 138, 0.72),
+    0 0 26px rgba(250, 204, 21, 0.92),
+    inset 0 0 12px rgba(255, 255, 255, 0.28);
 }
 
-#btn-ultimate .ult-icon {
-  font-size: 16px;
-  line-height: 1;
-  pointer-events: none;
-}
-
-#btn-ultimate span:last-child {
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-}
-
-/* 外環 4（12 點鐘正上方）：跳躍 (48px) */
+/* 外環 4（12 點鐘正上方）：跳躍 (48px 暗金細框 + 羽翼徽記) */
 #btn-jump {
-  right: 10px;
-  bottom: 144px;
+  right: 8px;
+  bottom: 146px;
   width: 48px;
   height: 48px;
+  border: 1.5px solid rgba(214, 184, 122, 0.72);
+  background: radial-gradient(
+    circle at 35% 28%,
+    rgba(38, 46, 66, 0.9),
+    rgba(12, 16, 28, 0.95) 75%
+  );
 }
 
-#btn-jump svg {
-  width: 18px;
-  height: 18px;
-  color: #cbd5e1;
+#btn-jump .jump-icon {
+  width: 24px;
+  height: 24px;
+  color: #f5e4bc;
 }
 
-/* 獨立機能鈕 1（閃避左上方外側）：藥水 (48px，翠綠光暈 + 瓶數 Badge) */
+/* 獨立機能鈕 1（閃避左上方外側）：藥水 (48px 暗金翠綠玻璃 + 瓶數徽章) */
 #btn-potion {
-  right: 176px;
-  bottom: 30px;
+  right: 178px;
+  bottom: 26px;
   width: 48px;
   height: 48px;
-  overflow: visible;
-  border-color: rgba(52, 211, 153, 0.84);
-  background: radial-gradient(circle at 35% 30%, rgba(16, 185, 129, 0.44), rgba(6, 78, 59, 0.86));
+  border: 1.5px solid rgba(212, 175, 104, 0.74);
+  background: radial-gradient(
+    circle at 35% 28%,
+    rgba(16, 94, 68, 0.9),
+    rgba(7, 38, 30, 0.95) 76%
+  );
   color: #d1fae5;
-  box-shadow: 0 0 15px rgba(16, 185, 129, 0.38);
+  box-shadow:
+    0 0 0 1.5px rgba(8, 22, 18, 0.9),
+    0 0 14px rgba(16, 185, 129, 0.34),
+    0 6px 14px rgba(0, 0, 0, 0.56);
 }
 
 #btn-potion.pressed,
 #btn-potion:active {
+  transform: scale(0.92);
   border-color: #ecfdf5;
   box-shadow:
     0 0 0 3px rgba(167, 243, 208, 0.65),
     0 0 22px rgba(52, 211, 153, 0.88);
 }
 
-#btn-potion .potion-mask-clip {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  overflow: hidden;
-  pointer-events: none;
-}
-
 #btn-potion.empty,
 #btn-potion.cooling {
-  opacity: 0.58;
+  opacity: 0.56;
 }
 
 #btn-potion.empty {
@@ -885,26 +1052,22 @@ body.phase-combat.mode-boss-rush #boss-alert-banner {
 }
 
 #btn-potion .potion-icon {
-  font-size: 14px;
-  line-height: 1;
-  pointer-events: none;
-}
-
-#btn-potion .potion-text {
-  font-size: 9px;
-  line-height: 1;
+  width: 24px;
+  height: 24px;
+  color: #bbf7d0;
 }
 
 #btn-potion .potion-badge {
   position: absolute;
   top: -4px;
   right: -4px;
-  min-width: 17px;
-  height: 17px;
+  z-index: 4;
+  min-width: 18px;
+  height: 18px;
   padding: 0 4px;
   border-radius: 999px;
-  background: #059669;
-  border: 1.5px solid #a7f3d0;
+  background: linear-gradient(145deg, #16a34a, #065f46);
+  border: 1.5px solid #e2c078;
   color: #ffffff;
   font-size: 10px;
   font-weight: 800;
@@ -912,36 +1075,49 @@ body.phase-combat.mode-boss-rush #boss-alert-banner {
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
   pointer-events: none;
 }
 
-/* 獨立機能鈕 2（無雙大招右上方）：鎖定 (42px) */
+/* 獨立機能鈕 2（無雙大招右上方）：鎖定 (44px 銀藍準心) */
 #btn-lock {
-  right: 36px;
-  bottom: 202px;
+  right: 34px;
+  bottom: 210px;
   width: 44px;
   height: 44px;
-  border-color: rgba(148, 163, 184, 0.42);
-  background: rgba(15, 23, 42, 0.78);
+  border: 1.5px solid rgba(176, 190, 212, 0.58);
+  background: radial-gradient(
+    circle at 35% 28%,
+    rgba(38, 48, 68, 0.88),
+    rgba(12, 18, 30, 0.94) 75%
+  );
 }
 
 #btn-lock .lock-icon {
-  font-size: 13px;
-  line-height: 1;
-  pointer-events: none;
-}
-
-#btn-lock span:last-child {
-  font-size: 9px;
-  letter-spacing: 0.01em;
+  width: 22px;
+  height: 22px;
+  color: #cbd5e1;
 }
 
 #btn-lock.locked {
   border-color: #facc15;
-  background: rgba(113, 63, 18, 0.82);
+  background: radial-gradient(
+    circle at 35% 28%,
+    rgba(161, 98, 7, 0.9),
+    rgba(66, 32, 6, 0.95) 75%
+  );
   color: #fef08a;
-  box-shadow: 0 0 18px rgba(250, 204, 21, 0.56);
+  box-shadow:
+    0 0 0 1.5px rgba(28, 16, 4, 0.9),
+    0 0 18px rgba(250, 204, 21, 0.56);
+}
+
+#btn-lock.locked .lock-icon {
+  color: #fef08a;
+}
+
+#btn-lock.locked .action-label {
+  color: #fef08a;
 }
 
 /* Upper-Right Safe Rail (Combo + Lightweight Buffs + Stance Label, clear of thumb wheel) */

@@ -55,6 +55,8 @@ export interface StatusBarsHudState {
   inMoonlightResonance: boolean;
   hasSkyBuff: boolean;
   comboLabel: string;
+  heavyHintTag?: string;
+  heavyHintPrimed?: boolean;
 }
 
 export interface ComboHudState {
@@ -163,6 +165,7 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
   const lockLabel = document.getElementById('lock-label') as HTMLElement;
   const btnSwitchWeapon = document.getElementById('btn-switch-weapon') as HTMLElement;
   const switchWeaponLabel = document.getElementById('switch-weapon-label') as HTMLElement;
+  const heavyComboHintEl = document.getElementById('heavy-combo-hint') as HTMLElement | null;
   const skillCooldownMask = document.getElementById('skill-cooldown-mask') as HTMLElement | null;
   const damageVignette = document.getElementById('damage-vignette') as HTMLElement;
   const bulletTimeVignette = document.getElementById('bullet-time-vignette') as HTMLElement;
@@ -230,6 +233,8 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
   let lastPotionCooling = false;
   let lastSkillReady = true;
   let lastSkillScaleStr = '';
+  let lastHeavyHintTag = 'C1~C4';
+  let lastHeavyHintPrimed = false;
 
   let lastPlayerHpPctStr = '';
   let lastPlayerHpText = '';
@@ -699,6 +704,18 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
       musouComboBadge.textContent = state.comboLabel;
       musouComboBadge.classList.toggle('visible', state.comboLabel.length > 0);
     }
+
+    const hintTag = state.heavyHintTag ?? 'C1~C4';
+    if (heavyComboHintEl && hintTag !== lastHeavyHintTag) {
+      lastHeavyHintTag = hintTag;
+      heavyComboHintEl.textContent = hintTag;
+    }
+
+    const hintPrimed = Boolean(state.heavyHintPrimed);
+    if (hintPrimed !== lastHeavyHintPrimed) {
+      lastHeavyHintPrimed = hintPrimed;
+      btnSwitchWeapon.classList.toggle('combo-primed', hintPrimed);
+    }
   }
 
   function syncCombo(state: ComboHudState): void {
@@ -828,6 +845,8 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
     lastPotionCooling = false;
     lastSkillScaleStr = '0.000';
     lastSkillReady = true;
+    lastHeavyHintTag = 'C1~C4';
+    lastHeavyHintPrimed = false;
     lastLockedUi = null;
 
     playerStaminaFill.style.width = '100%';
@@ -845,6 +864,10 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
       skillCooldownMask.style.transform = 'scaleY(0)';
     }
     btnSwitchWeapon.classList.add('skill-ready');
+    btnSwitchWeapon.classList.remove('combo-primed');
+    if (heavyComboHintEl) {
+      heavyComboHintEl.textContent = 'C1~C4';
+    }
 
     hideFloatingMessage();
     setBulletTimeActive(false);
@@ -855,6 +878,12 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
   function clearForOverlay(): void {
     syncLockOn(false);
     lastComboLabel = '';
+    lastHeavyHintTag = 'C1~C4';
+    lastHeavyHintPrimed = false;
+    btnSwitchWeapon.classList.remove('combo-primed');
+    if (heavyComboHintEl) {
+      heavyComboHintEl.textContent = 'C1~C4';
+    }
     musouComboBadge.classList.remove('visible');
     musouComboBadge.textContent = '';
     buffResonanceEl.classList.remove('active');

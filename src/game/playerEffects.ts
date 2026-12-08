@@ -294,6 +294,42 @@ export type WeaponSlashEffectSpec =
       z: number;
       yaw: number;
       colorHex?: number;
+    }
+  | {
+      kind: 'c1_guard_break';
+      x: number;
+      y: number;
+      z: number;
+      groundY: number;
+      yaw: number;
+      colorHex?: number;
+    }
+  | {
+      kind: 'c2_rising_dragon';
+      x: number;
+      y: number;
+      z: number;
+      groundY: number;
+      yaw: number;
+      colorHex?: number;
+    }
+  | {
+      kind: 'c3_whirlwind_break';
+      x: number;
+      y: number;
+      z: number;
+      groundY: number;
+      colorHex?: number;
+      radius?: number;
+    }
+  | {
+      kind: 'c4_radial_blast';
+      x: number;
+      y: number;
+      z: number;
+      groundY: number;
+      colorHex?: number;
+      radius?: number;
     };
 
 export type ProjectileEffectSpec =
@@ -304,6 +340,7 @@ export type ProjectileEffectSpec =
       dirZ: number;
       damage: number;
       speed?: number;
+      knockup?: number;
     }
   | {
       kind: 'starlight_arrow';
@@ -317,6 +354,10 @@ export type ProjectileEffectSpec =
       range?: number;
       scale?: number;
       radius?: number;
+      poiseDamage?: number;
+      shieldBreakMult?: number;
+      knockup?: number;
+      stunDuration?: number;
     }
   | {
       kind: 'signal_arrow';
@@ -334,6 +375,8 @@ export type ProjectileEffectSpec =
       colorHex?: number;
       poiseDamage?: number;
       shieldBreakMult?: number;
+      knockup?: number;
+      stunDuration?: number;
       isHeavyOrUlt?: boolean;
       isResonanceWave?: boolean;
     };
@@ -373,7 +416,9 @@ export interface PlayerEffectsCallbacks {
     shieldBreakMult?: number,
     isCrit?: boolean,
     isUlt?: boolean,
-    isUltFinale?: boolean
+    isUltFinale?: boolean,
+    knockup?: number,
+    stunDuration?: number
   ) => void;
   onBeamRemoved?: (beam: BeamZoneHandle) => void;
 }
@@ -1022,6 +1067,23 @@ export function createPlayerEffects(
     slot.mesh.visible = true;
   }
 
+  function acquireSlashArcSlot(): UltSlashArc {
+    let slot: UltSlashArc | null = null;
+    for (let i = 0; i < ULT_SLASH_ARC_POOL_SIZE; i++) {
+      const idx = (ultSlashArcPoolCursor + i) % ULT_SLASH_ARC_POOL_SIZE;
+      if (!ultSlashArcs[idx].active) {
+        slot = ultSlashArcs[idx];
+        ultSlashArcPoolCursor = (idx + 1) % ULT_SLASH_ARC_POOL_SIZE;
+        break;
+      }
+    }
+    if (!slot) {
+      slot = ultSlashArcs[ultSlashArcPoolCursor];
+      ultSlashArcPoolCursor = (ultSlashArcPoolCursor + 1) % ULT_SLASH_ARC_POOL_SIZE;
+    }
+    return slot;
+  }
+
   function spawnWeaponSlash(spec: WeaponSlashEffectSpec): void {
     if (spec.kind === 'katana_flash') {
       spawnKatanaFlashLine(
@@ -1035,7 +1097,9 @@ export function createPlayerEffects(
         spec.maxLife,
         spec.colorHex
       );
-    } else if (spec.kind === 'impact_ring') {
+      return;
+    }
+    if (spec.kind === 'impact_ring') {
       spawnImpactRing(
         spec.x,
         spec.z,
@@ -1045,9 +1109,113 @@ export function createPlayerEffects(
         spec.life,
         spec.y
       );
-    } else {
-      spawnAfterimage(spec.x, spec.y, spec.z, spec.yaw, spec.colorHex);
+      return;
     }
+    if (spec.kind === 'afterimage') {
+      spawnAfterimage(spec.x, spec.y, spec.z, spec.yaw, spec.colorHex);
+      return;
+    }
+
+    if (spec.kind === 'c1_guard_break') {
+      const color = spec.colorHex ?? 0x38bdf8;
+      const fwdX = Math.sin(spec.yaw);
+      const fwdZ = Math.cos(spec.yaw);
+      const fx = spec.x + fwdX * 1.45;
+      const fz = spec.z + fwdZ * 1.45;
+      spawnKatanaFlashLine(
+        fx,
+        spec.y + 0.92,
+        fz,
+        4.4,
+        spec.yaw,
+        0.04,
+        0.16,
+        0.26,
+        0xfacc15
+      );
+      spawnImpactRing(fx, fz, color, 0.38, 2.75, 0.24, spec.groundY + 0.065);
+      spawnImpactRing(fx, fz, 0xfacc15, 0.28, 2.15, 0.2, spec.groundY + 0.085);
+      spawnBurstParticles(fx, spec.y + 0.9, fz, 0xfde047, 12, 7.6, 0.28);
+      return;
+    }
+
+    if (spec.kind === 'c2_rising_dragon') {
+      const color = spec.colorHex ?? 0x38bdf8;
+      const fwdX = Math.sin(spec.yaw);
+      const fwdZ = Math.cos(spec.yaw);
+      const cx = spec.x + fwdX * 1.05;
+      const cz = spec.z + fwdZ * 1.05;
+      for (let k = 0; k < 2; k++) {
+        const slot = acquireSlashArcSlot();
+        slot.active = true;
+        slot.life = 0.28;
+        slot.maxLife = 0.28;
+        slot.startScale = 0.92 + k * 0.16;
+        slot.endScale = 1.95 + k * 0.24;
+        slot.mesh.material.color.setHex(k === 0 ? color : 0xfde047);
+        slot.mesh.material.opacity = 0.92;
+        slot.mesh.position.set(cx, spec.y + 0.72 + k * 0.55, cz);
+        slot.mesh.rotation.set(
+          Math.PI * 0.16,
+          spec.yaw + (k === 0 ? -0.35 : 0.45),
+          (k === 0 ? 1 : -1) * 1.18
+        );
+        slot.mesh.scale.setScalar(slot.startScale);
+        slot.mesh.visible = true;
+      }
+      spawnImpactRing(cx, cz, color, 0.42, 2.85, 0.26, spec.groundY + 0.06);
+      spawnBurstParticles(cx, spec.y + 0.85, cz, color, 10, 6.2, 0.34);
+      spawnBurstParticles(cx, spec.y + 1.35, cz, 0xfef08a, 8, 7.4, 0.38);
+      return;
+    }
+
+    if (spec.kind === 'c3_whirlwind_break') {
+      const color = spec.colorHex ?? 0x38bdf8;
+      const r = spec.radius ?? 3.4;
+      for (let k = 0; k < 3; k++) {
+        const slot = acquireSlashArcSlot();
+        slot.active = true;
+        slot.life = 0.26;
+        slot.maxLife = 0.26;
+        slot.startScale = 0.95;
+        slot.endScale = Math.max(1.8, r * 0.62);
+        slot.mesh.material.color.setHex(k === 2 ? 0xfacc15 : color);
+        slot.mesh.material.opacity = 0.9;
+        slot.mesh.position.set(spec.x, spec.y + 0.78 + k * 0.14, spec.z);
+        slot.mesh.rotation.set(
+          Math.PI * 0.48 + (k - 1) * 0.26,
+          (k / 3) * Math.PI * 2,
+          (k % 2 === 0 ? 1 : -1) * 0.32
+        );
+        slot.mesh.scale.setScalar(slot.startScale);
+        slot.mesh.visible = true;
+      }
+      spawnImpactRing(spec.x, spec.z, color, 0.55, r * 1.05, 0.3, spec.groundY + 0.07);
+      spawnImpactRing(spec.x, spec.z, 0xfacc15, 0.35, r * 0.85, 0.25, spec.groundY + 0.09);
+      spawnBurstParticles(spec.x, spec.y + 0.95, spec.z, 0xfacc15, 16, 8.0, 0.34);
+      return;
+    }
+
+    // c4_radial_blast
+    const color = spec.colorHex ?? 0x38bdf8;
+    const r = spec.radius ?? 4.3;
+    for (let k = 0; k < 2; k++) {
+      const slot = acquireSlashArcSlot();
+      slot.active = true;
+      slot.life = 0.3;
+      slot.maxLife = 0.3;
+      slot.startScale = 1.1;
+      slot.endScale = Math.max(2.35, r * 0.68);
+      slot.mesh.material.color.setHex(k === 0 ? color : 0xe0f2fe);
+      slot.mesh.material.opacity = 0.94;
+      slot.mesh.position.set(spec.x, spec.y + 0.82 + k * 0.12, spec.z);
+      slot.mesh.rotation.set(Math.PI * 0.5, k * Math.PI, k === 0 ? 0.08 : -0.08);
+      slot.mesh.scale.setScalar(slot.startScale);
+      slot.mesh.visible = true;
+    }
+    spawnImpactRing(spec.x, spec.z, color, 0.7, r * 1.12, 0.34, spec.groundY + 0.065);
+    spawnImpactRing(spec.x, spec.z, 0xfef08a, 0.45, r * 0.88, 0.28, spec.groundY + 0.088);
+    spawnBurstParticles(spec.x, spec.y + 0.9, spec.z, color, 20, 9.2, 0.38);
   }
 
   function spawnProjectile(spec: ProjectileEffectSpec): void {
@@ -1101,6 +1269,7 @@ export function createPlayerEffects(
           knockbackScale: 0.5,
           poiseDamage: Math.round(18 * poiseBonusMult),
           shieldBreakMult: mods.poiseBreakMultBonus > 0 ? poiseBonusMult : undefined,
+          knockup: spec.knockup,
           isCrit: orbCrit.isCrit,
         },
       };
@@ -1207,8 +1376,14 @@ export function createPlayerEffects(
           radius,
           isRadial: true,
           knockbackScale: piercing ? 1.15 : 0.4,
-          poiseDamage: Math.round((piercing ? 34 : 18) * poiseBonusMult),
-          shieldBreakMult: mods.poiseBreakMultBonus > 0 ? poiseBonusMult : undefined,
+          poiseDamage: Math.round((spec.poiseDamage ?? (piercing ? 34 : 18)) * poiseBonusMult),
+          shieldBreakMult:
+            (spec.shieldBreakMult ?? 1.0) + mods.poiseBreakMultBonus > 1.0
+              ? (spec.shieldBreakMult ?? 1.0) + mods.poiseBreakMultBonus
+              : undefined,
+          knockup: spec.knockup,
+          stunDuration: spec.stunDuration,
+          isHeavyOrUlt: piercing || Boolean(spec.knockup) || Boolean(spec.stunDuration),
           isCrit: arrowCrit.isCrit,
         },
       };
@@ -1321,6 +1496,8 @@ export function createPlayerEffects(
         knockbackScale: isTwinWave ? 0.8 : 1.45,
         poiseDamage: Math.round(basePoise * wavePoiseMult),
         shieldBreakMult: mergedShieldBreak > 1.0 ? mergedShieldBreak : undefined,
+        knockup: spec.knockup,
+        stunDuration: spec.stunDuration,
         isHeavyOrUlt: spec.isHeavyOrUlt ?? !isTwinWave,
         isCrit: waveCrit.isCrit,
         isResonanceWave,
@@ -1369,14 +1546,17 @@ export function createPlayerEffects(
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       });
       const ring = new THREE.Mesh(sharedGeos.pillarRing, ringMat);
       ring.rotation.x = -Math.PI * 0.5;
-      ring.position.y = 0.05;
+      ring.position.y = 0.06;
       group.add(ring);
 
       scene.add(group);
-      spawnImpactRing(x, z, 0xa855f7, 0.7, 3.8, 0.42, groundY + 0.05);
+      spawnImpactRing(x, z, 0xa855f7, 0.7, 3.8, 0.42, groundY + 0.08);
       spawnBurstParticles(x, groundY + 1.0, z, 0xc084fc, 20, 7.5, 0.5);
 
       starfallZones.push({
@@ -1418,10 +1598,13 @@ export function createPlayerEffects(
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       });
       const disk = new THREE.Mesh(sharedGeos.blackHoleDisk, diskMat);
       disk.rotation.x = -Math.PI * 0.5;
-      disk.position.y = 0.08;
+      disk.position.y = 0.065;
       group.add(disk);
 
       const outerRingMat = new THREE.MeshBasicMaterial({
@@ -1431,10 +1614,13 @@ export function createPlayerEffects(
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       });
       const outerRing = new THREE.Mesh(sharedGeos.blackHoleOuter, outerRingMat);
       outerRing.rotation.x = -Math.PI * 0.5;
-      outerRing.position.y = 0.09;
+      outerRing.position.y = 0.085;
       group.add(outerRing);
 
       scene.add(group);
@@ -1461,7 +1647,7 @@ export function createPlayerEffects(
     // arrow_rain
     const { x: centerX, z: centerZ, groundY } = spec;
     const ringGroup = new THREE.Group();
-    ringGroup.position.set(centerX, groundY + 0.04, centerZ);
+    ringGroup.position.set(centerX, groundY + 0.045, centerZ);
 
     const outerMat = new THREE.MeshBasicMaterial({
       color: 0xfacc15,
@@ -1470,9 +1656,13 @@ export function createPlayerEffects(
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     const outer = new THREE.Mesh(sharedGeos.rainRing, outerMat);
     outer.rotation.x = -Math.PI * 0.5;
+    outer.position.y = 0.02;
     ringGroup.add(outer);
 
     const fillMat = new THREE.MeshBasicMaterial({
@@ -1482,9 +1672,13 @@ export function createPlayerEffects(
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
     const fill = new THREE.Mesh(sharedGeos.rainFill, fillMat);
     fill.rotation.x = -Math.PI * 0.5;
+    fill.position.y = 0.008;
     ringGroup.add(fill);
 
     scene.add(ringGroup);
@@ -1605,19 +1799,7 @@ export function createPlayerEffects(
       const fwdX = Math.sin(spec.facingYaw);
       const fwdZ = Math.cos(spec.facingYaw);
       for (let k = 0; k < 2; k++) {
-        let slot: UltSlashArc | null = null;
-        for (let i = 0; i < ULT_SLASH_ARC_POOL_SIZE; i++) {
-          const idx = (ultSlashArcPoolCursor + i) % ULT_SLASH_ARC_POOL_SIZE;
-          if (!ultSlashArcs[idx].active) {
-            slot = ultSlashArcs[idx];
-            ultSlashArcPoolCursor = (idx + 1) % ULT_SLASH_ARC_POOL_SIZE;
-            break;
-          }
-        }
-        if (!slot) {
-          slot = ultSlashArcs[ultSlashArcPoolCursor];
-          ultSlashArcPoolCursor = (ultSlashArcPoolCursor + 1) % ULT_SLASH_ARC_POOL_SIZE;
-        }
+        const slot = acquireSlashArcSlot();
         slot.active = true;
         slot.life = 0.24;
         slot.maxLife = 0.24;
@@ -1961,6 +2143,7 @@ export function createPlayerEffects(
     });
     const outer = new THREE.Mesh(outerGeo, outerMat);
     outer.rotation.x = -Math.PI * 0.5;
+    outer.position.y = 0.018;
     ringGroup.add(outer);
     geometries.push(outerGeo);
     materials.push(outerMat);
@@ -2145,9 +2328,43 @@ export function createPlayerEffects(
       const pulseTimes = [0.05, 0.3, 0.56, 0.82];
       while (z.pulseIndex < pulseTimes.length && t >= pulseTimes[z.pulseIndex]) {
         z.pulseIndex += 1;
-        callbacks.emitRadialPulse(z.x, z.z, 3.55, 34 + z.bonusDamage, 0.7, undefined, 3, z.groundY);
-        spawnImpactRing(z.x, z.z, 0xc084fc, 0.55, 3.5, 0.28, z.groundY + 0.05);
-        spawnBurstParticles(z.x, z.groundY + 1.1, z.z, 0xe9d5ff, 10, 6.2, 0.34);
+        const isFinalPulse = z.pulseIndex === pulseTimes.length;
+        callbacks.emitRadialPulse(
+          z.x,
+          z.z,
+          isFinalPulse ? 3.9 : 3.55,
+          (isFinalPulse ? 44 : 34) + z.bonusDamage,
+          isFinalPulse ? 1.1 : 0.7,
+          undefined,
+          3,
+          z.groundY,
+          undefined,
+          isFinalPulse ? 78 : 28,
+          isFinalPulse ? 2.2 : undefined,
+          false,
+          false,
+          false,
+          undefined,
+          isFinalPulse ? 1.75 : undefined
+        );
+        spawnImpactRing(
+          z.x,
+          z.z,
+          isFinalPulse ? 0xfacc15 : 0xc084fc,
+          0.55,
+          isFinalPulse ? 4.0 : 3.5,
+          0.28,
+          z.groundY + (isFinalPulse ? 0.095 : 0.08)
+        );
+        spawnBurstParticles(
+          z.x,
+          z.groundY + 1.1,
+          z.z,
+          isFinalPulse ? 0xfacc15 : 0xe9d5ff,
+          isFinalPulse ? 14 : 10,
+          6.8,
+          0.34
+        );
       }
 
       const fade = t < 0.12 ? t / 0.12 : Math.max(0, 1 - (t - 0.12) / 0.88);
@@ -2207,9 +2424,16 @@ export function createPlayerEffects(
               spawnBurstParticles(hx, bh.groundY + 1.0, hz, 0xe9d5ff, 12, 7.2, 0.36);
             },
             3,
-            bh.groundY
+            bh.groundY,
+            undefined,
+            82,
+            1.9,
+            false,
+            false,
+            false,
+            4.5
           );
-          spawnImpactRing(bh.x, bh.z, 0xc084fc, 0.5, 5.0, 0.38, bh.groundY + 0.05);
+          spawnImpactRing(bh.x, bh.z, 0xc084fc, 0.5, 5.0, 0.38, bh.groundY + 0.1);
           spawnBurstParticles(bh.x, bh.groundY + 1.0, bh.z, 0xf3e8ff, 28, 9.5, 0.45);
           soundManager.playBossSlam();
         }
@@ -2303,9 +2527,43 @@ export function createPlayerEffects(
         if (a.y <= zone.groundY + 0.18) {
           releaseArrowMesh(a.mesh);
           zone.arrows.splice(j, 1);
-          spawnBurstParticles(a.x, zone.groundY + 0.28, a.z, 0xfacc15, 8, 5.2, 0.25);
-          spawnImpactRing(a.x, a.z, 0xfef08a, 0.28, 1.85, 0.22, zone.groundY + 0.05);
-          callbacks.emitRadialPulse(a.x, a.z, 2.6, 16, 0.24, undefined, 3, zone.groundY);
+          const isFinalArrow = zone.spawnedCount >= zone.totalArrows && zone.arrows.length === 0;
+          spawnBurstParticles(
+            a.x,
+            zone.groundY + 0.28,
+            a.z,
+            0xfacc15,
+            isFinalArrow ? 14 : 8,
+            isFinalArrow ? 6.8 : 5.2,
+            0.26
+          );
+          spawnImpactRing(
+            a.x,
+            a.z,
+            0xfef08a,
+            0.28,
+            isFinalArrow ? 3.2 : 1.85,
+            0.24,
+            zone.groundY + 0.075
+          );
+          callbacks.emitRadialPulse(
+            isFinalArrow ? zone.centerX : a.x,
+            isFinalArrow ? zone.centerZ : a.z,
+            isFinalArrow ? zone.radius : 2.6,
+            isFinalArrow ? 32 : 16,
+            isFinalArrow ? 0.9 : 0.24,
+            undefined,
+            3,
+            zone.groundY,
+            undefined,
+            isFinalArrow ? 64 : 18,
+            isFinalArrow ? 2.0 : undefined,
+            false,
+            false,
+            false,
+            undefined,
+            isFinalArrow ? 1.45 : undefined
+          );
           soundManager.playBowShoot(0.42);
         }
       }

@@ -2257,6 +2257,7 @@ function tick(): void {
         }
       }
       const bossRushSnap = combatMode === 'boss_rush' ? bossRushManager.getSnapshot() : null;
+      const heavyDerivation = session.player.getHeavyDerivationState();
 
       battleHud.updateHud({
         isPlaying: isPlayingHud,
@@ -2298,6 +2299,8 @@ function tick(): void {
           inMoonlightResonance: totalMoonlightResonance,
           hasSkyBuff: session.player.getSkyBuffRemaining() > 0,
           comboLabel: session.player.getCurrentComboLabel(),
+          heavyHintTag: heavyDerivation.tag,
+          heavyHintPrimed: heavyDerivation.primed,
         },
         ultimateCooldownTimer: combatState.ultimateCooldownTimer,
         ultimateMaxCooldown: ULTIMATE_COOLDOWN_SEC,

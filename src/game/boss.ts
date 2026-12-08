@@ -3852,8 +3852,11 @@ export function createBoss(
       }
 
       if (hp > 0 && phaseState !== 'staggered' && !(isSaintess && saintessShieldActive)) {
+        const stunBreakMult = hb.stunDuration && hb.stunDuration > 0 ? 1.3 : 1;
         const poiseDmg =
-          (hb.poiseDamage ?? 18) * (hb.shieldBreakMult && hb.shieldBreakMult > 1 ? 1.2 : 1);
+          (hb.poiseDamage ?? 18) *
+          (hb.shieldBreakMult && hb.shieldBreakMult > 1 ? 1.2 : 1) *
+          stunBreakMult;
         poise = Math.max(0, poise - poiseDmg);
         poiseRegenDelay = 4.2;
         if (poise <= 0) {

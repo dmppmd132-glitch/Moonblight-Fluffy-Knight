@@ -107,6 +107,9 @@ export interface EnemyEntity {
   poise: number;
   maxPoise: number;
   staggerTimer: number;
+  stunTimer: number;
+  airY: number;
+  airVy: number;
   alive: boolean;
   dying: boolean;
   deathTimer: number;
@@ -1682,6 +1685,9 @@ export function createEnemyManager(
       poise: maxPoiseForEntity,
       maxPoise: maxPoiseForEntity,
       staggerTimer: 0,
+      stunTimer: 0,
+      airY: 0,
+      airVy: 0,
       alive: true,
       dying: false,
       deathTimer: 0,
@@ -1861,6 +1867,7 @@ export function createEnemyManager(
     dist: number
   ): { killed: boolean; guardBroken: boolean } {
     const isStaggered = en.maxPoise > 0 && en.staggerTimer > 0;
+    const isStunned = en.stunTimer > 0;
     const ex = en.root.position.x;
     const ez = en.root.position.z;
 
@@ -1877,6 +1884,7 @@ export function createEnemyManager(
     const shieldBlocked =
       en.archetype === 'shielded' &&
       en.staggerTimer <= 0 &&
+      en.stunTimer <= 0 &&
       frontDot > 0.3 &&
       !hitbox.isRadial;
     const isFlankOrBack = en.archetype === 'shielded' && !shieldBlocked;
@@ -1884,6 +1892,8 @@ export function createEnemyManager(
     let dmgMultiplier = 1.0;
     if (isStaggered) {
       dmgMultiplier = 1.5;
+    } else if (isStunned) {
+      dmgMultiplier = 1.25;
     } else if (shieldBlocked) {
       dmgMultiplier = hitbox.isHeavyOrUlt ? 0.45 : 0.3;
     } else if (isFlankOrBack && frontDot < -0.35) {
@@ -1916,12 +1926,15 @@ export function createEnemyManager(
       en.vx = nx * knockPower * (shieldBlocked ? 0.12 : 0.22);
       en.vz = nz * knockPower * (shieldBlocked ? 0.12 : 0.22);
       const basePoiseDmg = hitbox.poiseDamage ?? (hitbox.comboStep >= 3 ? 42 : 16);
+      const stunBonusMult = hitbox.stunDuration && hitbox.stunDuration > 0 ? 1.35 : 1.0;
       const shieldMult = hitbox.shieldBreakMult ?? 1.0;
       const poiseDmg = shieldBlocked
-        ? Math.max(4, Math.round(basePoiseDmg * 0.45 * shieldMult))
+        ? Math.max(4, Math.round(basePoiseDmg * 0.45 * shieldMult * stunBonusMult))
         : isFlankOrBack
-          ? Math.round(basePoiseDmg * 2.2 * Math.max(1.0, shieldMult * 0.72))
-          : Math.round(basePoiseDmg * (en.isElite ? Math.max(1.0, shieldMult * 0.75) : 1.0));
+          ? Math.round(basePoiseDmg * 2.2 * Math.max(1.0, shieldMult * 0.72) * stunBonusMult)
+          : Math.round(
+              basePoiseDmg * (en.isElite ? Math.max(1.0, shieldMult * 0.75) : 1.0) * stunBonusMult
+            );
       en.poise = Math.max(0, en.poise - poiseDmg);
 
       if (shieldBlocked && en.shieldCoreMat) {
@@ -1932,7 +1945,8 @@ export function createEnemyManager(
 
       if (en.poise <= 0) {
         guardBroken = true;
-        en.staggerTimer = 2.0;
+        en.staggerTimer = Math.max(2.0, hitbox.stunDuration ?? 0);
+        en.stunTimer = 0;
         en.attackState = 'none';
         en.stateTimer = 0;
         en.dashHitDealt = false;
@@ -1940,29 +1954,47 @@ export function createEnemyManager(
         clearEnemyTelegraphs(en);
         en.vx = nx * knockPower * 1.15;
         en.vz = nz * knockPower * 1.15;
+        if (hitbox.knockup && hitbox.knockup > 0) {
+          en.airVy = Math.max(en.airVy, hitbox.knockup * 0.85);
+        }
         en.bodyPivot.scale.setScalar(en.baseScale);
         en.bodyPivot.position.z = 0;
         soundManager.playGuardBreak();
         spawnEnemyShockwave(ex, en.root.position.y, ez, 0xfacc15, 2.9);
         spawnBurst(ex, en.root.position.y + 1.25, ez, 0xfacc15, 20, 7.8, 0.46);
         spawnBreakPopup(ex, popupY + 0.28, ez);
+      } else if (hitbox.knockup && hitbox.knockup > 0) {
+        en.airVy = Math.max(en.airVy, hitbox.knockup * 0.25);
       }
     } else {
       en.vx = nx * knockPower;
       en.vz = nz * knockPower;
       en.telegraphTimer = 0;
+      const shouldStun = Boolean(hitbox.stunDuration && hitbox.stunDuration > 0);
+      const shouldLaunch = Boolean(hitbox.knockup && hitbox.knockup > 0);
+      if (shouldLaunch && hitbox.knockup) {
+        en.airVy = Math.max(en.airVy, hitbox.knockup);
+      }
+      if (shouldStun && hitbox.stunDuration) {
+        en.stunTimer = Math.max(en.stunTimer, hitbox.stunDuration);
+        spawnBurst(ex, en.root.position.y + 1.25, ez, 0xfacc15, 10, 5.2, 0.34);
+      }
       if (
+        shouldStun ||
+        (shouldLaunch && (hitbox.knockup ?? 0) >= 5) ||
         en.attackState === 'dash_windup' ||
         en.attackState === 'dash_execute' ||
         en.attackState === 'ranged_windup'
       ) {
-        en.attackState = 'none';
-        en.stateTimer = 0;
-        en.dashHitDealt = false;
-        clearEnemyTelegraphs(en);
-        en.bodyPivot.scale.setScalar(en.baseScale);
-        en.bodyPivot.rotation.x = 0;
-        en.bodyPivot.position.z = 0;
+        if (en.attackState !== 'none') {
+          en.attackState = 'none';
+          en.stateTimer = 0;
+          en.dashHitDealt = false;
+          clearEnemyTelegraphs(en);
+          en.bodyPivot.scale.setScalar(en.baseScale);
+          en.bodyPivot.rotation.x = 0;
+          en.bodyPivot.position.z = 0;
+        }
       } else if (
         (en.attackState === 'slam_windup' || en.attackState === 'shield_bash_windup') &&
         hitbox.comboStep === 3
@@ -2022,6 +2054,7 @@ export function createEnemyManager(
       en.deathTimer = 0.34;
       en.telegraphTimer = 0;
       en.staggerTimer = 0;
+      en.stunTimer = 0;
       en.attackState = 'none';
       en.stateTimer = 0;
       en.dashHitDealt = false;
@@ -2233,6 +2266,9 @@ export function createEnemyManager(
           en.respawnTimer = en.noRespawn ? -1 : 3.5;
           en.vx = 0;
           en.vz = 0;
+          en.stunTimer = 0;
+          en.airY = 0;
+          en.airVy = 0;
           clearEnemyTelegraphs(en);
           if (en.noRespawn) {
             enemyHud.removeEnemyHud(en.id);
@@ -2290,6 +2326,8 @@ export function createEnemyManager(
           en.bodyPivot.scale.setScalar(en.baseScale);
           en.bodyPivot.rotation.set(0, 0, 0);
           en.bodyPivot.position.z = 0;
+          en.airY = 0;
+          en.airVy = 0;
           en.armorMat.emissive.copy(coreBaseEmissive);
           en.armorMat.emissiveIntensity = coreBaseEmissiveIntensity;
           en.spikeMat.emissive.setHex(0x000000);
@@ -2333,6 +2371,9 @@ export function createEnemyManager(
           en.hp = en.maxHp;
           en.poise = en.maxPoise;
           en.staggerTimer = 0;
+          en.stunTimer = 0;
+          en.airY = 0;
+          en.airVy = 0;
           syncHpUi(en);
           enemyHud.setEnemyHudHidden(en.id, false);
           en.vx = 0;
@@ -2478,10 +2519,20 @@ export function createEnemyManager(
       const dist = Math.hypot(dx, dz);
       const aggroRange = en.archetype === 'ranged' ? 21.0 : 16.5;
 
+      if (en.airY > 0 || en.airVy > 0) {
+        en.airVy -= 25 * dt;
+        en.airY += en.airVy * dt;
+        if (en.airY <= 0) {
+          en.airY = 0;
+          en.airVy = 0;
+        }
+      }
+
       if (en.staggerTimer > 0) {
         // 破防 2 秒大硬直：無法移動／攻擊，承受 1.5 倍易傷
         en.staggerTimer = Math.max(0, en.staggerTimer - dt);
         en.bodyPivot.rotation.x = THREE.MathUtils.lerp(en.bodyPivot.rotation.x, 0.36, 12 * dt);
+        en.bodyPivot.rotation.z = THREE.MathUtils.lerp(en.bodyPivot.rotation.z, 0, 12 * dt);
         en.bodyPivot.position.y = 0.84 * en.baseScale;
         en.bodyPivot.position.z = 0;
         if (en.flashTimer <= 0) {
@@ -2496,6 +2547,25 @@ export function createEnemyManager(
           en.auraRing.material.color.setHex(getBaseAuraColor(en));
           en.auraRing.material.opacity = en.isElite ? 0.54 : 0.36;
           syncHpUi(en);
+        }
+      } else if (en.stunTimer > 0) {
+        // C3 末段震暈硬直：暈眩期間無法移動與攻擊，承受 1.25 倍易傷
+        en.stunTimer = Math.max(0, en.stunTimer - dt);
+        en.bodyPivot.rotation.x = THREE.MathUtils.lerp(en.bodyPivot.rotation.x, 0.24, 12 * dt);
+        en.bodyPivot.rotation.z = Math.sin(elapsed * 18 + en.phase) * 0.16;
+        en.bodyPivot.position.y = 0.92 * en.baseScale;
+        en.bodyPivot.position.z = 0;
+        if (en.flashTimer <= 0) {
+          en.eyeMat.emissive.setHex(0xfacc15);
+          en.eyeMat.emissiveIntensity = 2.2 + Math.sin(elapsed * 20) * 1.3;
+          en.auraRing.material.color.setHex(0xfacc15);
+          en.auraRing.material.opacity = 0.68;
+        }
+        if (en.stunTimer <= 0) {
+          en.bodyPivot.rotation.x = 0;
+          en.bodyPivot.rotation.z = 0;
+          en.auraRing.material.color.setHex(getBaseAuraColor(en));
+          en.auraRing.material.opacity = en.isElite ? 0.54 : 0.36;
         }
       } else if (en.attackState === 'dash_windup') {
         // 衝鋒型蓄力：鎖定直線路徑並在地面動態填充紅色衝鋒預警帶
@@ -2838,6 +2908,7 @@ export function createEnemyManager(
           1.05 * en.baseScale + Math.sin(elapsed * 2.6 + en.phase) * 0.16;
         en.bodyPivot.position.z = THREE.MathUtils.lerp(en.bodyPivot.position.z, 0, 10 * dt);
         en.bodyPivot.rotation.x = THREE.MathUtils.lerp(en.bodyPivot.rotation.x, 0, 10 * dt);
+        en.bodyPivot.rotation.z = THREE.MathUtils.lerp(en.bodyPivot.rotation.z, 0, 10 * dt);
         const curS = en.bodyPivot.scale.x;
         if (Math.abs(curS - en.baseScale) > 0.005) {
           const nextS = THREE.MathUtils.lerp(curS, en.baseScale, 10 * dt);
@@ -3117,6 +3188,10 @@ export function createEnemyManager(
         }
       }
 
+      if (en.airY > 0) {
+        en.bodyPivot.position.y += en.airY;
+      }
+
       // 受擊擊退物理
       if (Math.abs(en.vx) > 0.05 || Math.abs(en.vz) > 0.05) {
         en.root.position.x += en.vx * dt;
@@ -3197,7 +3272,7 @@ export function createEnemyManager(
 
     for (let i = 0; i < enemies.length; i++) {
       const en = enemies[i];
-      if (!en.alive || en.dying || en.fallingOff || en.staggerTimer > 0) continue;
+      if (!en.alive || en.dying || en.fallingOff || en.staggerTimer > 0 || en.stunTimer > 0) continue;
 
       const dist = Math.hypot(playerPos.x - en.root.position.x, playerPos.z - en.root.position.z);
       if (en.attackState === 'dash_execute' && dist <= 4.8) {
