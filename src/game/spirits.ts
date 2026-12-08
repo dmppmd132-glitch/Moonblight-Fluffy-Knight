@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  getActiveSpiritLoadout,
+  type SpiritCosmeticId,
+  type SpiritSkillId,
+} from './forgeAndSpirits';
 import type { SwordHitbox } from './player';
 import { soundManager } from './sound';
 
@@ -21,6 +26,8 @@ export interface SpiritUpdateParams {
 export interface SpiritCompanionsOptions {
   scaleDamage: (baseDamage: number) => number;
   onHeal: (amount: number) => number;
+  initialCosmetic?: SpiritCosmeticId;
+  initialSkill?: SpiritSkillId;
 }
 
 export interface SpiritCompanionsController {
@@ -31,6 +38,7 @@ export interface SpiritCompanionsController {
     targets?: readonly THREE.Vector3[],
     lockedTargetPos?: THREE.Vector3 | null
   ) => void;
+  setLoadout: (cosmeticId: SpiritCosmeticId, skillId: SpiritSkillId) => void;
   getActiveHitboxes: () => readonly SwordHitbox[];
   dispose: () => void;
 }
@@ -50,11 +58,21 @@ interface SpiritSlotConfig {
 interface SpiritUnit {
   index: number;
   cfg: SpiritSlotConfig;
+  activeCoreHex: number;
+  activeAuraHex: number;
+  activeHaloHex: number;
   root: THREE.Group;
   bodyGroup: THREE.Group;
   haloMesh: THREE.Mesh<THREE.TorusGeometry, THREE.MeshBasicMaterial>;
   auraMesh: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
   coreMat: THREE.MeshBasicMaterial;
+  auraMat: THREE.MeshBasicMaterial;
+  haloMat: THREE.MeshBasicMaterial;
+  tailMat: THREE.MeshBasicMaterial;
+  headAccentMat: THREE.MeshBasicMaterial;
+  crescentHeadGroup: THREE.Group;
+  wreathHeadGroup: THREE.Group;
+  crownHeadGroup: THREE.Group;
   tailMesh: THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>;
   pos: THREE.Vector3;
   prevPos: THREE.Vector3;
@@ -113,11 +131,13 @@ const SLOT_CONFIGS: readonly SpiritSlotConfig[] = [
   },
 ];
 
-// 模組層級重用向量（零幀配置）
+// 模組層級重用向量與顏色（零幀配置）
 const _targetWorld = new THREE.Vector3();
 const _anchorPos = new THREE.Vector3();
 const _dirVec = new THREE.Vector3();
 const _fallbackTarget = new THREE.Vector3();
+const _baseColorTmp = new THREE.Color();
+const _shiftColorTmp = new THREE.Color();
 
 function lerpAngle(current: number, target: number, alpha: number): number {
   let diff = target - current;
@@ -139,6 +159,11 @@ export function createSpiritCompanions(
     tail: new THREE.ConeGeometry(0.055, 0.22, 6),
     sparkle: new THREE.OctahedronGeometry(0.055, 0),
     purifyRing: new THREE.RingGeometry(0.38, 1.58, 32),
+    crescentCrest: new THREE.TorusGeometry(0.056, 0.013, 5, 12, Math.PI * 1.18),
+    wreathRing: new THREE.TorusGeometry(0.088, 0.015, 5, 12),
+    wreathPetal: new THREE.SphereGeometry(0.022, 6, 5),
+    crownRing: new THREE.TorusGeometry(0.078, 0.013, 5, 14),
+    crownSpike: new THREE.ConeGeometry(0.017, 0.064, 4),
   };
 
   const sharedMats = {
@@ -328,6 +353,51 @@ export function createSpiritCompanions(
     haloMesh.rotation.x = Math.PI * 0.38;
     root.add(haloMesh);
 
+    const headAccentMat = new THREE.MeshBasicMaterial({
+      color: cfg.haloHex,
+      transparent: true,
+      opacity: 0.92,
+    });
+    trackedMaterials.push(headAccentMat);
+
+    // 頭飾 A：初始月芽頭飾（懸浮微彎新月芽）
+    const crescentHeadGroup = new THREE.Group();
+    crescentHeadGroup.position.set(0, 0.17, 0.01);
+    const crescentArc = new THREE.Mesh(sharedGeos.crescentCrest, headAccentMat);
+    crescentArc.rotation.set(0.2, 0, Math.PI * 0.9);
+    crescentHeadGroup.add(crescentArc);
+    bodyGroup.add(crescentHeadGroup);
+
+    // 頭飾 B：森林花冠（苔綠葉環＋三朵晨露花瓣）
+    const wreathHeadGroup = new THREE.Group();
+    wreathHeadGroup.position.set(0, 0.115, 0.0);
+    const wreathBand = new THREE.Mesh(sharedGeos.wreathRing, auraMat);
+    wreathBand.rotation.x = Math.PI * 0.5;
+    wreathHeadGroup.add(wreathBand);
+    for (let p = 0; p < 4; p++) {
+      const ang = (p / 4) * Math.PI * 2 + 0.35;
+      const petal = new THREE.Mesh(sharedGeos.wreathPetal, headAccentMat);
+      petal.position.set(Math.cos(ang) * 0.085, 0.018, Math.sin(ang) * 0.085);
+      wreathHeadGroup.add(petal);
+    }
+    wreathHeadGroup.visible = false;
+    bodyGroup.add(wreathHeadGroup);
+
+    // 頭飾 C：月蝕星冕（懸浮鎏金冠環＋三枚星尖）
+    const crownHeadGroup = new THREE.Group();
+    crownHeadGroup.position.set(0, 0.16, 0.0);
+    const crownBand = new THREE.Mesh(sharedGeos.crownRing, headAccentMat);
+    crownBand.rotation.x = Math.PI * 0.5;
+    crownHeadGroup.add(crownBand);
+    for (let s = 0; s < 3; s++) {
+      const ang = (s / 3) * Math.PI * 2 - Math.PI * 0.5;
+      const spike = new THREE.Mesh(sharedGeos.crownSpike, headAccentMat);
+      spike.position.set(Math.cos(ang) * 0.074, 0.036, Math.sin(ang) * 0.074);
+      crownHeadGroup.add(spike);
+    }
+    crownHeadGroup.visible = false;
+    bodyGroup.add(crownHeadGroup);
+
     const startPos = new THREE.Vector3(cfg.followOffset.x, cfg.followOffset.y, 70 + cfg.followOffset.z);
     root.position.copy(startPos);
     scene.add(root);
@@ -335,11 +405,21 @@ export function createSpiritCompanions(
     units.push({
       index: i,
       cfg,
+      activeCoreHex: cfg.coreHex,
+      activeAuraHex: cfg.auraHex,
+      activeHaloHex: cfg.haloHex,
       root,
       bodyGroup,
       haloMesh,
       auraMesh,
       coreMat,
+      auraMat,
+      haloMat,
+      tailMat,
+      headAccentMat,
+      crescentHeadGroup,
+      wreathHeadGroup,
+      crownHeadGroup,
       tailMesh,
       pos: startPos.clone(),
       prevPos: startPos.clone(),
@@ -379,8 +459,60 @@ export function createSpiritCompanions(
   let globalLungeStagger = 0;
   let resonanceCooldown = 0;
   let healCooldown = 0;
+  let periodicHealTimer = 0;
   let healEffectTimer = 0;
   const healEffectDuration = 0.95;
+
+  let activeLoadout = getActiveSpiritLoadout(
+    options.initialCosmetic ?? 'crescent_sprout',
+    options.initialSkill ?? 'heal_aura'
+  );
+
+  function setLoadout(cosmeticId: SpiritCosmeticId, skillId: SpiritSkillId): void {
+    activeLoadout = getActiveSpiritLoadout(cosmeticId, skillId);
+    const { cosmetic } = activeLoadout;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      u.crescentHeadGroup.visible = cosmetic.headpiece === 'crescent';
+      u.wreathHeadGroup.visible = cosmetic.headpiece === 'flower_wreath';
+      u.crownHeadGroup.visible = cosmetic.headpiece === 'eclipse_crown';
+
+      // 三隻精靈保有同色系中的細微明暗與高光層次，避免視覺全混在一起
+      _baseColorTmp.setHex(cosmetic.coreHex);
+      if (i === 1) {
+        _shiftColorTmp.setHex(0xffffff);
+        _baseColorTmp.lerp(_shiftColorTmp, 0.22);
+      } else if (i === 2) {
+        _shiftColorTmp.setHex(cosmetic.haloHex);
+        _baseColorTmp.lerp(_shiftColorTmp, 0.24);
+      }
+      u.activeCoreHex = _baseColorTmp.getHex();
+      u.coreMat.color.copy(_baseColorTmp);
+
+      _baseColorTmp.setHex(cosmetic.auraHex);
+      if (i === 1) {
+        _shiftColorTmp.setHex(cosmetic.coreHex);
+        _baseColorTmp.lerp(_shiftColorTmp, 0.22);
+      } else if (i === 2) {
+        _shiftColorTmp.setHex(cosmetic.haloHex);
+        _baseColorTmp.lerp(_shiftColorTmp, 0.28);
+      }
+      u.activeAuraHex = _baseColorTmp.getHex();
+      u.auraMat.color.copy(_baseColorTmp);
+      u.tailMat.color.copy(_baseColorTmp);
+
+      _baseColorTmp.setHex(cosmetic.haloHex);
+      if (i === 1) {
+        _shiftColorTmp.setHex(0xffffff);
+        _baseColorTmp.lerp(_shiftColorTmp, 0.18);
+      }
+      u.activeHaloHex = _baseColorTmp.getHex();
+      u.haloMat.color.copy(_baseColorTmp);
+      u.headAccentMat.color.copy(_baseColorTmp);
+    }
+  }
+
+  setLoadout(activeLoadout.cosmetic.id, activeLoadout.skill.id);
 
   let latestPlayerX = 0;
   let latestPlayerZ = 70;
@@ -470,14 +602,31 @@ export function createSpiritCompanions(
     const searchTargets = targets ?? latestTargets;
     const searchLocked = lockedTargetPos ?? latestLockedTarget;
 
+    const isResonanceBoost = activeLoadout.skill.id === 'resonance_boost';
+    const maxDispatch = isResonanceBoost ? units.length : 2;
+    const searchRangeSq = isResonanceBoost ? 20 * 20 : 16 * 16;
+
     // 全部星靈瞬間增亮光環
     for (let i = 0; i < units.length; i++) {
-      units[i].flareTimer = Math.max(units[i].flareTimer, 0.7);
+      units[i].flareTimer = Math.max(units[i].flareTimer, isResonanceBoost ? 1.05 : 0.7);
+    }
+    if (isResonanceBoost && healEffectTimer <= 0) {
+      purifyRingMat.color.setHex(0xc084fc);
+      healEffectTimer = 0.45;
+      emitBurst(
+        origin?.x ?? latestPlayerX,
+        latestGroundY + 0.9,
+        origin?.z ?? latestPlayerZ,
+        0xc084fc,
+        10,
+        5.2,
+        0.38
+      );
     }
 
-    // 若附近有敵人，派 2 隻星靈交錯衝刺協戰（優先挑不同目標）
+    // 若附近有敵人，派星靈交錯衝刺協戰（共鳴增幅方案可全員出擊）
     let dispatched = 0;
-    for (let i = 0; i < units.length && dispatched < 2; i++) {
+    for (let i = 0; i < units.length && dispatched < maxDispatch; i++) {
       const idx = (roundRobinIndex + i) % units.length;
       const unit = units[idx];
       if (unit.mode !== 'follow') continue;
@@ -487,7 +636,7 @@ export function createSpiritCompanions(
         const candidate = searchTargets[(dispatched + i) % searchTargets.length];
         const dx = candidate.x - latestPlayerX;
         const dz = candidate.z - latestPlayerZ;
-        if (dx * dx + dz * dz <= 16 * 16) {
+        if (dx * dx + dz * dz <= searchRangeSq) {
           _fallbackTarget.copy(candidate);
           chosen = _fallbackTarget;
         }
@@ -547,7 +696,10 @@ export function createSpiritCompanions(
       }
     }
 
-    // 玩家血量低於 35% 時自動觸發星靈環繞淨化回血（無需額外 HUD 按鈕）
+    const skillParams = activeLoadout.skill.params;
+    const isResonanceBoost = activeLoadout.skill.id === 'resonance_boost';
+
+    // 玩家血量低於 35% 時自動觸發星靈環繞淨化回血（緊急守護）
     if (
       params.hp > 0 &&
       params.maxHp > 0 &&
@@ -555,7 +707,9 @@ export function createSpiritCompanions(
       healCooldown <= 0
     ) {
       healCooldown = 18.0;
+      periodicHealTimer = 0;
       healEffectTimer = healEffectDuration;
+      purifyRingMat.color.setHex(0x5eead4);
       const healAmt = Math.max(10, Math.round(params.maxHp * 0.14));
       options.onHeal(healAmt);
       soundManager.playHeal();
@@ -569,15 +723,51 @@ export function createSpiritCompanions(
         u.flareTimer = healEffectDuration + 0.25;
         u.hitbox.active = false;
       }
+    } else if (
+      skillParams.periodicHealIntervalSec > 0 &&
+      skillParams.periodicHealPct > 0 &&
+      params.hp > 0 &&
+      params.maxHp > 0
+    ) {
+      // 方案 A「月露守護」：每隔 10 秒為受損騎士回復 6% 最大生命值
+      periodicHealTimer += dt;
+      if (periodicHealTimer >= skillParams.periodicHealIntervalSec) {
+        if (params.hp < params.maxHp) {
+          periodicHealTimer = 0;
+          const auraHealAmt = Math.max(4, Math.round(params.maxHp * skillParams.periodicHealPct));
+          options.onHeal(auraHealAmt);
+          soundManager.playHeal();
+          purifyRingMat.color.setHex(0x34d399);
+          healEffectTimer = Math.max(healEffectTimer, 0.65);
+          emitBurst(params.playerX, params.playerY + 0.95, params.playerZ, 0x34d399, 8, 3.2, 0.45);
+          for (let i = 0; i < units.length; i++) {
+            const u = units[i];
+            if (u.mode === 'follow') {
+              u.mode = 'heal_orbit';
+              u.modeTimer = 0;
+              u.modeDuration = 0.65;
+            }
+            u.flareTimer = Math.max(u.flareTimer, 0.7);
+          }
+        } else {
+          // 滿血時暫存於就緒狀態，待扣血瞬間立即觸發不空轉浪費
+          periodicHealTimer = skillParams.periodicHealIntervalSec;
+        }
+      }
+    } else {
+      periodicHealTimer = 0;
     }
 
     // 更新淨化地面柔光環
     if (healEffectTimer > 0) {
       healEffectTimer = Math.max(0, healEffectTimer - dt);
       const p = 1 - healEffectTimer / healEffectDuration;
+      const ringScaleBase = isResonanceBoost
+        ? 0.65 * skillParams.resonanceRadiusMult
+        : 0.65;
       purifyRingMesh.visible = true;
       purifyRingMesh.position.set(params.playerX, params.groundY + 0.08, params.playerZ);
-      purifyRingMesh.scale.setScalar(0.65 + Math.sin(p * Math.PI) * 0.55);
+      purifyRingMesh.scale.setScalar(ringScaleBase + Math.sin(p * Math.PI) * 0.55);
       purifyRingMesh.rotation.z = elapsed * 2.4;
       purifyRingMat.opacity = Math.sin(p * Math.PI) * 0.62;
     } else if (purifyRingMesh.visible) {
@@ -625,8 +815,12 @@ export function createSpiritCompanions(
         if (!u.lungeHitEmitted && t >= 0.72) {
           u.lungeHitEmitted = true;
           u.hitbox.active = true;
-          u.hitbox.damage = options.scaleDamage(16);
-          u.hitbox.poiseDamage = 26;
+          u.hitbox.damage = options.scaleDamage(isResonanceBoost ? 19 : 16);
+          u.hitbox.reach = 1.45 * skillParams.resonanceRadiusMult;
+          u.hitbox.radius = 0.52 * (1 + (skillParams.resonanceRadiusMult - 1) * 0.55);
+          u.hitbox.poiseDamage = Math.round(26 * skillParams.spiritPoiseBreakMult);
+          u.hitbox.shieldBreakMult = isResonanceBoost ? skillParams.spiritPoiseBreakMult : undefined;
+          u.hitbox.isResonanceWave = isResonanceBoost || params.inResonance;
           u.hitbox.origin.copy(u.pos);
           _dirVec.subVectors(u.lungeTarget, u.lungeStart);
           _dirVec.y = 0;
@@ -640,7 +834,7 @@ export function createSpiritCompanions(
           u.hitbox.bladeTip.copy(u.lungeTarget);
           activeHitboxes.push(u.hitbox);
 
-          emitBurst(u.pos.x, u.pos.y, u.pos.z, u.cfg.haloHex, 6, 4.2, 0.3);
+          emitBurst(u.pos.x, u.pos.y, u.pos.z, u.activeHaloHex, 6, 4.2, 0.3);
         }
 
         if (t >= 1) {
@@ -737,7 +931,14 @@ export function createSpiritCompanions(
       u.trailAccum += dt;
       if (u.trailAccum >= trailInterval) {
         u.trailAccum = 0;
-        const moteColor = u.mode === 'heal_orbit' ? 0x5eead4 : params.inResonance ? 0xfef08a : u.cfg.haloHex;
+        const moteColor =
+          u.mode === 'heal_orbit'
+            ? 0x5eead4
+            : params.inResonance
+              ? 0xfef08a
+              : isResonanceBoost && u.mode === 'lunge'
+                ? 0xc084fc
+                : u.activeHaloHex;
         emitSparkle(
           u.pos.x + (Math.random() - 0.5) * 0.08,
           u.pos.y + (Math.random() - 0.5) * 0.08,
@@ -796,6 +997,7 @@ export function createSpiritCompanions(
     update,
     notifyAttackHit,
     onResonancePulse,
+    setLoadout,
     getActiveHitboxes: () => activeHitboxes,
     dispose,
   };

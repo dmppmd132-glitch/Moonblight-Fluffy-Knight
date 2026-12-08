@@ -11,9 +11,29 @@ import {
   type CosmeticUnlockCondition,
   type SkinId,
 } from './skinConfigs';
+import {
+  SPIRIT_COSMETICS,
+  SPIRIT_COSMETIC_ORDER,
+  SPIRIT_SKILL_CONFIGS,
+  SPIRIT_SKILL_ORDER,
+  type SpiritCosmeticId,
+  type SpiritSkillId,
+} from './forgeAndSpirits';
 import { WEAPON_CONFIGS, type WeaponId } from './weapons';
 
-export { CLOAK_CONFIGS, CLOAK_ORDER, CLOAK_PRICES, SKIN_ORDER, SKIN_PRICES };
+export {
+  CLOAK_CONFIGS,
+  CLOAK_ORDER,
+  CLOAK_PRICES,
+  SKIN_ORDER,
+  SKIN_PRICES,
+  SPIRIT_COSMETICS,
+  SPIRIT_COSMETIC_ORDER,
+  SPIRIT_SKILL_CONFIGS,
+  SPIRIT_SKILL_ORDER,
+  type SpiritCosmeticId,
+  type SpiritSkillId,
+};
 
 export interface SaveData {
   /** 微光碎片數量 */
@@ -44,6 +64,12 @@ export interface SaveData {
   hpLevel: number;
   /** 六把武器各自的鍛造強化等級（0~10 級，每級 +15% 傷害倍率） */
   weaponLevels: Record<WeaponId, number>;
+  /** 已解鎖《凱娜》隨行星靈外觀列表 */
+  unlockedSpiritCosmetics: SpiritCosmeticId[];
+  /** 目前裝備的隨行星靈外觀 ID */
+  equippedSpiritCosmetic: SpiritCosmeticId;
+  /** 目前啟用的星靈輔助技 ID（'heal_aura' | 'resonance_boost'） */
+  equippedSpiritSkill: SpiritSkillId;
 }
 
 export interface BattleProgressInput {
@@ -90,6 +116,9 @@ const DEFAULT_SAVE_DATA: SaveData = {
   equippedWeapon: 'greatsword',
   hpLevel: 0,
   weaponLevels: { ...DEFAULT_WEAPON_LEVELS },
+  unlockedSpiritCosmetics: ['crescent_sprout'],
+  equippedSpiritCosmetic: 'crescent_sprout',
+  equippedSpiritSkill: 'heal_aura',
 };
 
 const VALID_BOSS_TYPES: ReadonlySet<string> = new Set<BossType>([
@@ -116,6 +145,14 @@ function isValidBossType(value: unknown): value is BossType {
 
 function isValidWeaponId(value: unknown): value is WeaponId {
   return typeof value === 'string' && value in WEAPON_CONFIGS;
+}
+
+function isValidSpiritCosmeticId(value: unknown): value is SpiritCosmeticId {
+  return typeof value === 'string' && value in SPIRIT_COSMETICS;
+}
+
+function isValidSpiritSkillId(value: unknown): value is SpiritSkillId {
+  return typeof value === 'string' && value in SPIRIT_SKILL_CONFIGS;
 }
 
 export function isCosmeticConditionMet(
@@ -178,6 +215,9 @@ function cloneSaveData(data: SaveData): SaveData {
     equippedWeapon: data.equippedWeapon,
     hpLevel: data.hpLevel,
     weaponLevels: { ...data.weaponLevels },
+    unlockedSpiritCosmetics: [...data.unlockedSpiritCosmetics],
+    equippedSpiritCosmetic: data.equippedSpiritCosmetic,
+    equippedSpiritSkill: data.equippedSpiritSkill,
   };
 }
 
@@ -288,6 +328,26 @@ function normalizeSaveData(raw: unknown): SaveData {
     }
   }
 
+  const unlockedSpiritSet = new Set<SpiritCosmeticId>(['crescent_sprout']);
+  if (Array.isArray(record.unlockedSpiritCosmetics)) {
+    for (const item of record.unlockedSpiritCosmetics) {
+      if (isValidSpiritCosmeticId(item)) {
+        unlockedSpiritSet.add(item);
+      }
+    }
+  }
+  const unlockedSpiritCosmetics = Array.from(unlockedSpiritSet);
+
+  const equippedSpiritCosmetic =
+    isValidSpiritCosmeticId(record.equippedSpiritCosmetic) &&
+    unlockedSpiritSet.has(record.equippedSpiritCosmetic)
+      ? record.equippedSpiritCosmetic
+      : 'crescent_sprout';
+
+  const equippedSpiritSkill = isValidSpiritSkillId(record.equippedSpiritSkill)
+    ? record.equippedSpiritSkill
+    : 'heal_aura';
+
   return {
     shards,
     unlockedSkins,
@@ -303,6 +363,9 @@ function normalizeSaveData(raw: unknown): SaveData {
     equippedWeapon,
     hpLevel,
     weaponLevels,
+    unlockedSpiritCosmetics,
+    equippedSpiritCosmetic,
+    equippedSpiritSkill,
   };
 }
 
@@ -614,6 +677,52 @@ class SaveManager {
         ...current.weaponLevels,
         [weaponId]: currentLevel + 1,
       },
+    };
+    this.persist(updated);
+    return { success: true, data: cloneSaveData(updated) };
+  }
+
+  public unlockAndEquipSpiritCosmetic(
+    cosmeticId: SpiritCosmeticId
+  ): { success: boolean; data: SaveData } {
+    if (!isValidSpiritCosmeticId(cosmeticId)) {
+      return { success: false, data: this.load() };
+    }
+
+    const current = this.load();
+    if (current.unlockedSpiritCosmetics.includes(cosmeticId)) {
+      const updated: SaveData = {
+        ...current,
+        equippedSpiritCosmetic: cosmeticId,
+      };
+      this.persist(updated);
+      return { success: true, data: cloneSaveData(updated) };
+    }
+
+    const cost = SPIRIT_COSMETICS[cosmeticId].unlockCost;
+    if (current.shards < cost) {
+      return { success: false, data: cloneSaveData(current) };
+    }
+
+    const updated: SaveData = {
+      ...current,
+      shards: current.shards - cost,
+      unlockedSpiritCosmetics: [...current.unlockedSpiritCosmetics, cosmeticId],
+      equippedSpiritCosmetic: cosmeticId,
+    };
+    this.persist(updated);
+    return { success: true, data: cloneSaveData(updated) };
+  }
+
+  public equipSpiritSkill(skillId: SpiritSkillId): { success: boolean; data: SaveData } {
+    if (!isValidSpiritSkillId(skillId)) {
+      return { success: false, data: this.load() };
+    }
+
+    const current = this.load();
+    const updated: SaveData = {
+      ...current,
+      equippedSpiritSkill: skillId,
     };
     this.persist(updated);
     return { success: true, data: cloneSaveData(updated) };

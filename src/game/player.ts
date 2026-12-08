@@ -6,6 +6,14 @@ import {
   type WeaponType,
 } from './rabbitModel';
 import type { WeaponId } from './weapons';
+import {
+  getEffectiveWeaponBonuses,
+  getSpiritSkillConfig,
+  type SpiritCosmeticId,
+  type SpiritSkillId,
+  type SpiritSkillParams,
+  type WeaponAwakeningEffect,
+} from './forgeAndSpirits';
 import { resolveTrailColors, type CloakId } from './skinConfigs';
 import { soundManager } from './sound';
 import { createSpiritCompanions } from './spirits';
@@ -95,15 +103,21 @@ export interface PlayerController {
   /** 觸發跳躍 */
   triggerJump: () => boolean;
   /** 出征前設定裝備武器（並重置動作狀態） */
-  setWeapon: (weapon: WeaponId) => void;
+  setWeapon: (weapon: WeaponId, weaponLevel?: number) => void;
   /** 取得目前裝備的武器 ID */
   getCurrentWeapon: () => WeaponId;
   /** 即時切換角色外觀造型（月光騎士／暗影黑兔等） */
   setSkin: (skinId: SkinId) => void;
   /** 即時切換短版肩披風款式與對應尾跡色系 */
   setCloak: (cloakId: CloakId) => void;
-  /** 套用月光鍛造台強化後的最大生命值（並補滿當前生命）與武器傷害倍率 */
-  applyUpgrades: (upgradedMaxHp: number, damageMultiplier: number) => void;
+  /** 套用月光鍛造台強化後的最大生命值（並補滿當前生命）、武器傷害倍率與覺醒等級 */
+  applyUpgrades: (upgradedMaxHp: number, damageMultiplier: number, weaponLevel?: number) => void;
+  /** 設定《凱娜》隨行星靈的外觀頭飾／光暈與輔助技能（二選一） */
+  setSpiritLoadout: (cosmeticId: SpiritCosmeticId, skillId: SpiritSkillId) => void;
+  /** 查詢當前武器已覺醒詞條彙整數值（供主迴圈計算擊殺／命中無雙回能） */
+  getWeaponAwakeningBonuses: () => Readonly<Required<WeaponAwakeningEffect>>;
+  /** 查詢當前啟用星靈輔助技能的量化參數（碎片磁吸半徑／晶石倍率等） */
+  getSpiritSkillParams: () => Readonly<SpiritSkillParams>;
   /** 受到傷害並觸發無敵保護與擊退 */
   takeDamage: (amount: number, attackerPos?: THREE.Vector3, knockbackSpeed?: number) => boolean;
   /** 使用月光治療藥水恢復 35% 最大生命並進入 5 秒冷卻 */
@@ -983,10 +997,17 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     dodgeDirZ: -1,
     invulnTimer: 0,
 
-    // 生命值、受傷無敵、治療藥水與鍛造強化倍率狀態
+    // 生命值、受傷無敵、治療藥水與鍛造強化＋進階覺醒倍率狀態
     maxHp: 100,
     hp: 100,
     damageMultiplier: 1.0,
+    weaponLevel: 0,
+    awakeningBonuses: getEffectiveWeaponBonuses('greatsword', 0),
+    spiritCosmeticId: 'crescent_sprout' as SpiritCosmeticId,
+    spiritSkillId: 'heal_aura' as SpiritSkillId,
+    spiritSkillParams: getSpiritSkillConfig('heal_aura').params,
+    perfectDodgeCritCharges: 0,
+    perfectDodgeCritTimer: 0,
     hurtInvulnTimer: 0,
     potions: 3,
     potionCooldown: 0,
@@ -1057,14 +1078,25 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     onHeal: (amount: number) => heal(amount),
   });
 
-  function applyUpgrades(upgradedMaxHp: number, damageMultiplier: number): void {
+  function syncAwakeningBonuses(): void {
+    state.awakeningBonuses = getEffectiveWeaponBonuses(currentWeapon, state.weaponLevel);
+  }
+
+  function applyUpgrades(
+    upgradedMaxHp: number,
+    damageMultiplier: number,
+    weaponLevel = state.weaponLevel
+  ): void {
     const safeMaxHp = Number.isFinite(upgradedMaxHp) ? Math.max(1, Math.round(upgradedMaxHp)) : 100;
     const safeMultiplier = Number.isFinite(damageMultiplier) ? Math.max(0.1, damageMultiplier) : 1.0;
+    const safeLevel = Number.isFinite(weaponLevel) ? Math.max(0, Math.floor(weaponLevel)) : 0;
     state.maxHp = safeMaxHp;
     state.hp = safeMaxHp;
     state.potions = 3;
     state.potionCooldown = 0;
     state.damageMultiplier = safeMultiplier;
+    state.weaponLevel = safeLevel;
+    syncAwakeningBonuses();
   }
 
   function healRabbit(amount: number, hitX?: number, hitZ?: number): void {
@@ -1120,23 +1152,69 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     critChance: number,
     critMult: number
   ): { damage: number; isCrit: boolean } {
-    const bonusChance = state.skyBuffTimer > 0 ? 0.25 : 0;
-    const isCrit = Math.random() < Math.min(0.98, critChance + bonusChance);
+    const bonusChance =
+      (state.skyBuffTimer > 0 ? 0.25 : 0) + state.awakeningBonuses.critChanceBonus;
+    const guaranteed = state.perfectDodgeCritCharges > 0;
+    const isCrit = guaranteed || Math.random() < Math.min(0.98, critChance + bonusChance);
+    const effectiveCritMult = critMult + state.awakeningBonuses.critDamageBonus;
     return {
-      damage: isCrit ? Math.round(baseDmg * critMult) : baseDmg,
+      damage: isCrit ? Math.round(baseDmg * effectiveCritMult) : baseDmg,
       isCrit,
     };
   }
 
-  function maybeRollNonKatanaSkyCrit(): void {
-    if (
-      currentWeapon !== 'katana' &&
-      state.skyBuffTimer > 0 &&
-      state.currentDamage > 0 &&
-      Math.random() < 0.28
-    ) {
-      state.currentIsCrit = true;
-      state.currentDamage = Math.round(state.currentDamage * 1.5);
+  function rollExtraHitCrit(alreadyCrit = false): { isCrit: boolean; damageMult: number } {
+    if (alreadyCrit) {
+      return { isCrit: true, damageMult: 1.0 };
+    }
+    const totalChance =
+      (state.skyBuffTimer > 0 ? 0.28 : 0) + state.awakeningBonuses.critChanceBonus;
+    if (totalChance > 0 && Math.random() < Math.min(0.95, totalChance)) {
+      return { isCrit: true, damageMult: 1.5 + state.awakeningBonuses.critDamageBonus };
+    }
+    return { isCrit: false, damageMult: 1.0 };
+  }
+
+  function applyAwakeningToAction(): void {
+    const bonuses = state.awakeningBonuses;
+    if (state.perfectDodgeCritCharges > 0 && state.actionMode !== 'idle') {
+      state.perfectDodgeCritCharges -= 1;
+      if (state.perfectDodgeCritCharges <= 0) {
+        state.perfectDodgeCritTimer = 0;
+      }
+      if (!state.currentIsCrit && state.currentDamage > 0) {
+        state.currentIsCrit = true;
+        state.currentDamage = Math.round(
+          state.currentDamage * (1.5 + bonuses.critDamageBonus)
+        );
+      }
+      state.currentPoiseDamage = Math.round(state.currentPoiseDamage * 1.35);
+      state.currentShieldBreakMult = Math.max(state.currentShieldBreakMult, 1.35);
+      if (bonuses.perfectDodgeDashBoost > 0) {
+        const fwdX = Math.sin(state.facingYaw);
+        const fwdZ = Math.cos(state.facingYaw);
+        state.lungeVx += fwdX * 5.2 * bonuses.perfectDodgeDashBoost;
+        state.lungeVz += fwdZ * 5.2 * bonuses.perfectDodgeDashBoost;
+      }
+      if (!state.comboLabel.includes('極意')) {
+        setActiveComboLabel(`${state.comboLabel} ⚡緋雷極意`);
+      }
+      spawnSkillBurst(state.x, state.y + 0.9, state.z, 0xfb7185, 8, 5.2, 0.28);
+    } else if (currentWeapon !== 'katana' && state.currentDamage > 0) {
+      const crit = rollExtraHitCrit(state.currentIsCrit);
+      if (crit.isCrit) {
+        state.currentIsCrit = true;
+        state.currentDamage = Math.round(state.currentDamage * crit.damageMult);
+      }
+    }
+
+    if (bonuses.lifestealBonusPct > 0 && state.actionMode === 'heavy' && state.currentDamage > 0) {
+      const bonusHeal = Math.max(2, Math.ceil(state.maxHp * bonuses.lifestealBonusPct));
+      const prevOnHit = state.currentOnHit;
+      state.currentOnHit = (hitX: number, hitZ: number) => {
+        prevOnHit?.(hitX, hitZ);
+        healRabbit(bonusHeal, hitX, hitZ);
+      };
     }
   }
 
@@ -1274,8 +1352,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     scene.add(group);
 
     const attackId = allocAttackId();
-    const skyCrit = state.skyBuffTimer > 0 && Math.random() < 0.28;
-    const scaledDamage = scaleDamage(skyCrit ? Math.round(damage * 1.5) : damage);
+    const orbCrit = rollExtraHitCrit(false);
+    const scaledDamage = scaleDamage(Math.round(damage * orbCrit.damageMult));
+    const poiseBonusMult = 1 + state.awakeningBonuses.poiseBreakMultBonus;
     const proj: ActiveProjectile = {
       kind: 'magic_orb',
       mesh: group,
@@ -1308,7 +1387,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         radius: 0.48,
         isRadial: true,
         knockbackScale: 0.5,
-        isCrit: skyCrit,
+        poiseDamage: Math.round(18 * poiseBonusMult),
+        shieldBreakMult:
+          state.awakeningBonuses.poiseBreakMultBonus > 0
+            ? poiseBonusMult
+            : undefined,
+        isCrit: orbCrit.isCrit,
       },
     };
     proj.hitbox.onHit = (hitX, hitZ) => {
@@ -1387,12 +1471,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     const range = opts?.range ?? 14.5;
     const maxLife = range / speed;
     const attackId = allocAttackId();
-    const skyCrit = state.skyBuffTimer > 0 && Math.random() < 0.28;
+    const arrowCrit = rollExtraHitCrit(false);
     const rawDamage = opts?.damage ?? 26;
-    const damage = scaleDamage(skyCrit ? Math.round(rawDamage * 1.5) : rawDamage);
+    const damage = scaleDamage(Math.round(rawDamage * arrowCrit.damageMult));
     const piercing = opts?.piercing ?? false;
     const homing = opts?.homing ?? false;
     const radius = opts?.radius ?? 0.4;
+    const poiseBonusMult = 1 + state.awakeningBonuses.poiseBreakMultBonus;
 
     const proj: ActiveProjectile = {
       kind: piercing ? 'piercing_arrow' : 'starlight_arrow',
@@ -1426,7 +1511,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         radius,
         isRadial: true,
         knockbackScale: piercing ? 1.15 : 0.4,
-        isCrit: skyCrit,
+        poiseDamage: Math.round((piercing ? 34 : 18) * poiseBonusMult),
+        shieldBreakMult:
+          state.awakeningBonuses.poiseBreakMultBonus > 0
+            ? poiseBonusMult
+            : undefined,
+        isCrit: arrowCrit.isCrit,
       },
     };
     proj.hitbox.onHit = (hitX, hitZ) => {
@@ -1524,7 +1614,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     coreMesh.scale.setScalar(1.02);
     group.add(coreMesh);
 
-    const baseScale = opts?.scale ?? 1.0;
+    const baseScaleRaw = opts?.scale ?? 1.0;
+    const isResonanceWave = opts?.isResonanceWave ?? (opts?.colorHex === 0x7dd3fc);
+    const baseScale = isResonanceWave
+      ? baseScaleRaw * (1 + (state.spiritSkillParams.resonanceRadiusMult - 1) * 0.8)
+      : baseScaleRaw;
     const waveY = startPos.y;
     group.position.set(startPos.x, waveY, startPos.z);
     group.rotation.y = Math.atan2(dirX, dirZ);
@@ -1534,14 +1628,20 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     const speed = opts?.speed ?? 18.0;
     const maxLife = opts?.life ?? 0.9;
     const attackId = allocAttackId();
-    const skyCrit = state.skyBuffTimer > 0 && Math.random() < 0.28;
+    const waveCrit = rollExtraHitCrit(false);
     const rawDamage = opts?.damage ?? 85;
-    const damage = scaleDamage(skyCrit ? Math.round(rawDamage * 1.5) : rawDamage);
+    const damage = scaleDamage(Math.round(rawDamage * waveCrit.damageMult));
     const rightX = dirZ;
     const rightZ = -dirX;
     const halfW = 1.4 * baseScale;
     const trailColor = opts?.colorHex ?? (isTwinWave ? 0x2dd4bf : 0x38bdf8);
-    const isResonanceWave = opts?.isResonanceWave ?? (opts?.colorHex === 0x7dd3fc);
+    const basePoise = opts?.poiseDamage ?? (isTwinWave ? 20 : 48);
+    const resPoiseMult = isResonanceWave ? state.spiritSkillParams.spiritPoiseBreakMult : 1.0;
+    const poiseBonusMult = (1 + state.awakeningBonuses.poiseBreakMultBonus) * resPoiseMult;
+    const mergedShieldBreak =
+      (opts?.shieldBreakMult ?? 1.0) +
+      state.awakeningBonuses.poiseBreakMultBonus +
+      (resPoiseMult > 1 ? resPoiseMult - 1 : 0);
 
     const proj: ActiveProjectile = {
       kind,
@@ -1575,10 +1675,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         radius: 0.72 * baseScale,
         isRadial: true,
         knockbackScale: isTwinWave ? 0.8 : 1.45,
-        poiseDamage: opts?.poiseDamage ?? (isTwinWave ? 20 : 48),
-        shieldBreakMult: opts?.shieldBreakMult,
+        poiseDamage: Math.round(basePoise * poiseBonusMult),
+        shieldBreakMult: mergedShieldBreak > 1.0 ? mergedShieldBreak : undefined,
         isHeavyOrUlt: opts?.isHeavyOrUlt ?? !isTwinWave,
-        isCrit: skyCrit,
+        isCrit: waveCrit.isCrit,
         isResonanceWave,
         onHit: (hitX, hitZ) => {
           spawnSkillBurst(hitX, waveY + 0.08, hitZ, trailColor, 10, 6.0, 0.32);
@@ -1757,7 +1857,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
     const origin = new THREE.Vector3(startX, startY, startZ);
     const tip = new THREE.Vector3(startX + dirX * length, startY, startZ + dirZ * length);
-    const scaledDamagePerTick = scaleDamage(damagePerTick);
+    const beamCrit = rollExtraHitCrit(false);
+    const scaledDamagePerTick = scaleDamage(Math.round(damagePerTick * beamCrit.damageMult));
+    const poiseBonusMult = 1 + state.awakeningBonuses.poiseBreakMultBonus;
     const beam: BeamZone = {
       kind,
       mesh: group,
@@ -1785,8 +1887,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         radius,
         isRadial: true,
         knockbackScale: isOrbital ? 1.4 : 0.6,
-        poiseDamage: isOrbital ? 52 : 34,
+        poiseDamage: Math.round((isOrbital ? 52 : 34) * poiseBonusMult),
+        shieldBreakMult:
+          state.awakeningBonuses.poiseBreakMultBonus > 0
+            ? poiseBonusMult
+            : undefined,
         isHeavyOrUlt: true,
+        isCrit: beamCrit.isCrit,
         onHit: (hitX, hitZ) => {
           spawnSkillBurst(hitX, startY, hitZ, isOrbital ? 0xfacc15 : 0xc084fc, 8, 5.2, 0.25);
         },
@@ -1861,8 +1968,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     isUltFinale = false
   ): void {
     const attackId = allocAttackId();
-    const skyBonusCrit = !isCrit && state.skyBuffTimer > 0 && damage > 0 && Math.random() < 0.28;
-    const effectiveDamage = skyBonusCrit ? Math.round(damage * 1.5) : damage;
+    const pulseCrit = damage > 0 ? rollExtraHitCrit(isCrit) : { isCrit: false, damageMult: 1.0 };
+    const effectiveDamage = Math.round(damage * pulseCrit.damageMult);
+    const poiseBonusMult = 1 + state.awakeningBonuses.poiseBreakMultBonus;
+    const basePoise = poiseOverride ?? (comboStep >= 3 ? 52 : 24);
+    const mergedShieldBreak =
+      (shieldBreakMult ?? 1.0) + state.awakeningBonuses.poiseBreakMultBonus;
     frameAoEPulses.push({
       active: true,
       comboStep,
@@ -1877,10 +1988,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       isRadial: true,
       knockbackScale,
       slowDuration,
-      poiseDamage: poiseOverride ?? (comboStep >= 3 ? 52 : 24),
-      shieldBreakMult,
+      poiseDamage: Math.round(basePoise * poiseBonusMult),
+      shieldBreakMult: mergedShieldBreak > 1.0 ? mergedShieldBreak : undefined,
       isHeavyOrUlt: comboStep >= 3,
-      isCrit: isCrit || skyBonusCrit,
+      isCrit: pulseCrit.isCrit,
       isUlt,
       isUltFinale,
       onHit,
@@ -2111,7 +2222,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
   function startLightStep(step: number): void {
     beginLightStepImpl(step);
-    maybeRollNonKatanaSkyCrit();
+    applyAwakeningToAction();
   }
 
   function beginLightStepImpl(step: number): void {
@@ -2384,7 +2495,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
   function startHeavyAction(kind: HeavyKind, chainStep = 1): void {
     beginHeavyActionImpl(kind, chainStep);
-    maybeRollNonKatanaSkyCrit();
+    applyAwakeningToAction();
   }
 
   function beginHeavyActionImpl(kind: HeavyKind, chainStep = 1): void {
@@ -3070,7 +3181,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
     state.invulnTimer = Math.max(state.invulnTimer, 0.65);
     soundManager.playPerfectDodge();
-    setActiveComboLabel('⚡ 極限閃避 · 月光反擊');
+    if (state.awakeningBonuses.perfectDodgeGuaranteedCritCharges > 0) {
+      state.perfectDodgeCritCharges = state.awakeningBonuses.perfectDodgeGuaranteedCritCharges;
+      state.perfectDodgeCritTimer = 7.0;
+      setActiveComboLabel('⚡ 極限閃避 · 緋雷極意蓄勢！');
+    } else {
+      setActiveComboLabel('⚡ 極限閃避 · 月光反擊');
+    }
     spirits.notifyAttackHit(threatPos ?? null);
 
     // 閃現兩道對應造型／披風色系的月光殘影與月環爆發
@@ -3113,12 +3230,19 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       colorHex: 0x7dd3fc,
       poiseDamage: 65,
       isHeavyOrUlt: true,
+      isResonanceWave: true,
     });
     return true;
   }
 
-  function setWeapon(weapon: WeaponId): void {
+  function setWeapon(weapon: WeaponId, weaponLevel?: number): void {
     currentWeapon = weapon;
+    if (weaponLevel !== undefined && Number.isFinite(weaponLevel)) {
+      state.weaponLevel = Math.max(0, Math.floor(weaponLevel));
+    }
+    syncAwakeningBonuses();
+    state.perfectDodgeCritCharges = 0;
+    state.perfectDodgeCritTimer = 0;
     setWeaponVisual(weapon);
     syncSlashColorForWeapon(weapon);
 
@@ -4442,6 +4566,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     if (state.skyBuffTimer > 0) {
       state.skyBuffTimer = Math.max(0, state.skyBuffTimer - dt);
     }
+    if (state.perfectDodgeCritTimer > 0) {
+      state.perfectDodgeCritTimer = Math.max(0, state.perfectDodgeCritTimer - dt);
+      if (state.perfectDodgeCritTimer <= 0) {
+        state.perfectDodgeCritCharges = 0;
+      }
+    }
 
     // 雙刀無雙：幻月千影斬（連續 6 段高頻斬擊＋殘影突進）
     if (state.ultTwinTimer > 0) {
@@ -5056,7 +5186,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
     if (state.actionMode === 'light') {
       const prevT = state.attackTimer / state.attackDuration;
-      state.attackTimer += dt;
+      state.attackTimer += dt * (1 + state.awakeningBonuses.attackSpeedBonus);
       const t = Math.min(1, state.attackTimer / state.attackDuration);
       const step = state.lightStep;
       let slashProgress = 0;
@@ -5714,7 +5844,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       }
     } else if (state.actionMode === 'heavy') {
       const prevT = state.attackTimer / state.attackDuration;
-      state.attackTimer += dt;
+      state.attackTimer += dt * (1 + state.awakeningBonuses.attackSpeedBonus);
       const t = Math.min(1, state.attackTimer / state.attackDuration);
       const hk = state.heavyKind;
       let slashProgress = 0;
@@ -6737,6 +6867,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         (state.heavyKind === 'gs_c5' || state.heavyChainStep >= 3);
     }
 
+    const poiseBonusMult = 1 + state.awakeningBonuses.poiseBreakMultBonus;
+    const baseShieldBreak = currentWeapon === 'katana' ? state.currentShieldBreakMult : 1.0;
+    const finalShieldBreak = baseShieldBreak + state.awakeningBonuses.poiseBreakMultBonus;
+
     hitboxCache.active = active;
     hitboxCache.comboStep = comboStep;
     hitboxCache.attackId = state.attackId;
@@ -6745,8 +6879,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     hitboxCache.radius = state.currentRadius;
     hitboxCache.isRadial = state.currentIsRadial;
     hitboxCache.knockbackScale = state.currentKnockbackScale;
-    hitboxCache.poiseDamage = poiseDamage;
-    hitboxCache.shieldBreakMult = currentWeapon === 'katana' ? state.currentShieldBreakMult : undefined;
+    hitboxCache.poiseDamage = Math.round(poiseDamage * poiseBonusMult);
+    hitboxCache.shieldBreakMult = finalShieldBreak > 1.0 ? finalShieldBreak : undefined;
     hitboxCache.isHeavyOrUlt = isHeavyOrUlt || state.currentIsCrit;
     hitboxCache.isCrit = state.currentIsCrit;
     hitboxCache.isUlt = false;
@@ -6919,6 +7053,14 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       sharedMats.glideRibbonAccent.color.setHex(accentColor);
     },
     applyUpgrades,
+    setSpiritLoadout: (cosmeticId: SpiritCosmeticId, skillId: SpiritSkillId) => {
+      state.spiritCosmeticId = cosmeticId;
+      state.spiritSkillId = skillId;
+      state.spiritSkillParams = getSpiritSkillConfig(skillId).params;
+      spirits.setLoadout(cosmeticId, skillId);
+    },
+    getWeaponAwakeningBonuses: () => state.awakeningBonuses,
+    getSpiritSkillParams: () => state.spiritSkillParams,
     takeDamage,
     usePotion,
     refillPotion,

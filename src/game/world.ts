@@ -84,7 +84,9 @@ export interface WorldController {
     elapsed: number,
     playerPos: THREE.Vector3,
     hitboxes: readonly SwordHitbox[],
-    playerInvulnerable?: boolean
+    playerInvulnerable?: boolean,
+    shardMagnetRadius?: number,
+    crystalDamageMult?: number
   ) => WorldCombatResult;
   /** 依據地形平台與斜坡計算精確地形高度 Y（懸空裂隙區域回傳深淵高度） */
   getGroundHeight: (x: number, z: number) => number;
@@ -2714,7 +2716,9 @@ export function createWorld(
     elapsed: number,
     playerPos: THREE.Vector3,
     hitboxes: readonly SwordHitbox[],
-    playerInvulnerable = false
+    playerInvulnerable = false,
+    shardMagnetRadius = 3.6,
+    crystalDamageMult = 1.0
   ): WorldCombatResult {
     const dt = Math.min(Math.max(delta, 0), 0.05);
     const crystalExplosionHitboxes: SwordHitbox[] = [];
@@ -2760,7 +2764,10 @@ export function createWorld(
           }
 
           hb.onHit?.(cp.x, cp.z);
-          const hitPoints = hb.damage >= 110 ? 2 : 1;
+          const baseHitPoints = hb.damage >= 110 ? 2 : 1;
+          const hitPoints = hb.isResonanceWave
+            ? Math.max(baseHitPoints, Math.round(baseHitPoints * Math.max(1, crystalDamageMult)))
+            : baseHitPoints;
           cp.hitsTaken += hitPoints;
           cp.flashTimer = 0.12;
           cp.shakeTimer = 0.22;
@@ -3042,7 +3049,8 @@ export function createWorld(
       const dz = chestZ - pos.z;
       const distToChest = Math.hypot(dx, dy, dz);
 
-      if (!s.magnetized && (distToPlayer < 3.6 || distToChest < 3.6)) {
+      const magnetRange = Math.max(2.5, shardMagnetRadius);
+      if (!s.magnetized && (distToPlayer < magnetRange || distToChest < magnetRange)) {
         s.magnetized = true;
       }
 

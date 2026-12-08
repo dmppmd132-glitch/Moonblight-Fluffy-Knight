@@ -178,7 +178,8 @@ export interface EnemyManager {
     swordHitbox: SwordHitbox | readonly SwordHitbox[],
     camera?: THREE.Camera,
     playerInvulnerable?: boolean,
-    shardBonusMultiplier?: number
+    shardBonusMultiplier?: number,
+    shardMagnetRadius?: number
   ) => EnemyUpdateResult;
   /** 查詢當前是否有即將命中玩家的怪物攻擊來源（約 0.22 秒極限閃避窗口） */
   getImminentAttackerPos: (playerPos: THREE.Vector3) => THREE.Vector3 | null;
@@ -1072,8 +1073,13 @@ export function createEnemyManager(
     }
   }
 
-  function updateDroppedShards(dt: number, playerPos: THREE.Vector3): number {
+  function updateDroppedShards(
+    dt: number,
+    playerPos: THREE.Vector3,
+    shardMagnetRadius = 3.2
+  ): number {
     let collected = 0;
+    const magnetRange = Math.max(1.0, shardMagnetRadius);
     const chestX = playerPos.x;
     const chestY = playerPos.y + 0.55;
     const chestZ = playerPos.z;
@@ -1090,7 +1096,7 @@ export function createEnemyManager(
       const dz = chestZ - pos.z;
       const distToChest = Math.hypot(dx, dy, dz);
 
-      if (!s.magnetized && (distToPlayer < 3.2 || distToChest < 3.2)) {
+      if (!s.magnetized && (distToPlayer < magnetRange || distToChest < magnetRange)) {
         s.magnetized = true;
       }
 
@@ -2187,7 +2193,8 @@ export function createEnemyManager(
     swordHitbox: SwordHitbox | readonly SwordHitbox[],
     camera?: THREE.Camera,
     playerInvulnerable = false,
-    shardBonusMultiplier = 1.0
+    shardBonusMultiplier = 1.0,
+    shardMagnetRadius = 3.2
   ): EnemyUpdateResult {
     const dt = Math.min(Math.max(delta, 0), 0.05);
     if (camera) {
@@ -3191,7 +3198,7 @@ export function createEnemyManager(
     }
 
     updateParticles(dt);
-    const collectedShards = updateDroppedShards(dt, playerPos);
+    const collectedShards = updateDroppedShards(dt, playerPos, shardMagnetRadius);
 
     return {
       didHit: hitRes.didHit,

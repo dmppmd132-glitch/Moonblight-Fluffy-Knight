@@ -27,6 +27,7 @@ import {
   type WeaponType,
 } from './game/player';
 import { CLOAK_CONFIGS, SKIN_CONFIGS, resolveTrailColors } from './game/skinConfigs';
+import type { SpiritCosmeticId, SpiritSkillId } from './game/forgeAndSpirits';
 import { WEAPON_CONFIGS } from './game/weapons';
 import { saveManager } from './game/saveData';
 import { soundManager } from './game/sound';
@@ -1402,6 +1403,29 @@ function renderCampfireMenu(): void {
         }
         renderCampfireMenu();
       },
+      onUnlockOrEquipSpiritCosmetic: (cosmeticId: SpiritCosmeticId) => {
+        soundManager.unlock();
+        const wasUnlocked = saveData.unlockedSpiritCosmetics.includes(cosmeticId);
+        const result = saveManager.unlockAndEquipSpiritCosmetic(cosmeticId);
+        saveData = result.data;
+        if (result.success) {
+          if (!wasUnlocked) {
+            soundManager.playUnlockSkin();
+          } else {
+            soundManager.playSwitchWeapon();
+          }
+        }
+        renderCampfireMenu();
+      },
+      onEquipSpiritSkill: (skillId: SpiritSkillId) => {
+        soundManager.unlock();
+        const result = saveManager.equipSpiritSkill(skillId);
+        saveData = result.data;
+        if (result.success) {
+          soundManager.playSwitchWeapon();
+        }
+        renderCampfireMenu();
+      },
       onSelectWeapon: (weapon: WeaponType) => {
         soundManager.unlock();
         const result = saveManager.unlockAndEquipWeapon(weapon);
@@ -1605,11 +1629,14 @@ function enterCombatPhase(): void {
   player.setCloak(saveData.equippedCloak);
 
   selectedWeapon = saveData.equippedWeapon;
-  player.setWeapon(selectedWeapon);
+  const equippedWeaponLevel = saveData.weaponLevels[selectedWeapon] || 0;
+  player.setWeapon(selectedWeapon, equippedWeaponLevel);
   player.applyUpgrades(
     saveManager.getMaxHp(saveData),
-    saveManager.getWeaponDamageMultiplier(saveData, saveData.equippedWeapon)
+    saveManager.getWeaponDamageMultiplier(saveData, selectedWeapon),
+    equippedWeaponLevel
   );
+  player.setSpiritLoadout(saveData.equippedSpiritCosmetic, saveData.equippedSpiritSkill);
   setWeaponType(selectedWeapon);
 
   const pathSpawnPoints: Array<[number, number]> = isSkyRuins
@@ -1963,6 +1990,8 @@ function tick(): void {
         showBossAlertBanner('💨 墜入星海裂隙，月風將你送回石台！', 1800);
       }
 
+      const spiritParams = session.player.getSpiritSkillParams();
+      const awakeningBonuses = session.player.getWeaponAwakeningBonuses();
       const hitboxes = session.player.getActiveHitboxes();
       const meleeHitbox = session.player.getSwordHitbox();
       const worldCombat = session.world.updateCombatInteractions(
@@ -1970,7 +1999,9 @@ function tick(): void {
         elapsed,
         pPos,
         hitboxes,
-        session.player.isInvulnerable()
+        session.player.isInvulnerable(),
+        spiritParams.shardMagnetRadius,
+        spiritParams.crystalDamageMult
       );
       if (worldCombat.grantedSkyResonanceBuff) {
         session.player.setSkyResonanceBuff(14.0);
@@ -2053,6 +2084,7 @@ function tick(): void {
       }
 
       let frameHits = 0;
+      let frameKills = 0;
       const activeHitboxes =
         worldCombat.crystalExplosionHitboxes.length > 0
           ? [...hitboxes, ...worldCombat.crystalExplosionHitboxes]
@@ -2064,7 +2096,8 @@ function tick(): void {
           activeHitboxes,
           session.camera,
           session.player.isInvulnerable(),
-          comboShardMult
+          comboShardMult,
+          spiritParams.shardMagnetRadius
         );
 
         // 同步怪物座標貼合三層立體地形高度（墜落懸崖時保留重力高度）
@@ -2136,6 +2169,7 @@ function tick(): void {
         }
 
         if (combatResult.killedCount > 0) {
+          frameKills += combatResult.killedCount;
           combatState.sessionKills += combatResult.killedCount;
           updatePlayerHud();
         }
@@ -2285,7 +2319,8 @@ function tick(): void {
           worldDt,
           pPos,
           activeHitboxes,
-          session.player.isInvulnerable()
+          session.player.isInvulnerable(),
+          spiritParams.shardMagnetRadius
         );
         session.boss.root.position.y = session.world.getGroundHeight(
           session.boss.root.position.x,
@@ -2376,6 +2411,7 @@ function tick(): void {
           combatState.bossShielded = false;
           combatState.stageCleared = true;
           combatState.defeatedBossType = MAP_CONFIGS[selectedMapId].bossType;
+          frameKills += 1;
           combatState.sessionKills += 1;
           updatePlayerHud();
           combatState.bossVictoryDelayTimer = 2.5;
@@ -2387,6 +2423,19 @@ function tick(): void {
             combatState.bossVictoryDelayTimer = -1;
             settleBattle('victory');
           }
+        }
+      }
+
+      if (frameHits > 0 || frameKills > 0) {
+        const ultRefund =
+          Math.min(4, frameHits) * awakeningBonuses.ultChargePerHit +
+          frameKills * awakeningBonuses.ultChargePerKill;
+        if (ultRefund > 0 && combatState.ultimateCooldownTimer > 0) {
+          combatState.ultimateCooldownTimer = Math.max(
+            0,
+            combatState.ultimateCooldownTimer - ultRefund
+          );
+          syncUltimateUi();
         }
       }
 

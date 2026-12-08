@@ -1750,7 +1750,10 @@ export function createSkyRuinsWorld(
     delta: number,
     elapsed: number,
     playerPos: THREE.Vector3,
-    hitboxes: readonly SwordHitbox[]
+    hitboxes: readonly SwordHitbox[],
+    _playerInvulnerable = false,
+    _shardMagnetRadius = 3.6,
+    _crystalDamageMult = 1.0
   ): WorldCombatResult {
     const dt = Math.min(Math.max(delta, 0), 0.05);
 

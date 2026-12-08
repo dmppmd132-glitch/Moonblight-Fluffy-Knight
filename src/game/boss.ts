@@ -78,7 +78,8 @@ export interface BossController {
     delta: number,
     playerPos: THREE.Vector3,
     swordHitbox: SwordHitbox | readonly SwordHitbox[],
-    playerInvulnerable?: boolean
+    playerInvulnerable?: boolean,
+    shardMagnetRadius?: number
   ) => BossUpdateResult;
   getState: () => BossStateSnapshot;
   getImminentAttackOrigin: (playerPos: THREE.Vector3) => THREE.Vector3 | null;
@@ -3919,7 +3920,11 @@ export function createBoss(
     };
   }
 
-  function updateVfxAndLoot(dt: number, playerPos: THREE.Vector3): number {
+  function updateVfxAndLoot(
+    dt: number,
+    playerPos: THREE.Vector3,
+    shardMagnetRadius = 4.2
+  ): number {
     for (let i = 0; i < sparks.length; i++) {
       const s = sparks[i];
       if (!s.active) continue;
@@ -3988,7 +3993,8 @@ export function createBoss(
       const dz = chestZ - pos.z;
       const distToChest = Math.hypot(dx, dy, dz);
 
-      if (!d.magnetized && (distToPlayer < 4.2 || distToChest < 4.2)) {
+      const magnetRange = Math.max(4.2, shardMagnetRadius);
+      if (!d.magnetized && (distToPlayer < magnetRange || distToChest < magnetRange)) {
         d.magnetized = true;
       }
 
@@ -5147,7 +5153,8 @@ export function createBoss(
     delta: number,
     playerPos: THREE.Vector3,
     swordHitbox: SwordHitbox | readonly SwordHitbox[],
-    playerInvulnerable = false
+    playerInvulnerable = false,
+    shardMagnetRadius = 4.2
   ): BossUpdateResult {
     const dt = Math.min(Math.max(delta, 0), 0.05);
     if (!bossActive || dt <= 0) {
@@ -5201,7 +5208,7 @@ export function createBoss(
         ? updateSaintessBehavior(dt, playerPos, playerInvulnerable)
         : updateWardenBehavior(dt, playerPos, playerInvulnerable);
 
-    const collectedShards = updateVfxAndLoot(dt, playerPos);
+    const collectedShards = updateVfxAndLoot(dt, playerPos, shardMagnetRadius);
 
     return {
       didHitBoss: hitRes.didHit,
