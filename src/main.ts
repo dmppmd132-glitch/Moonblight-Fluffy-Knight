@@ -33,6 +33,10 @@ import { BATTLEFIELD_LEVEL_CONFIGS, MAP_CONFIGS, type MapId } from './game/maps'
 import type { BattlefieldLevelConfig, OutpostRuntimeState } from './game/levelTypes';
 import { createOutpostSystem, type OutpostSystem } from './game/outpostSystem';
 import {
+  STAGE2_CRIMSON_MIRE_EXPANSION,
+  STAGE3_ABYSSAL_THRONE_EXPANSION,
+} from './game/stageOutpostConfigs';
+import {
   createPlayer,
   type CloakId,
   type PlayerController,
@@ -1373,6 +1377,10 @@ function disposeCombatSession(): void {
   applyEclipseAtmosphere(combatSession, 0);
   battleHud.setEclipseActive(false);
   combatSession.outpostSystem.reset();
+  _clearedOutpostIds.length = 0;
+  for (const key of Object.keys(_outpostGuardCounts)) {
+    delete _outpostGuardCounts[key];
+  }
   clearBurstParticles();
   disposeCombatPopups();
   combatSession.lockReticle.dispose();
@@ -1424,8 +1432,14 @@ function enterCampfirePhase(): void {
 }
 
 function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
+  disposeCombatSession();
   campfire?.dispose();
   campfire = null;
+
+  _clearedOutpostIds.length = 0;
+  for (const key of Object.keys(_outpostGuardCounts)) {
+    delete _outpostGuardCounts[key];
+  }
 
   const isBossRush = Boolean(options.bossRush);
   combatMode = isBossRush ? 'boss_rush' : 'stage';
@@ -1465,15 +1479,12 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
   player.setSpiritLoadout(saveData.equippedSpiritCosmetic, saveData.equippedSpiritSkill);
   setWeaponType(selectedWeapon);
 
-  const pathSpawnPoints: Array<[number, number]> = isSkyRuins
-    ? [
-        [-4.8, 61.5],
-        [4.8, 61.5],
-        [0, 50.5],
-        [-6.5, 21.5],
-        [6.5, 21.5],
-        [0, 11.5],
-      ]
+  const levelConfig = BATTLEFIELD_LEVEL_CONFIGS[effectiveMapId];
+  const outpostSystem = createOutpostSystem(levelConfig, { initialCapturedAll: isBossRush });
+  world.syncOutpostVisuals?.(outpostSystem.getOutposts(), outpostSystem.isZoneUnlocked);
+
+  const pathSpawnPoints: ReadonlyArray<[number, number]> = isSkyRuins
+    ? STAGE3_ABYSSAL_THRONE_EXPANSION.pathSpawnPoints
     : isMoonlightStage1
       ? [
           [-3.8, 56.0],
@@ -1483,29 +1494,7 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
           [38.0, 14.0],
           [0.0, -35.0],
         ]
-      : [
-          [-3.5, 57],
-          [3.5, 57],
-          [0, 42],
-          [-6.5, 19],
-          [6.5, 19],
-          [0, 8],
-        ];
-  const skyCliffPlacements: ReadonlyArray<{
-    x: number;
-    z: number;
-    archetype: EnemyArchetype;
-    isElite?: boolean;
-  }> = [
-    { x: 0.0, z: 32.5, archetype: 'shielded' },
-    { x: -25.5, z: 9.5, archetype: 'ranged' },
-    { x: -30.5, z: 15.8, archetype: 'ranged' },
-    { x: 25.5, z: 9.5, archetype: 'ranged' },
-    { x: 30.5, z: 15.8, archetype: 'ranged' },
-    { x: 0.0, z: 13.0, archetype: 'blademaster', isElite: true },
-    { x: 0.0, z: -4.0, archetype: 'shielded' },
-    { x: 0.0, z: -33.0, archetype: 'blademaster', isElite: true },
-  ];
+      : STAGE2_CRIMSON_MIRE_EXPANSION.pathSpawnPoints;
   const stage1CliffPlacements: ReadonlyArray<{
     x: number;
     z: number;
@@ -1524,17 +1513,26 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
     : createEnemyManager(combatScene, mapConfig, {
         camera: combatCamera,
         obstacles: world.getObstacles(),
-        spawnPoints: isMoonlightStage1
-          ? pathSpawnPoints
-          : pathSpawnPoints.slice(0, Math.min(pathSpawnPoints.length, mapConfig.enemyCount)),
+        spawnPoints: pathSpawnPoints,
         cliffPlacements: isSkyRuins
-          ? skyCliffPlacements
+          ? STAGE3_ABYSSAL_THRONE_EXPANSION.cliffPlacements
           : isMoonlightStage1
             ? stage1CliffPlacements
-            : undefined,
+            : STAGE2_CRIMSON_MIRE_EXPANSION.cliffPlacements,
         getGroundHeight: (x, z) => world.getGroundHeight(x, z),
         resolveWorldCollision: (pos, r) => world.resolveCollisions(pos, r),
         isWalkablePoint: world.isWalkablePoint,
+        shouldSuppressRespawn: (anchorX, anchorZ, tag) => {
+          for (let i = 0; i < levelConfig.reinforcementZones.length; i++) {
+            const zone = levelConfig.reinforcementZones[i];
+            if (!outpostSystem.isSpawnSuppressed(zone.id)) continue;
+            if (tag && zone.spawnTags?.includes(tag)) return true;
+            const dx = anchorX - zone.center.x;
+            const dz = anchorZ - zone.center.z;
+            if (dx * dx + dz * dz <= zone.radius * zone.radius) return true;
+          }
+          return false;
+        },
       });
 
   const wave1Spec = isBossRush ? bossRushManager.startTrial() : null;
@@ -1590,10 +1588,6 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
   const baseFogDensity = fogExp ? fogExp.density : mapConfig.fogDensity;
   const baseMoonColor = world.moonLight.color.clone();
   const baseMoonIntensity = world.moonLight.intensity;
-
-  const levelConfig = BATTLEFIELD_LEVEL_CONFIGS[effectiveMapId];
-  const outpostSystem = createOutpostSystem(levelConfig, { initialCapturedAll: isBossRush });
-  world.syncOutpostVisuals?.(outpostSystem.getOutposts(), outpostSystem.isZoneUnlocked);
 
   combatSession = {
     scene: combatScene,
@@ -2227,19 +2221,20 @@ function tick(): void {
           !altarHintShown &&
           !combatState.bossSpawned &&
           !session.outpostSystem.areAllOutpostsCaptured() &&
-          ((selectedMapId === 'abyssal_throne' && pPos.z <= -22) ||
-            (selectedMapId === 'moonlight_ruins' && pPos.z <= -44))
+          ((selectedMapId === 'abyssal_throne' && pPos.z <= -36) ||
+            (selectedMapId !== 'abyssal_throne' && pPos.z <= -44))
         ) {
           altarHintShown = true;
+          const totalOutposts = session.outpostSystem.getOutposts().length;
           battleHud.showFloatingMessage(
             selectedMapId === 'abyssal_throne'
-              ? '⚠️ 須先壓制東西雙翼據點，方能喚醒蒼白聖女！'
-              : '⚠️ 須先完成據點壓制，方能解除第三層神殿封印！',
+              ? `⚠️ 須先完成全 ${totalOutposts} 座據點壓制，方能解除月蝕終焉聖壇封印！`
+              : `⚠️ 須先完成全 ${totalOutposts} 座據點壓制，方能解除第三層神殿封印！`,
             2600
           );
         }
 
-        // 雙據點皆壓制完成並解鎖聖壇封印後，於北側聖壇召喚關卡首領
+        // 所有階梯據點皆壓制完成並解鎖聖壇封印後，於北側聖壇召喚關卡首領
         if (
           session.outpostSystem.isZoneUnlocked('sanctum_boss_gate') &&
           !combatState.bossSpawned
@@ -2271,10 +2266,11 @@ function tick(): void {
           cameraState.shakeDuration = 0.45;
           cameraState.shakeTimer = 0.45;
           cameraState.shakeIntensity = 0.38;
+          const totalOutposts = session.outpostSystem.getOutposts().length;
           battleHud.showFloatingMessage(
             selectedMapId === 'abyssal_throne'
-              ? `⚠️ 雙據點壓制！${spawnedState.name}降臨月蝕終焉聖壇`
-              : `⚠️ 雙據點壓制！${spawnedState.name}降臨第三層神殿`,
+              ? `⚠️ 全 ${totalOutposts} 座據點壓制！${spawnedState.name}降臨月蝕終焉聖壇`
+              : `⚠️ 全 ${totalOutposts} 座據點壓制！${spawnedState.name}降臨第三層神殿`,
             3400
           );
         }

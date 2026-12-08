@@ -9,6 +9,7 @@ import {
 import type { SwordHitbox } from './player';
 import { createSkyRuinsWorld } from './skyRuinsWorld';
 import { soundManager } from './sound';
+import { STAGE2_CRIMSON_MIRE_EXPANSION } from './stageOutpostConfigs';
 
 export interface WorldObstacle {
   x: number;
@@ -212,6 +213,40 @@ const STAGE1_WALKABLE_REGIONS: readonly WalkableRegion[] = [
   { kind: 'circle', cx: 0, cz: -71, r: 22.5 },
 ];
 
+const STAGE2_WALKABLE_REGIONS: readonly WalkableRegion[] = [
+  // 第一層：擴展猩紅水鏡前庭 (0, 0, +70), R=20
+  { kind: 'circle', cx: TIER1_CENTER_X, cz: TIER1_CENTER_Z, r: 20 },
+  // 繞背動線 2-A：第一層東側平台 → 東南側翼斜坡 → 東翼星象側廊（可從東側繞入據點 1）
+  { kind: 'rect', minX: 12, maxX: 30, minZ: 51, maxZ: 66 },
+  { kind: 'rect', minX: 22, maxX: 31, minZ: 31, maxZ: 54 },
+  { kind: 'rect', minX: 22, maxX: 33, minZ: 12, maxZ: 33 },
+  // 第一段斜坡大道
+  { kind: 'rect', minX: -RAMP1_HALF_W, maxX: RAMP1_HALF_W, minZ: 31.2, maxZ: 54.5 },
+  // 第二層：擴展中央血門前哨廣場（據點 1 所在區域）
+  { kind: 'rect', minX: -16, maxX: 16, minZ: -6.2, maxZ: 33.5 },
+  // 第二層：東側星象台探索側翼
+  { kind: 'rect', minX: 14, maxX: 24, minZ: 4, maxZ: 20 },
+  { kind: 'circle', cx: EAST_OUTPOST_X, cz: EAST_OUTPOST_Z, r: OUTPOST_RADIUS },
+  // 第二層：西側加寬石橋與擴展朱紅血祠據點（據點 2 所在區域）
+  { kind: 'rect', minX: -35, maxX: -14, minZ: 4, maxZ: 20 },
+  { kind: 'circle', cx: -35, cz: WEST_OUTPOST_Z, r: 19.5 },
+  // 繞背動線 2-B：西南繞背石橋（由中央廣場西南角繞至朱紅血祠西後方包抄據點 2）
+  { kind: 'rect', minX: -40, maxX: -14, minZ: 23.5, maxZ: 32.5 },
+  { kind: 'rect', minX: -43, maxX: -31, minZ: 12, maxZ: 31.5 },
+  // 新增：西北腐沼捷徑石橋（連接西翼血祠北端與第二段神橋，免除折返空跑）
+  { kind: 'rect', minX: -38, maxX: 6.5, minZ: -11.0, maxZ: 2.0 },
+  // 繞背動線 2-C：西北側翼斜坡 → 第三層西北平台（繞至血蝕斷罪祭壇西側切入據點 3）
+  { kind: 'rect', minX: -32, maxX: -22, minZ: -31, maxZ: -4.2 },
+  { kind: 'rect', minX: -32, maxX: -19, minZ: -48.5, maxZ: -29 },
+  { kind: 'rect', minX: -30, maxX: -7, minZ: -48.5, maxZ: -38.5 },
+  // 第二段發光神橋斜坡
+  { kind: 'rect', minX: -RAMP2_HALF_W, maxX: RAMP2_HALF_W, minZ: -33.2, maxZ: -4.2 },
+  // 新增：第三層南緣血蝕斷罪祭壇前哨（據點 3 所在區域）
+  { kind: 'circle', cx: 0, cz: -41, r: 11.5 },
+  // 第三層：擴展北移猩紅刑場本陣 (0, 9, -71), R=24.0
+  { kind: 'circle', cx: 0, cz: -71, r: 24.0 },
+];
+
 function isPointInWalkableRegions(
   regions: readonly WalkableRegion[],
   x: number,
@@ -250,7 +285,7 @@ export function isMythicWalkablePoint(x: number, z: number, margin = 0): boolean
  * 依據世界座標 (x, z) 計算三層平台與兩段斜坡的精確地表高度 Y。
  * 斜坡表面幾何頂點亦嚴格採用同一線性公式，確保角色與怪物上下坡完全貼地。
  */
-function sampleMythicGroundHeight(x: number, z: number): number {
+function sampleMythicGroundHeight(x: number, z: number, hasNwFlankRamp = false): number {
   if (z >= RAMP1_Z_START) {
     return TIER1_Y;
   }
@@ -263,8 +298,10 @@ function sampleMythicGroundHeight(x: number, z: number): number {
     return TIER2_Y;
   }
   if (z > RAMP2_Z_END) {
-    // 僅位於神橋斜坡 X 廊道範圍內隨 Z 爬升
-    if (Math.abs(x) <= RAMP2_HALF_W + 2.5) {
+    // 位於中央神橋斜坡或第二關西北側翼斜坡廊道範圍內隨 Z 爬升
+    const onMainRamp2 = Math.abs(x) <= RAMP2_HALF_W + 2.5;
+    const onNwFlankRamp = hasNwFlankRamp && x >= -33.5 && x <= -20.5;
+    if (onMainRamp2 || onNwFlankRamp) {
       const t = THREE.MathUtils.clamp(
         (RAMP2_Z_START - z) / (RAMP2_Z_START - RAMP2_Z_END),
         0,
@@ -295,12 +332,20 @@ export function createWorld(
   }
 
   const isStage1 = mapConfig.id === 'moonlight_ruins';
-  const activeWalkableRegions = isStage1 ? STAGE1_WALKABLE_REGIONS : WALKABLE_REGIONS;
-  const activeTier1Radius = isStage1 ? 20 : TIER1_RADIUS;
+  const isStage2 = mapConfig.id === 'crimson_mire';
+  const isExpandedTierStage = isStage1 || isStage2;
+  const activeWalkableRegions = isStage1
+    ? STAGE1_WALKABLE_REGIONS
+    : isStage2
+      ? STAGE2_WALKABLE_REGIONS
+      : WALKABLE_REGIONS;
+  const activeTier1Radius = isExpandedTierStage ? 20 : TIER1_RADIUS;
+  const activeWestX = isStage2 ? -35 : WEST_OUTPOST_X;
+  const activeWestRadius = isStage2 ? 19.5 : OUTPOST_RADIUS;
   const activeEastX = isStage1 ? 35 : EAST_OUTPOST_X;
   const activeEastRadius = isStage1 ? 19.5 : OUTPOST_RADIUS;
-  const activeTier3CenterZ = isStage1 ? -71 : TIER3_CENTER_Z;
-  const activeTier3Radius = isStage1 ? 22.5 : TIER3_RADIUS;
+  const activeTier3CenterZ = isExpandedTierStage ? -71 : TIER3_CENTER_Z;
+  const activeTier3Radius = isStage1 ? 22.5 : isStage2 ? 24.0 : TIER3_RADIUS;
 
   const enableShadows = options.enableShadows ?? true;
   const maxAnisotropy = Math.max(1, options.maxAnisotropy ?? 4);
@@ -1031,8 +1076,8 @@ export function createWorld(
   // =========================================================================
   // 5. 第二層中台 (Y = 4)：中央交匯廣場 + 東西向寬闊石橋 + 雙據點
   // =========================================================================
-  // 5A. 中央交匯十字廣場（第 1 關擴寬為 X∈[-16,16]，頂面維持 Y = 4.0）
-  const centerPlazaW = isStage1 ? 32.4 : 22.4;
+  // 5A. 中央交匯十字廣場（第 1、2 關擴寬為 X∈[-16,16]，頂面維持 Y = 4.0）
+  const centerPlazaW = isExpandedTierStage ? 32.4 : 22.4;
   const centerPlazaMesh = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(centerPlazaW, 1.4, 37.2)),
     slateFloorMat
@@ -1059,9 +1104,9 @@ export function createWorld(
   midRuneStrip.position.set(0, TIER2_Y + 0.038, 13.4);
   addToScene(midRuneStrip);
 
-  // 5B. 東西向寬闊石橋（第 1 關向右延伸銜接擴展東翼平台，橋頂微降至 Y = 3.97）
-  const ewBridgeSpan = isStage1 ? 58 : 48;
-  const ewBridgeCenterX = isStage1 ? 4 : 0;
+  // 5B. 東西向寬闊石橋（第 1 關向右延伸、第 2 關向左延伸，橋頂微降至 Y = 3.97）
+  const ewBridgeSpan = isExpandedTierStage ? 58 : 48;
+  const ewBridgeCenterX = isStage1 ? 4 : isStage2 ? -4 : 0;
   const ewBridgeDeck = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(ewBridgeSpan, 1.4, 16.4)),
     bridgeFloorMat
@@ -1104,8 +1149,15 @@ export function createWorld(
     addToScene(pier);
   }
 
-  // 5C. 西側「朱紅鳥居神社據點」(-30, 4, +12), R = 17
-  buildPlatformWithCliff(WEST_OUTPOST_X, TIER2_Y, WEST_OUTPOST_Z, OUTPOST_RADIUS + 0.6, shrineFloorMat, 16);
+  // 5C. 西側「朱紅鳥居神社據點」
+  buildPlatformWithCliff(
+    activeWestX,
+    TIER2_Y,
+    WEST_OUTPOST_Z,
+    activeWestRadius + 0.6,
+    shrineFloorMat,
+    16
+  );
 
   // 入口矗立大型「暗紅色東方鳥居」（位於西據點東側入口 x = -17.2, z = 12）
   const toriiGroup = new THREE.Group();
@@ -1186,13 +1238,186 @@ export function createWorld(
   toriiGroup.add(plaqueEmblem);
   addToScene(toriiGroup);
 
-  // 西側鳥居神社周圍和風石燈籠（4 座）
-  for (const ang of [Math.PI * 0.48, Math.PI * 0.85, Math.PI * 1.15, Math.PI * 1.52]) {
+  // 西側鳥居神社周圍和風石燈籠（4 座；第 2 關避開西北捷徑入口）
+  const westLanternAngles = isStage2
+    ? [Math.PI * 0.45, Math.PI * 0.82, Math.PI * 1.15, Math.PI * 1.36]
+    : [Math.PI * 0.48, Math.PI * 0.85, Math.PI * 1.15, Math.PI * 1.52];
+  const westLanternRadius = isStage2 ? 17.0 : 14.8;
+  for (const ang of westLanternAngles) {
     createStoneLantern(
-      WEST_OUTPOST_X + Math.cos(ang) * 14.8,
+      activeWestX + Math.cos(ang) * westLanternRadius,
       TIER2_Y,
-      WEST_OUTPOST_Z + Math.sin(ang) * 14.8
+      WEST_OUTPOST_Z + Math.sin(ang) * westLanternRadius
     );
+  }
+
+  if (isStage2) {
+    // 第二關專屬：西北腐沼捷徑石橋（X∈[-38, 6.5], Z∈[-11, 2], Y=3.97），連接西祠北端與第二段神橋
+    const nwCausewayDeck = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(44.5, 1.4, 13.0)),
+      bridgeFloorMat
+    );
+    nwCausewayDeck.position.set(-15.75, TIER2_Y - 0.73, -4.5);
+    nwCausewayDeck.receiveShadow = true;
+    nwCausewayDeck.castShadow = true;
+    addToScene(nwCausewayDeck);
+
+    const nwCausewayRune = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(32.0, 1.6)),
+      runeDeckGlowMat
+    );
+    nwCausewayRune.rotation.x = -Math.PI / 2;
+    nwCausewayRune.position.set(-17.0, TIER2_Y + 0.052, -4.5);
+    addToScene(nwCausewayRune);
+
+    for (const pierX of [-14, -28]) {
+      const nwPier = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(3.8, 16, 11.4)),
+        cliffBaseMat
+      );
+      nwPier.position.set(pierX, TIER2_Y - 9.4, -4.5);
+      addToScene(nwPier);
+    }
+
+    // 繞背動線 2-A：第一層東側平台 → 東南側翼斜坡 → 東翼側廊（繞入據點 1 東側）
+    const seTier1Terrace = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(18.2, 1.2, 15.2)),
+      slateFloorMat
+    );
+    seTier1Terrace.position.set(21.0, TIER1_Y - 0.62, 58.5);
+    seTier1Terrace.receiveShadow = true;
+    seTier1Terrace.castShadow = true;
+    addToScene(seTier1Terrace);
+
+    const seFlankSlope = new THREE.Mesh(
+      createTuckedSlopeGeometry(9.2, 1.35, 32.0, 3.97, 51.85, 0.0, 1.6, 0.35, 2.0, 0.42, 20),
+      rampMat
+    );
+    seFlankSlope.position.x = 26.5;
+    seFlankSlope.receiveShadow = true;
+    seFlankSlope.castShadow = true;
+    addToScene(seFlankSlope);
+
+    for (const lz of [46, 36]) {
+      createStoneLantern(30.6, sampleMythicGroundHeight(26.5, lz), lz);
+    }
+
+    const eastFlankCorridor = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(11.2, 1.4, 21.4)),
+      bridgeFloorMat
+    );
+    eastFlankCorridor.position.set(27.5, TIER2_Y - 0.73, 22.5);
+    eastFlankCorridor.receiveShadow = true;
+    eastFlankCorridor.castShadow = true;
+    addToScene(eastFlankCorridor);
+
+    const eastFlankRune = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(1.4, 18.0)),
+      runeDeckGlowMat
+    );
+    eastFlankRune.rotation.x = -Math.PI / 2;
+    eastFlankRune.position.set(27.5, TIER2_Y + 0.052, 22.5);
+    addToScene(eastFlankRune);
+
+    const eastFlankPier = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(6.8, 16, 4.4)),
+      cliffBaseMat
+    );
+    eastFlankPier.position.set(27.5, TIER2_Y - 9.4, 23.0);
+    addToScene(eastFlankPier);
+
+    // 繞背動線 2-B：西南繞背石橋 → 朱紅血祠西後方包抄廊道
+    const swFlankBridge = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(26.4, 1.4, 9.2)),
+      bridgeFloorMat
+    );
+    swFlankBridge.position.set(-27.0, TIER2_Y - 0.73, 28.0);
+    swFlankBridge.receiveShadow = true;
+    swFlankBridge.castShadow = true;
+    addToScene(swFlankBridge);
+
+    const westRearConnector = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(12.2, 1.4, 19.6)),
+      bridgeFloorMat
+    );
+    westRearConnector.position.set(-37.0, TIER2_Y - 0.74, 21.8);
+    westRearConnector.receiveShadow = true;
+    westRearConnector.castShadow = true;
+    addToScene(westRearConnector);
+
+    const swFlankRune = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(20.0, 1.4)),
+      runeDeckGlowMat
+    );
+    swFlankRune.rotation.x = -Math.PI / 2;
+    swFlankRune.position.set(-27.0, TIER2_Y + 0.052, 28.0);
+    addToScene(swFlankRune);
+
+    for (const [px, pz] of [[-27.0, 28.0], [-37.0, 24.5]] as const) {
+      const swPier = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(4.2, 16, 5.2)),
+        cliffBaseMat
+      );
+      swPier.position.set(px, TIER2_Y - 9.4, pz);
+      addToScene(swPier);
+    }
+
+    // 繞背動線 2-C：西北側翼斜坡 → 第三層西北平台（繞入血蝕斷罪祭壇西側）
+    const nwFlankRamp = new THREE.Mesh(
+      createTuckedSlopeGeometry(10.2, 1.4, -30.0, 8.97, -5.0, 3.97, 1.8, 0.4, 1.8, 0.4, 24),
+      marbleFloorMat
+    );
+    nwFlankRamp.position.x = -27.0;
+    nwFlankRamp.receiveShadow = true;
+    nwFlankRamp.castShadow = true;
+    addToScene(nwFlankRamp);
+
+    const nwFlankStrip = new THREE.Mesh(
+      createTuckedSlopeGeometry(1.2, 0.06, -30.0, 9.015, -5.0, 4.015, 0.6, 0.16, 0.6, 0.16, 24),
+      rampStripMat
+    );
+    nwFlankStrip.position.x = -27.0;
+    addToScene(nwFlankStrip);
+
+    const nwRampPier = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(8.8, 18, 2.4)),
+      cliffBaseMat
+    );
+    nwRampPier.position.set(-27.0, sampleMythicGroundHeight(-27.0, -17.0, true) - 9.8, -17.0);
+    addToScene(nwRampPier);
+
+    const nwTier3Terrace = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(13.4, 1.4, 19.6)),
+      slateFloorMat
+    );
+    nwTier3Terrace.position.set(-25.5, TIER3_Y - 0.72, -38.75);
+    nwTier3Terrace.receiveShadow = true;
+    nwTier3Terrace.castShadow = true;
+    addToScene(nwTier3Terrace);
+
+    const westAltarTurnIn = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(23.2, 1.4, 10.2)),
+      bridgeFloorMat
+    );
+    westAltarTurnIn.position.set(-18.5, TIER3_Y - 0.73, -43.5);
+    westAltarTurnIn.receiveShadow = true;
+    westAltarTurnIn.castShadow = true;
+    addToScene(westAltarTurnIn);
+
+    const nwTier3Rune = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(16.0, 1.4)),
+      runeDeckGlowMat
+    );
+    nwTier3Rune.rotation.x = -Math.PI / 2;
+    nwTier3Rune.position.set(-19.0, TIER3_Y + 0.052, -43.5);
+    addToScene(nwTier3Rune);
+
+    const nwTier3Pier = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(10.8, 20, 13.6)),
+      cliffBaseMat
+    );
+    nwTier3Pier.position.set(-25.5, TIER3_Y - 10.4, -40.0);
+    addToScene(nwTier3Pier);
   }
 
   // 5D. 東側「白玉星象台據點／中繼補給陣地」
@@ -1438,20 +1663,24 @@ export function createWorld(
   }
 
   let outpostVisualManager: OutpostVisualManager | null = null;
-  if (isStage1) {
-    const stage1OutpostCfgs = BATTLEFIELD_LEVEL_CONFIGS.moonlight_ruins.outposts;
-    const stage1Barriers: readonly BarrierSpec[] = [
-      { zoneId: 'mid_relay_gate', x: 16.5, y: TIER2_Y, z: 12, width: 16.2, height: 3.6, yaw: Math.PI / 2 },
-      { zoneId: 'altar_outpost_gate', x: 28.0, y: TIER2_Y, z: 1.8, width: 23.0, height: 3.6, yaw: 0 },
-      { zoneId: 'altar_outpost_gate', x: 16.2, y: TIER2_Y, z: -2.5, width: 13.0, height: 3.6, yaw: Math.PI / 2 },
-      { zoneId: 'altar_outpost_gate', x: 0, y: TIER2_Y, z: -4.5, width: 15.2, height: 3.6, yaw: 0 },
-      { zoneId: 'sanctum_boss_gate', x: 0, y: TIER3_Y, z: -50.8, width: 21.0, height: 3.8, yaw: 0 },
-    ];
-    outpostVisualManager = createOutpostVisualManager(scene, stage1OutpostCfgs, stage1Barriers, {
+  if (isStage1 || isStage2) {
+    const stageOutpostCfgs = isStage1
+      ? BATTLEFIELD_LEVEL_CONFIGS.moonlight_ruins.outposts
+      : BATTLEFIELD_LEVEL_CONFIGS.crimson_mire.outposts;
+    const stageBarriers: readonly BarrierSpec[] = isStage1
+      ? [
+          { zoneId: 'mid_relay_gate', x: 16.5, y: TIER2_Y, z: 12, width: 16.2, height: 3.6, yaw: Math.PI / 2 },
+          { zoneId: 'altar_outpost_gate', x: 28.0, y: TIER2_Y, z: 1.8, width: 23.0, height: 3.6, yaw: 0 },
+          { zoneId: 'altar_outpost_gate', x: 16.2, y: TIER2_Y, z: -2.5, width: 13.0, height: 3.6, yaw: Math.PI / 2 },
+          { zoneId: 'altar_outpost_gate', x: 0, y: TIER2_Y, z: -4.5, width: 15.2, height: 3.6, yaw: 0 },
+          { zoneId: 'sanctum_boss_gate', x: 0, y: TIER3_Y, z: -50.8, width: 21.0, height: 3.8, yaw: 0 },
+        ]
+      : STAGE2_CRIMSON_MIRE_EXPANSION.barriers;
+    outpostVisualManager = createOutpostVisualManager(scene, stageOutpostCfgs, stageBarriers, {
       enableShadows,
     });
-    for (let i = 0; i < stage1OutpostCfgs.length; i++) {
-      const cfg = stage1OutpostCfgs[i];
+    for (let i = 0; i < stageOutpostCfgs.length; i++) {
+      const cfg = stageOutpostCfgs[i];
       registerObstacle(cfg.position.x, cfg.position.y, cfg.position.z, 1.05);
     }
   } else {
@@ -1559,9 +1788,9 @@ export function createWorld(
   }
 
   // =========================================================================
-  // 7. 第三層最高台 (Y = 9)：第 1 關前置月蝕祭壇前哨 + 北側奧林帕斯月蝕神殿本陣
+  // 7. 第三層最高台 (Y = 9)：第 1、2 關前置祭壇前哨 + 北側神殿本陣
   // =========================================================================
-  if (isStage1) {
+  if (isExpandedTierStage) {
     buildPlatformWithCliff(0, TIER3_Y, -41, 12.1, slateFloorMat, 20);
   }
   buildPlatformWithCliff(
@@ -1591,7 +1820,7 @@ export function createWorld(
   addToScene(templeInnerRune);
 
   // 後方半圓形希臘神殿柱廊（9 根高大凹槽白玉柱 + 弧形神殿橫樑頂冠）
-  const colonnadeRadius = isStage1 ? 19.6 : 21.8;
+  const colonnadeRadius = isStage1 ? 19.6 : isStage2 ? 20.8 : 21.8;
   const colonnadeCount = 9;
   const colonnadeStartAng = -Math.PI * 0.94; // 偏北半圓弧 (sin < 0 -> Z < center)
   const colonnadeEndAng = -Math.PI * 0.06;
@@ -1647,7 +1876,7 @@ export function createWorld(
   void architraveGeo;
 
   // 神殿前側左右迎賓柱（使本陣入口視覺宏偉且不擋路）
-  const gateColZ = isStage1 ? -50.8 : -34.5;
+  const gateColZ = isExpandedTierStage ? -50.8 : -34.5;
   createGreekColumn(-12.5, TIER3_Y, gateColZ, 1.3);
   createGreekColumn(12.5, TIER3_Y, gateColZ, 1.3);
 
@@ -1820,12 +2049,19 @@ export function createWorld(
         { x: 25.5, y: TIER2_Y, z: 16.8 },
         { x: 11.5, y: TIER3_Y, z: -57.5 },
       ]
-    : [
-        { x: -7.4, y: TIER2_Y, z: 21.5 },
-        { x: -22.8, y: TIER2_Y, z: 17.5 },
-        { x: 22.8, y: TIER2_Y, z: 6.5 },
-        { x: 11.5, y: TIER3_Y, z: -43.5 },
-      ];
+    : isStage2
+      ? [
+          { x: -10.5, y: TIER2_Y, z: 24.5 },
+          { x: -23.5, y: TIER2_Y, z: 17.5 },
+          { x: 25.0, y: TIER2_Y, z: 12.0 },
+          { x: 11.5, y: TIER3_Y, z: -57.5 },
+        ]
+      : [
+          { x: -7.4, y: TIER2_Y, z: 21.5 },
+          { x: -22.8, y: TIER2_Y, z: 17.5 },
+          { x: 22.8, y: TIER2_Y, z: 6.5 },
+          { x: 11.5, y: TIER3_Y, z: -43.5 },
+        ];
 
   for (let i = 0; i < crystalPillarPlacements.length; i++) {
     const pos = crystalPillarPlacements[i];
@@ -1955,14 +2191,23 @@ export function createWorld(
         { kind: 'wall', x: -12.6, y: TIER2_Y, z: 13.8, yaw: 1.42 },
         { kind: 'pillar', x: -10.5, y: TIER3_Y, z: -57.5, yaw: -0.25 },
       ]
-    : [
-        // 1. 中層中央十字廣場北翼低矮殘牆（擋住橋口與神橋高台遠程火力）
-        { kind: 'wall', x: 5.4, y: TIER2_Y, z: 3.8, yaw: 0.18 },
-        // 2. 中層西側石橋掩體殘牆（面向西側朱紅鳥居遠程怪掩護）
-        { kind: 'wall', x: -12.6, y: TIER2_Y, z: 13.8, yaw: 1.42 },
-        // 3. 第三層奧林帕斯神殿前庭斷裂石柱（不遮視角且可擋彈幕）
-        { kind: 'pillar', x: -9.8, y: TIER3_Y, z: -43.5, yaw: -0.25 },
-      ];
+    : isStage2
+      ? [
+          { kind: 'wall', x: 8.6, y: TIER2_Y, z: 8.2, yaw: 0.22 },
+          { kind: 'wall', x: 27.5, y: TIER2_Y, z: 22.5, yaw: 0.15 },
+          { kind: 'wall', x: -23.0, y: TIER2_Y, z: 8.5, yaw: 1.42 },
+          { kind: 'wall', x: -26.5, y: TIER2_Y, z: 28.0, yaw: 1.48 },
+          { kind: 'pillar', x: -21.0, y: TIER3_Y, z: -43.5, yaw: -0.25 },
+          { kind: 'pillar', x: -10.5, y: TIER3_Y, z: -57.5, yaw: -0.25 },
+        ]
+      : [
+          // 1. 中層中央十字廣場北翼低矮殘牆（擋住橋口與神橋高台遠程火力）
+          { kind: 'wall', x: 5.4, y: TIER2_Y, z: 3.8, yaw: 0.18 },
+          // 2. 中層西側石橋掩體殘牆（面向西側朱紅鳥居遠程怪掩護）
+          { kind: 'wall', x: -12.6, y: TIER2_Y, z: 13.8, yaw: 1.42 },
+          // 3. 第三層奧林帕斯神殿前庭斷裂石柱（不遮視角且可擋彈幕）
+          { kind: 'pillar', x: -9.8, y: TIER3_Y, z: -43.5, yaw: -0.25 },
+        ];
 
   const coverWallPlinthGeo = trackGeo(new THREE.BoxGeometry(3.05, 0.28, 0.92));
   const coverWallBodyGeo = trackGeo(new THREE.BoxGeometry(2.74, 1.06, 0.68));
@@ -2156,15 +2401,16 @@ export function createWorld(
   }
 
   // 2 座「地面月光共鳴陣」（位於中層南側廣場迎賓點 & 第三層神殿入口開闊區，半徑 4.5）
-  const resonancePlacements: ReadonlyArray<{ x: number; y: number; z: number }> = isStage1
-    ? [
-        { x: 0, y: TIER2_Y, z: 30.2 },
-        { x: 0, y: TIER3_Y, z: -57.5 },
-      ]
-    : [
-        { x: 0, y: TIER2_Y, z: 27.5 },
-        { x: 0, y: TIER3_Y, z: -42.0 },
-      ];
+  const resonancePlacements: ReadonlyArray<{ x: number; y: number; z: number }> =
+    isExpandedTierStage
+      ? [
+          { x: 0, y: TIER2_Y, z: 30.2 },
+          { x: 0, y: TIER3_Y, z: -57.5 },
+        ]
+      : [
+          { x: 0, y: TIER2_Y, z: 27.5 },
+          { x: 0, y: TIER3_Y, z: -42.0 },
+        ];
 
   const resOuterRingGeo = trackGeo(new THREE.RingGeometry(3.88, 4.5, 48));
   const resInnerRingGeo = trackGeo(new THREE.RingGeometry(2.1, 2.52, 6));
@@ -2290,11 +2536,17 @@ export function createWorld(
         { x: 20.5, y: TIER2_Y, z: -4.5, radius: 2.65, phaseOffset: 1.6 },
         { x: -20.5, y: TIER2_Y, z: 12.0, radius: 2.65, phaseOffset: 3.1 },
       ]
-    : [
-        { x: 0, y: TIER1_Y, z: 54.8, radius: 2.65, phaseOffset: 0.2 },
-        { x: 0, y: TIER2_Y, z: 12.0, radius: 2.75, phaseOffset: 1.6 },
-        { x: 0, y: TIER2_Y, z: -2.4, radius: 2.65, phaseOffset: 3.1 },
-      ];
+    : isStage2
+      ? [
+          { x: 0, y: TIER1_Y, z: 54.8, radius: 2.65, phaseOffset: 0.2 },
+          { x: -20.5, y: TIER2_Y, z: -4.5, radius: 2.65, phaseOffset: 1.6 },
+          { x: 20.5, y: TIER2_Y, z: 12.0, radius: 2.65, phaseOffset: 3.1 },
+        ]
+      : [
+          { x: 0, y: TIER1_Y, z: 54.8, radius: 2.65, phaseOffset: 0.2 },
+          { x: 0, y: TIER2_Y, z: 12.0, radius: 2.75, phaseOffset: 1.6 },
+          { x: 0, y: TIER2_Y, z: -2.4, radius: 2.65, phaseOffset: 3.1 },
+        ];
 
   const trapRimGeo = trackGeo(new THREE.RingGeometry(0.88, 1.24, 24));
   const trapGrateGeo = trackGeo(new THREE.CircleGeometry(0.88, 24));
@@ -2755,7 +3007,7 @@ export function createWorld(
   }
 
   function getGroundHeight(x: number, z: number): number {
-    return sampleMythicGroundHeight(x, z);
+    return sampleMythicGroundHeight(x, z, isStage2);
   }
 
   function resolveCollisions(position: THREE.Vector3, radius: number): void {
@@ -3233,7 +3485,7 @@ export function createWorld(
         pos.y += s.vy * dt;
         pos.z += s.vz * dt;
         s.mesh.rotation.y += 4.2 * dt;
-        const floorY = sampleMythicGroundHeight(pos.x, pos.z) + 0.28;
+        const floorY = sampleMythicGroundHeight(pos.x, pos.z, isStage2) + 0.28;
         if (pos.y <= floorY) {
           pos.y = floorY;
           if (Math.abs(s.vy) > 1.8) {
@@ -3248,7 +3500,7 @@ export function createWorld(
           }
         }
       } else {
-        const floorY = sampleMythicGroundHeight(pos.x, pos.z) + 0.28;
+        const floorY = sampleMythicGroundHeight(pos.x, pos.z, isStage2) + 0.28;
         pos.y = floorY + Math.sin(elapsed * 3.8 + s.phase) * 0.08;
         s.mesh.rotation.y += 2.8 * dt;
       }

@@ -169,6 +169,8 @@ export interface EnemyManagerOptions {
     archetype: EnemyArchetype;
     isElite?: boolean;
   }>;
+  /** 可選的據點增援抑制檢查（據點壓制後阻止對應區域巡邏怪重生） */
+  shouldSuppressRespawn?: (anchorX: number, anchorZ: number, tag?: string) => boolean;
 }
 
 export interface EnemyManager {
@@ -2340,9 +2342,14 @@ export function createEnemyManager(
         continue;
       }
 
-      // 死亡等待重生（據點守衛 noRespawn 不重生）
+      // 死亡等待重生（據點守衛或已壓制增援區不再重生）
       if (!en.alive) {
-        if (en.noRespawn) {
+        if (
+          en.noRespawn ||
+          options.shouldSuppressRespawn?.(en.patrolAnchorX, en.patrolAnchorZ, en.tag)
+        ) {
+          en.noRespawn = true;
+          enemyHud.removeEnemyHud(en.id);
           continue;
         }
         en.respawnTimer -= dt;

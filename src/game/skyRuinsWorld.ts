@@ -1,7 +1,13 @@
 import * as THREE from 'three';
+import type { OutpostRuntimeState } from './levelTypes';
 import type { MapConfig } from './maps';
+import {
+  createOutpostVisualManager,
+  type OutpostVisualManager,
+} from './outpostVisuals';
 import type { SwordHitbox } from './player';
 import { soundManager } from './sound';
+import { STAGE3_ABYSSAL_THRONE_EXPANSION } from './stageOutpostConfigs';
 import type {
   WorldCombatResult,
   WorldController,
@@ -431,11 +437,11 @@ export function createSkyRuinsWorld(
   );
 
   // =========================================================================
-  // 3. 浮空島嶼幾何配置常數與動態可行走區域（支援光之橋與高空滑翔）
+  // 3. 浮空島嶼幾何配置常數與動態可行走區域（支援 4 據點、光之橋與高空滑翔）
   // =========================================================================
   const ISLAND1_X = 0;
   const ISLAND1_Z = 66;
-  const ISLAND1_R = 16.5;
+  const ISLAND1_R = 17.5;
   const ISLAND1_Y = 0;
 
   const STUB1_SOUTH_Z_TOP = 44.5; // Y = 1.4 斷橋斜坡起跳點
@@ -446,49 +452,74 @@ export function createSkyRuinsWorld(
   const ISLAND2_Y = 1.0;
 
   const WING_Y = 2.8;
-  const WEST_WING_X = -29.5;
-  const EAST_WING_X = 29.5;
+  const WEST_WING_X = -32.5;
+  const EAST_WING_X = 32.5;
   const WING_Z = 12.0;
-  const WING_R = 11.5;
+  const WING_R = 14.0;
 
   const STUB2_SOUTH_Z_BASE = -3.5; // Y = 1.0
   const STUB2_SOUTH_Z_TOP = -10.0; // Y = 2.5 第二斷橋起跳點
   const STUB2_SOUTH_TOP_Y = 2.5;
 
-  const STUB2_NORTH_Z_EDGE = -19.5; // Y = 2.0 接上 Boss 聖壇
+  const STUB2_NORTH_Z_EDGE = -19.5; // Y = 2.0 接上終焉前哨島 3A
   const ISLAND3_Y = 2.0;
-  const ISLAND3_Z = -47.0;
+  const ISLAND3A_Z = -34.0;
+  const ISLAND3A_R = 12.5;
+  const ISLAND3_Z = -64.0;
   const ISLAND3_R = 25.0;
 
   const BASE_SOLID_REGIONS: readonly SolidRegion[] = [
     // 第一座浮空石台：南側碎月前庭
     { kind: 'circle', cx: ISLAND1_X, cz: ISLAND1_Z, r: ISLAND1_R, y: ISLAND1_Y },
+    // 繞背動線 3-A：雙側浮空踏石跳板 → 中樞南翼陽台（可自左右側翼跳躍／滑翔切入據點 1）
+    { kind: 'rect', minX: -18.0, maxX: -11.5, minZ: 49.5, maxZ: 57.5, y: 0.55 },
+    { kind: 'rect', minX: 11.5, maxX: 18.0, minZ: 49.5, maxZ: 57.5, y: 0.55 },
+    { kind: 'circle', cx: -15.5, cz: 42.0, r: 4.8, y: 0.6 },
+    { kind: 'circle', cx: 15.5, cz: 42.0, r: 4.8, y: 0.6 },
+    { kind: 'rect', minX: -17.5, maxX: -11.2, minZ: 30.0, maxZ: 34.0, y: ISLAND2_Y },
+    { kind: 'rect', minX: 11.2, maxX: 17.5, minZ: 30.0, maxZ: 34.0, y: ISLAND2_Y },
     // 斷橋 1 南端起跳殘橋面
     { kind: 'rect', minX: -4.5, maxX: 4.5, minZ: STUB1_SOUTH_Z_TOP, maxZ: 52.8, y: STUB1_SOUTH_TOP_Y },
     // 斷橋 1 北端接橋殘面
     { kind: 'rect', minX: -4.5, maxX: 4.5, minZ: 28.5, maxZ: STUB1_NORTH_Z_EDGE, y: ISLAND2_Y },
-    // 第二座浮空石台：中央雙翼神殿廣場
-    { kind: 'rect', minX: -15.5, maxX: 15.5, minZ: -4.5, maxZ: 29.5, y: ISLAND2_Y },
-    // 西翼碎月高台斜坡與平台
-    { kind: 'rect', minX: -22.2, maxX: -14.2, minZ: 7.5, maxZ: 16.5, y: WING_Y },
+    // 第二座浮空石台：擴展中央雙翼神殿廣場（據點 1：星海樞紐）
+    { kind: 'rect', minX: -17.5, maxX: 17.5, minZ: -4.5, maxZ: 30.5, y: ISLAND2_Y },
+    // 西翼碎月高台斜坡與擴展平台（據點 2）
+    { kind: 'rect', minX: -23.8, maxX: -16.2, minZ: 7.5, maxZ: 16.5, y: WING_Y },
     { kind: 'circle', cx: WEST_WING_X, cz: WING_Z, r: WING_R, y: WING_Y },
-    // 東翼星環高台斜坡與平台
-    { kind: 'rect', minX: 14.2, maxX: 22.2, minZ: 7.5, maxZ: 16.5, y: WING_Y },
+    // 東翼星環高台斜坡與擴展平台（據點 3）
+    { kind: 'rect', minX: 16.2, maxX: 23.8, minZ: 7.5, maxZ: 16.5, y: WING_Y },
     { kind: 'circle', cx: EAST_WING_X, cz: WING_Z, r: WING_R, y: WING_Y },
+    // 繞背動線 3-B：中島北翼雙側繞背坡橋 → 東西翼北後方高台（繞入據點 2、3 北側後方）
+    { kind: 'rect', minX: -18.5, maxX: -14.0, minZ: -9.5, maxZ: -1.5, y: ISLAND2_Y },
+    { kind: 'rect', minX: -27.5, maxX: -18.5, minZ: -9.5, maxZ: -1.5, y: WING_Y },
+    { kind: 'rect', minX: -36.5, maxX: -27.0, minZ: -9.5, maxZ: 2.0, y: WING_Y },
+    { kind: 'rect', minX: 14.0, maxX: 18.5, minZ: -9.5, maxZ: -1.5, y: ISLAND2_Y },
+    { kind: 'rect', minX: 18.5, maxX: 27.5, minZ: -9.5, maxZ: -1.5, y: WING_Y },
+    { kind: 'rect', minX: 27.0, maxX: 36.5, minZ: -9.5, maxZ: 2.0, y: WING_Y },
+    // 繞背動線 3-C：雙翼北側懸空側翼光橋 → 月蝕終焉前哨左右包抄臂（繞入據點 4 兩側）
+    { kind: 'rect', minX: -35.5, maxX: -28.5, minZ: -39.5, maxZ: -9.0, y: ISLAND3_Y },
+    { kind: 'rect', minX: -35.5, maxX: -9.5, minZ: -39.5, maxZ: -31.5, y: ISLAND3_Y },
+    { kind: 'rect', minX: 28.5, maxX: 35.5, minZ: -39.5, maxZ: -9.0, y: ISLAND3_Y },
+    { kind: 'rect', minX: 9.5, maxX: 35.5, minZ: -39.5, maxZ: -31.5, y: ISLAND3_Y },
     // 斷橋 2 南端起跳殘橋面
     { kind: 'rect', minX: -4.5, maxX: 4.5, minZ: STUB2_SOUTH_Z_TOP, maxZ: -2.8, y: STUB2_SOUTH_TOP_Y },
-    // 第三座浮空石台：斷橋 2 北端落地石板 + 月蝕終焉聖壇
+    // 第三座前哨石台：斷橋 2 北端落地石板 + 月蝕終焉前哨島 3A（據點 4）
     { kind: 'rect', minX: -5.2, maxX: 5.2, minZ: -26.5, maxZ: STUB2_NORTH_Z_EDGE, y: ISLAND3_Y },
+    { kind: 'circle', cx: 0, cz: ISLAND3A_Z, r: ISLAND3A_R, y: ISLAND3_Y },
+    // 連接終焉前哨島 3A 與 Boss 聖壇島 3B 的寬闊神道
+    { kind: 'rect', minX: -7.5, maxX: 7.5, minZ: -47.0, maxZ: -38.0, y: ISLAND3_Y },
+    // 北側 Boss 決戰浮島：月蝕終焉聖壇
     { kind: 'circle', cx: 0, cz: ISLAND3_Z, r: ISLAND3_R, y: ISLAND3_Y },
   ];
 
   // 高空滑翔走廊（允許玩家跳躍＋披風滑翔飛越斷橋或側翼高台空域）
   const GLIDE_AIRSPACE_BOUNDS: WalkableRect = {
     kind: 'rect',
-    minX: -42,
-    maxX: 42,
-    minZ: -73,
-    maxZ: 83,
+    minX: -50,
+    maxX: 50,
+    minZ: -94,
+    maxZ: 86,
     y: 0,
   };
 
@@ -555,16 +586,40 @@ export function createSkyRuinsWorld(
       }
     }
 
-    // 2. 檢查東西翼斜坡
+    // 2. 檢查東西翼斜坡與繞背動線 3-A / 3-B / 3-C 斜坡段
     if (z >= 7.3 && z <= 16.7) {
-      if (x <= -14.5 && x >= -21.5) {
-        const t = THREE.MathUtils.clamp((-x - 14.5) / 7.0, 0, 1);
+      if (x <= -16.5 && x >= -23.5) {
+        const t = THREE.MathUtils.clamp((-x - 16.5) / 7.0, 0, 1);
         return THREE.MathUtils.lerp(ISLAND2_Y, WING_Y, t);
       }
-      if (x >= 14.5 && x <= 21.5) {
-        const t = THREE.MathUtils.clamp((x - 14.5) / 7.0, 0, 1);
+      if (x >= 16.5 && x <= 23.5) {
+        const t = THREE.MathUtils.clamp((x - 16.5) / 7.0, 0, 1);
         return THREE.MathUtils.lerp(ISLAND2_Y, WING_Y, t);
       }
+    }
+
+    // 3-A：南側起跳斜坡跳台
+    if (z >= 49.5 && z <= 57.0 && Math.abs(x) >= 11.5 && Math.abs(x) <= 18.0) {
+      const t = THREE.MathUtils.clamp((57.0 - z) / 7.5, 0, 1);
+      return THREE.MathUtils.lerp(ISLAND1_Y, 0.55, t);
+    }
+
+    // 3-B：中島北翼東西側繞背斜坡橋
+    if (z >= -9.6 && z <= -1.4) {
+      if (x <= -18.5 && x >= -27.5) {
+        const t = THREE.MathUtils.clamp((-x - 18.5) / 9.0, 0, 1);
+        return THREE.MathUtils.lerp(ISLAND2_Y, WING_Y, t);
+      }
+      if (x >= 18.5 && x <= 27.5) {
+        const t = THREE.MathUtils.clamp((x - 18.5) / 9.0, 0, 1);
+        return THREE.MathUtils.lerp(ISLAND2_Y, WING_Y, t);
+      }
+    }
+
+    // 3-C：雙翼北側懸空側翼長橋（自 WING_Y 緩降銜接 ISLAND3_Y）
+    if (z >= -28.0 && z <= -10.0 && Math.abs(x) >= 28.4 && Math.abs(x) <= 35.6) {
+      const t = THREE.MathUtils.clamp((-10.0 - z) / 18.0, 0, 1);
+      return THREE.MathUtils.lerp(WING_Y, ISLAND3_Y, t);
     }
 
     // 3. 檢查各浮空島嶼實體平面（由高到低回傳最高命中面）
@@ -899,47 +954,90 @@ export function createSkyRuinsWorld(
 
   // 5B. 中央浮空雙翼神殿廣場 & 東西高台
   const centralDeck = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(31.2, 1.3, 34.4)),
+    trackGeo(new THREE.BoxGeometry(35.2, 1.3, 35.4)),
     whiteStoneFloorMat
   );
-  centralDeck.position.set(0, ISLAND2_Y - 0.65, 12.6);
+  centralDeck.position.set(0, ISLAND2_Y - 0.65, 13.0);
   centralDeck.receiveShadow = true;
   centralDeck.castShadow = enableShadows;
   addToScene(centralDeck);
 
   const centralUnderCone = new THREE.Mesh(
-    trackGeo(new THREE.ConeGeometry(16.5, 14, 10)),
+    trackGeo(new THREE.ConeGeometry(18.5, 14, 10)),
     islandUnderMat
   );
   centralUnderCone.rotation.x = Math.PI;
-  centralUnderCone.position.set(0, ISLAND2_Y - 8.3, 12.6);
+  centralUnderCone.position.set(0, ISLAND2_Y - 8.3, 13.0);
   addToScene(centralUnderCone);
 
   const centralRuneStrip = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(2.2, 31.5)),
+    trackGeo(new THREE.PlaneGeometry(2.2, 32.5)),
     groundRuneMat
   );
   centralRuneStrip.rotation.x = -Math.PI / 2;
-  centralRuneStrip.position.set(0, ISLAND2_Y + 0.042, 12.5);
+  centralRuneStrip.position.set(0, ISLAND2_Y + 0.042, 13.0);
   addToScene(centralRuneStrip);
 
   const centralCrossStrip = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(26.0, 2.0)),
+    trackGeo(new THREE.PlaneGeometry(30.0, 2.0)),
     groundRuneMat
   );
   centralCrossStrip.rotation.x = -Math.PI / 2;
   centralCrossStrip.position.set(0, ISLAND2_Y + 0.056, WING_Z);
   addToScene(centralCrossStrip);
 
-  // 中央神殿四角殘破石柱（提供遠程法師火力掩護且維持中央戰場開闊）
-  buildTempleColumn(-13.2, ISLAND2_Y, 26.2, 0.95, true);
-  buildTempleColumn(13.2, ISLAND2_Y, 26.2, 0.95, false);
-  buildTempleColumn(-13.2, ISLAND2_Y, -1.5, 0.95, false);
-  buildTempleColumn(13.2, ISLAND2_Y, -1.5, 0.95, true);
+  // 中央神殿四角與側翼掩護殘破石柱（提供遠程火力掩護並構成繞背切入視覺軸線）
+  buildTempleColumn(-15.0, ISLAND2_Y, 27.2, 0.95, true);
+  buildTempleColumn(15.0, ISLAND2_Y, 27.2, 0.95, false);
+  buildTempleColumn(-15.0, ISLAND2_Y, -2.0, 0.95, false);
+  buildTempleColumn(15.0, ISLAND2_Y, -2.0, 0.95, true);
+  buildTempleColumn(-11.8, ISLAND2_Y, 14.0, 0.9, true);
+  buildTempleColumn(11.8, ISLAND2_Y, 14.0, 0.9, true);
+  buildTempleColumn(-11.5, ISLAND2_Y, 3.5, 0.88, true);
+  buildTempleColumn(11.5, ISLAND2_Y, 3.5, 0.88, true);
+
+  // 繞背動線 3-A：南側雙翼浮空跳板與中島南緣側翼陽台
+  for (const side of [-1, 1] as const) {
+    const launchRamp = new THREE.Mesh(
+      createTuckedSlopeZ(6.6, 1.05, 49.5, 0.55, 57.0, ISLAND1_Y, 1.0, 0.22, 10),
+      stubFloorMat
+    );
+    launchRamp.position.x = side * 14.75;
+    launchRamp.receiveShadow = true;
+    launchRamp.castShadow = enableShadows;
+    addToScene(launchRamp);
+
+    const launchLipGlow = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(5.2, 0.55)),
+      glideGuideMat
+    );
+    launchLipGlow.rotation.x = -Math.PI / 2;
+    launchLipGlow.position.set(side * 14.75, 0.6, 49.95);
+    addToScene(launchLipGlow);
+
+    buildFloatingRoundIsland(side * 15.5, 0.6, 42.0, 4.9, stubFloorMat, 6.5);
+
+    const stepPadGlow = new THREE.Mesh(
+      trackGeo(new THREE.RingGeometry(3.3, 3.7, 36)),
+      glideGuideMat
+    );
+    stepPadGlow.rotation.x = -Math.PI / 2;
+    stepPadGlow.position.set(side * 15.5, 0.64, 42.0);
+    addToScene(stepPadGlow);
+
+    const southBalcony = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(6.5, 1.15, 4.6)),
+      stubFloorMat
+    );
+    southBalcony.position.set(side * 14.35, ISLAND2_Y - 0.59, 32.0);
+    southBalcony.receiveShadow = true;
+    southBalcony.castShadow = enableShadows;
+    addToScene(southBalcony);
+  }
 
   // 西翼與東翼高台斜坡 + 浮空圓台
   const westRamp = new THREE.Mesh(
-    createTuckedSlopeX(9.0, 1.15, -21.5, WING_Y, -14.5, ISLAND2_Y, 1.2, 0.28, 12),
+    createTuckedSlopeX(9.0, 1.15, -23.5, WING_Y, -16.5, ISLAND2_Y, 1.2, 0.28, 12),
     stubFloorMat
   );
   westRamp.position.z = WING_Z;
@@ -948,7 +1046,7 @@ export function createSkyRuinsWorld(
   addToScene(westRamp);
 
   const eastRamp = new THREE.Mesh(
-    createTuckedSlopeX(9.0, 1.15, 14.5, ISLAND2_Y, 21.5, WING_Y, 1.2, 0.28, 12),
+    createTuckedSlopeX(9.0, 1.15, 16.5, ISLAND2_Y, 23.5, WING_Y, 1.2, 0.28, 12),
     stubFloorMat
   );
   eastRamp.position.z = WING_Z;
@@ -958,6 +1056,83 @@ export function createSkyRuinsWorld(
 
   buildFloatingRoundIsland(WEST_WING_X, WING_Y, WING_Z, WING_R + 0.35, whiteStoneFloorMat, 11);
   buildFloatingRoundIsland(EAST_WING_X, WING_Y, WING_Z, WING_R + 0.35, whiteStoneFloorMat, 11);
+
+  // 繞背動線 3-B & 3-C：東西翼北後方繞背橋 × 雙翼北側懸空包抄長橋（銜接終焉前哨島 3A）
+  for (const side of [-1, 1] as const) {
+    const northLandingPad = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(5.2, 1.15, 8.0)),
+      stubFloorMat
+    );
+    northLandingPad.position.set(side * 16.25, ISLAND2_Y - 0.59, -5.5);
+    northLandingPad.receiveShadow = true;
+    northLandingPad.castShadow = enableShadows;
+    addToScene(northLandingPad);
+
+    const rearWingSlope = new THREE.Mesh(
+      side < 0
+        ? createTuckedSlopeX(8.0, 1.15, -27.5, WING_Y, -18.5, ISLAND2_Y, 1.1, 0.25, 14)
+        : createTuckedSlopeX(8.0, 1.15, 18.5, ISLAND2_Y, 27.5, WING_Y, 1.1, 0.25, 14),
+      stubFloorMat
+    );
+    rearWingSlope.position.z = -5.5;
+    rearWingSlope.receiveShadow = true;
+    rearWingSlope.castShadow = enableShadows;
+    addToScene(rearWingSlope);
+
+    const wingNorthDeck = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(9.6, 1.15, 12.0)),
+      stubFloorMat
+    );
+    wingNorthDeck.position.set(side * 31.75, WING_Y - 0.59, -3.5);
+    wingNorthDeck.receiveShadow = true;
+    wingNorthDeck.castShadow = enableShadows;
+    addToScene(wingNorthDeck);
+
+    const wingNorthBridgeSlope = new THREE.Mesh(
+      createTuckedSlopeZ(7.2, 1.1, -28.0, ISLAND3_Y, -10.0, WING_Y, 1.0, 0.24, 16),
+      stubFloorMat
+    );
+    wingNorthBridgeSlope.position.x = side * 32.0;
+    wingNorthBridgeSlope.receiveShadow = true;
+    wingNorthBridgeSlope.castShadow = enableShadows;
+    addToScene(wingNorthBridgeSlope);
+
+    const wingNorthRune = new THREE.Mesh(
+      createTuckedSlopeZ(1.4, 0.05, -28.0, ISLAND3_Y + 0.045, -10.0, WING_Y + 0.045, 0.5, 0.12, 16),
+      groundRuneMat
+    );
+    wingNorthRune.position.x = side * 32.0;
+    addToScene(wingNorthRune);
+
+    const northCornerLanding = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(7.2, 1.15, 11.8)),
+      stubFloorMat
+    );
+    northCornerLanding.position.set(side * 32.0, ISLAND3_Y - 0.59, -33.75);
+    northCornerLanding.receiveShadow = true;
+    northCornerLanding.castShadow = enableShadows;
+    addToScene(northCornerLanding);
+
+    const altarFlankArm = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(26.2, 1.15, 8.0)),
+      stubFloorMat
+    );
+    altarFlankArm.position.set(side * 22.5, ISLAND3_Y - 0.595, -35.5);
+    altarFlankArm.receiveShadow = true;
+    altarFlankArm.castShadow = enableShadows;
+    addToScene(altarFlankArm);
+
+    const altarArmRune = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(18.0, 1.3)),
+      groundRuneMat
+    );
+    altarArmRune.rotation.x = -Math.PI / 2;
+    altarArmRune.position.set(side * 21.5, ISLAND3_Y + 0.04, -35.5);
+    addToScene(altarArmRune);
+
+    buildTempleColumn(side * 32.0, WING_Y, 1.2, 0.92, true);
+    buildTempleColumn(side * 11.0, ISLAND3_Y, -35.5, 0.9, true);
+  }
 
   // 斷橋 2 南端起跳殘橋面 (z = -3.5 -> -10.0, y = 1.0 -> 2.5)
   const stub2South = new THREE.Mesh(
@@ -986,7 +1161,27 @@ export function createSkyRuinsWorld(
   stub2North.castShadow = enableShadows;
   addToScene(stub2North);
 
-  // 5C. 北側「月蝕終焉聖壇」(Boss Altar)
+  // 5C. 北側前哨平台「月蝕終焉前哨 3A」與連接聖壇的寬闊神道
+  buildFloatingRoundIsland(0, ISLAND3_Y - 0.015, ISLAND3A_Z, ISLAND3A_R + 0.4, stubFloorMat, 12);
+
+  const causeway3 = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(15.0, 1.25, 9.2)),
+    stubFloorMat
+  );
+  causeway3.position.set(0, ISLAND3_Y - 0.632, -42.5);
+  causeway3.receiveShadow = true;
+  causeway3.castShadow = enableShadows;
+  addToScene(causeway3);
+
+  const causewayRuneStrip = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(2.2, 11.5)),
+    groundRuneMat
+  );
+  causewayRuneStrip.rotation.x = -Math.PI / 2;
+  causewayRuneStrip.position.set(0, ISLAND3_Y + 0.042, -42.5);
+  addToScene(causewayRuneStrip);
+
+  // 5D. 北側決戰島「月蝕終焉聖壇 3B」(Boss Altar)
   buildFloatingRoundIsland(0, ISLAND3_Y, ISLAND3_Z, ISLAND3_R + 0.6, altarFloorMat, 17);
 
   const altarOuterRing = new THREE.Mesh(
@@ -1284,129 +1479,39 @@ export function createSkyRuinsWorld(
   }
 
   // =========================================================================
-  // 8. 兩翼高台據點方尖碑
+  // 8. 四據點壓制方尖碑、地面進度光環與戰線結界屏障系統
   // =========================================================================
-  interface OutpostVisual {
-    data: WorldOutpost;
-    crystalMat: THREE.MeshStandardMaterial;
-    runeRingMat: THREE.MeshStandardMaterial;
-    pointLight: THREE.PointLight;
-    floatingCrown: THREE.Mesh;
+  const outpostVisualManager: OutpostVisualManager = createOutpostVisualManager(
+    scene,
+    STAGE3_ABYSSAL_THRONE_EXPANSION.outposts,
+    STAGE3_ABYSSAL_THRONE_EXPANSION.barriers,
+    { enableShadows }
+  );
+  for (let i = 0; i < STAGE3_ABYSSAL_THRONE_EXPANSION.outposts.length; i++) {
+    const cfg = STAGE3_ABYSSAL_THRONE_EXPANSION.outposts[i];
+    registerObstacle(cfg.position.x, cfg.position.y, cfg.position.z, 1.0);
   }
 
-  const outpostVisuals: OutpostVisual[] = [];
-  const obeliskBaseGeo = trackGeo(new THREE.CylinderGeometry(1.1, 1.35, 0.62, 6));
-  const obeliskShaftGeo = trackGeo(new THREE.CylinderGeometry(0.4, 0.8, 3.6, 4));
-  const obeliskCrownGeo = trackGeo(new THREE.OctahedronGeometry(0.55, 0));
+  let wingsUnlocked = false;
+  let northApproachUnlocked = false;
+  let sanctumBossGateUnlocked = false;
 
-  function createOutpostObelisk(
-    id: 'west_torii' | 'east_observatory',
-    name: string,
-    x: number,
-    y: number,
-    z: number
+  function syncOutpostVisuals(
+    outposts: readonly OutpostRuntimeState[],
+    isZoneUnlocked: (zoneId: string) => boolean
   ): void {
-    const grp = new THREE.Group();
-    grp.position.set(x, y, z);
-
-    const base = new THREE.Mesh(obeliskBaseGeo, darkTrimMat);
-    base.position.y = 0.31;
-    base.castShadow = enableShadows;
-    base.receiveShadow = true;
-    grp.add(base);
-
-    const crystalMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x991b1b,
-        emissive: 0xdc2626,
-        emissiveIntensity: 1.75,
-        roughness: 0.22,
-        metalness: 0.35,
-        flatShading: true,
-      })
-    );
-    const runeRingMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x7f1d1d,
-        emissive: 0xef4444,
-        emissiveIntensity: 1.4,
-        roughness: 0.3,
-        metalness: 0.3,
-        side: THREE.FrontSide,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
-      })
-    );
-
-    const shaft = new THREE.Mesh(obeliskShaftGeo, crystalMat);
-    shaft.position.y = 0.62 + 1.8;
-    shaft.rotation.y = Math.PI * 0.25;
-    shaft.castShadow = enableShadows;
-    grp.add(shaft);
-
-    const groundZoneRing = new THREE.Mesh(
-      trackGeo(new THREE.RingGeometry(4.2, 4.55, 44)),
-      runeRingMat
-    );
-    groundZoneRing.rotation.x = -Math.PI / 2;
-    groundZoneRing.position.y = 0.045;
-    grp.add(groundZoneRing);
-
-    const floatingCrown = new THREE.Mesh(obeliskCrownGeo, crystalMat);
-    floatingCrown.position.y = 5.1;
-    grp.add(floatingCrown);
-
-    const pointLight = new THREE.PointLight(0xef4444, 2.6, 15, 1.6);
-    pointLight.position.y = 4.2;
-    grp.add(pointLight);
-
-    addToScene(grp);
-    registerObstacle(x, y, z, 1.0);
-
-    outpostVisuals.push({
-      data: {
-        id,
-        name,
-        position: new THREE.Vector3(x, y, z),
-        radius: WING_R,
-        captured: false,
-      },
-      crystalMat,
-      runeRingMat,
-      pointLight,
-      floatingCrown,
-    });
+    wingsUnlocked = isZoneUnlocked('sky_wings_gate');
+    northApproachUnlocked = isZoneUnlocked('sky_north_approach_gate');
+    sanctumBossGateUnlocked = isZoneUnlocked('sanctum_boss_gate');
+    outpostVisualManager.syncState(outposts, isZoneUnlocked);
   }
 
-  createOutpostObelisk('west_torii', '西翼碎月高台', WEST_WING_X, WING_Y, WING_Z);
-  createOutpostObelisk('east_observatory', '東翼星環高台', EAST_WING_X, WING_Y, WING_Z);
-
-  function setOutpostCaptured(id: string, captured: boolean): void {
-    for (let i = 0; i < outpostVisuals.length; i++) {
-      const ov = outpostVisuals[i];
-      if (ov.data.id !== id) continue;
-      ov.data.captured = captured;
-      if (captured) {
-        ov.crystalMat.color.setHex(0xbae6fd);
-        ov.crystalMat.emissive.setHex(0x38bdf8);
-        ov.crystalMat.emissiveIntensity = 2.15;
-        ov.runeRingMat.color.setHex(0x0284c7);
-        ov.runeRingMat.emissive.setHex(0x38bdf8);
-        ov.pointLight.color.setHex(0x38bdf8);
-      } else {
-        ov.crystalMat.color.setHex(0x991b1b);
-        ov.crystalMat.emissive.setHex(0xdc2626);
-        ov.crystalMat.emissiveIntensity = 1.75;
-        ov.runeRingMat.color.setHex(0x7f1d1d);
-        ov.runeRingMat.emissive.setHex(0xef4444);
-        ov.pointLight.color.setHex(0xef4444);
-      }
-    }
+  function setOutpostCaptured(_id: string, _captured: boolean): void {
+    // 第 3 關由 syncOutpostVisuals 與 OutpostSystem 統一同步據點視覺狀態
   }
 
   // =========================================================================
-  // 9. 地面「月光共鳴陣」與可破壞黑蝕水晶／掩體
+  // 9. 地面「月光共鳴陣」與星塵微粒
   // =========================================================================
   interface ResonanceCircle {
     group: THREE.Group;
@@ -1429,7 +1534,7 @@ export function createSkyRuinsWorld(
   const resPlacements: ReadonlyArray<{ x: number; y: number; z: number }> = [
     { x: -4.6, y: ISLAND1_Y, z: 54.0 }, // 斷橋 1 共鳴水晶柱旁
     { x: 4.5, y: ISLAND2_Y, z: 2.2 }, // 斷橋 2 共鳴水晶柱旁
-    { x: 0, y: ISLAND3_Y, z: -34.0 }, // Boss 聖壇入口
+    { x: 0, y: ISLAND3_Y, z: -50.5 }, // Boss 聖壇南側決戰入口
   ];
 
   for (let i = 0; i < resPlacements.length; i++) {
@@ -1540,9 +1645,9 @@ export function createSkyRuinsWorld(
   const moteCount = 260;
   const motePos = new Float32Array(moteCount * 3);
   for (let i = 0; i < moteCount; i++) {
-    motePos[i * 3] = (Math.random() - 0.5) * 90;
+    motePos[i * 3] = (Math.random() - 0.5) * 98;
     motePos[i * 3 + 1] = -2 + Math.random() * 20;
-    motePos[i * 3 + 2] = THREE.MathUtils.lerp(-78, 84, Math.random());
+    motePos[i * 3 + 2] = THREE.MathUtils.lerp(-92, 86, Math.random());
   }
   const moteGeo = trackGeo(new THREE.BufferGeometry());
   moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
@@ -1574,11 +1679,7 @@ export function createSkyRuinsWorld(
       fp.group.position.y = fp.baseY + Math.sin(elapsed * fp.speed + fp.phase) * 0.42;
     }
 
-    for (let i = 0; i < outpostVisuals.length; i++) {
-      const ov = outpostVisuals[i];
-      ov.floatingCrown.rotation.y = elapsed * 1.4 + i;
-      ov.floatingCrown.position.y = 5.1 + Math.sin(elapsed * 2.4 + i * 1.5) * 0.16;
-    }
+    outpostVisualManager.update(dt, elapsed);
 
     for (let i = 0; i < resonancePylons.length; i++) {
       const rp = resonancePylons[i];
@@ -1626,7 +1727,7 @@ export function createSkyRuinsWorld(
     radius: number,
     allowAirChasm = false
   ): void {
-    // 當玩家處於空中跳躍／披風滑翔狀態且未跌入深淵時，允許飛越斷橋裂隙與高台空域
+    // 當玩家處於空中跳躍／披風滑翔狀態且未跌入深淵時，允許飛越斷橋裂隙與高台空域，同時嚴守未解鎖結界屏障
     if (allowAirChasm && position.y > -2.5) {
       position.x = THREE.MathUtils.clamp(
         position.x,
@@ -1638,6 +1739,16 @@ export function createSkyRuinsWorld(
         GLIDE_AIRSPACE_BOUNDS.minZ + radius,
         GLIDE_AIRSPACE_BOUNDS.maxZ - radius
       );
+
+      if (!wingsUnlocked && position.z < 27.5) {
+        position.x = THREE.MathUtils.clamp(position.x, -17.6, 17.6);
+      }
+      if (!northApproachUnlocked) {
+        position.z = Math.max(position.z, -10.5);
+      } else if (!sanctumBossGateUnlocked) {
+        position.z = Math.max(position.z, -42.2);
+      }
+      outpostVisualManager.resolveBarrierCollisions(position, radius);
 
       // 若飛行高度低於目標島嶼岩盤上緣，避免從側壁穿入島體內部
       const activeRegions = getActiveSolidRegions();
@@ -1713,6 +1824,9 @@ export function createSkyRuinsWorld(
       position.x = bestX;
       position.z = bestZ;
     }
+
+    // 1.5 尚未解鎖的戰線能量屏障碰撞阻擋
+    outpostVisualManager.resolveBarrierCollisions(position, radius);
 
     // 2. 障礙物圓柱碰撞推擠
     for (let i = 0; i < internalObstacles.length; i++) {
@@ -1883,9 +1997,9 @@ export function createSkyRuinsWorld(
     resonancePylons.length = 0;
     resonanceCircles.length = 0;
     floatingPillars.length = 0;
-    outpostVisuals.length = 0;
     internalObstacles.length = 0;
     publicObstacles.length = 0;
+    outpostVisualManager.dispose();
 
     for (let i = 0; i < sceneObjects.length; i++) {
       scene.remove(sceneObjects[i]);
@@ -1920,9 +2034,10 @@ export function createSkyRuinsWorld(
     resolveCollisions,
     isWalkablePoint,
     getObstacles: () => publicObstacles,
-    getOutposts: () => outpostVisuals.map((ov) => ov.data),
+    getOutposts: () => outpostVisualManager.getOutposts(),
     getLightBridges: () => lightBridges.map((lb) => lb.data),
     getResonancePylons: () => resonancePylons.map((rp) => rp.data),
+    syncOutpostVisuals,
     setOutpostCaptured,
     dispose,
   };

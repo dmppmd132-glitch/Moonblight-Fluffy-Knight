@@ -1,5 +1,9 @@
 import type { BossType } from './boss';
-import type { BattlefieldLevelConfig, OutpostConfig } from './levelTypes';
+import type { BattlefieldLevelConfig } from './levelTypes';
+import {
+  STAGE2_CRIMSON_MIRE_EXPANSION,
+  STAGE3_ABYSSAL_THRONE_EXPANSION,
+} from './stageOutpostConfigs';
 
 export type MapId = 'moonlight_ruins' | 'crimson_mire' | 'abyssal_throne';
 
@@ -57,7 +61,7 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     enemyHpMultiplier: 1.6,
     shardDropMultiplier: 2.0,
     bossType: 'executioner',
-    bossSpawnPosition: { x: 0, y: 9, z: -56 },
+    bossSpawnPosition: STAGE2_CRIMSON_MIRE_EXPANSION.bossSpawnPosition,
   },
   abyssal_throne: {
     id: 'abyssal_throne',
@@ -75,7 +79,7 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     enemyHpMultiplier: 2.35,
     shardDropMultiplier: 3.5,
     bossType: 'warden',
-    bossSpawnPosition: { x: 0, y: 2, z: -52 },
+    bossSpawnPosition: STAGE3_ABYSSAL_THRONE_EXPANSION.bossSpawnPosition,
   },
 };
 
@@ -84,69 +88,6 @@ export const MAP_LIST: MapConfig[] = [
   MAP_CONFIGS.crimson_mire,
   MAP_CONFIGS.abyssal_throne,
 ];
-
-function createStandardWingOutposts(
-  mapId: 'moonlight_ruins' | 'crimson_mire'
-): readonly OutpostConfig[] {
-  const isMire = mapId === 'crimson_mire';
-  const baseRate = isMire ? 5.5 : 6.0;
-  const killMult = isMire ? 1.5 : 1.4;
-  const killBonus = isMire ? 22 : 24;
-  const energyGain = isMire ? 5.0 : 4.5;
-
-  return [
-    {
-      id: 'west_torii',
-      name: '朱紅鳥居神社據點',
-      position: { x: -30, y: 4, z: 12 },
-      captureRadius: 17,
-      triggerRadius: 15,
-      initialOwner: 'enemy',
-      baseCaptureRate: baseRate,
-      killAccelerationMult: killMult,
-      killProgressBonus: killBonus,
-      guardWave: {
-        guardCount: 3,
-        spawnRadius: 8.0,
-        eliteArchetype: 'slammer',
-      },
-      effects: {
-        suppressSpawnIds: [`${mapId}_west_flank_reinforce`],
-        unlockZoneIds: ['west_shrine_seal'],
-        frontlineAdvance: 50,
-        advanceFrontlineTo: 'tier2_wing_front',
-        frontlineTier: 1,
-        healAmount: 25,
-        awakeningGain: energyGain,
-      },
-    },
-    {
-      id: 'east_observatory',
-      name: '白玉星象台據點',
-      position: { x: 30, y: 4, z: 12 },
-      captureRadius: 17,
-      triggerRadius: 15,
-      initialOwner: 'enemy',
-      baseCaptureRate: baseRate,
-      killAccelerationMult: killMult,
-      killProgressBonus: killBonus,
-      guardWave: {
-        guardCount: 3,
-        spawnRadius: 8.0,
-        eliteArchetype: 'slammer',
-      },
-      effects: {
-        suppressSpawnIds: [`${mapId}_east_flank_reinforce`],
-        unlockZoneIds: ['east_observatory_seal'],
-        frontlineAdvance: 50,
-        advanceFrontlineTo: 'tier3_sanctum_front',
-        frontlineTier: 2,
-        healAmount: 25,
-        awakeningGain: energyGain,
-      },
-    },
-  ];
-}
 
 export const BATTLEFIELD_LEVEL_CONFIGS: Record<MapId, BattlefieldLevelConfig> = {
   moonlight_ruins: {
@@ -282,124 +223,21 @@ export const BATTLEFIELD_LEVEL_CONFIGS: Record<MapId, BattlefieldLevelConfig> = 
   },
   crimson_mire: {
     ...MAP_CONFIGS.crimson_mire,
-    outposts: createStandardWingOutposts('crimson_mire'),
-    maxFrontline: 100,
-    initialFrontlineId: 'tier1_entry_front',
-    frontlineStages: [
-      { id: 'tier1_entry_front', tier: 0, label: '第一層 · 猩紅澤畔前線', advanceThresholdZ: 45 },
-      { id: 'tier2_wing_front', tier: 1, label: '第二層 · 血蝕雙翼戰線', advanceThresholdZ: 12 },
-      { id: 'tier3_sanctum_front', tier: 2, label: '第三層 · 猩紅刑場決戰線', advanceThresholdZ: -32 },
-    ],
-    reinforcementZones: [
-      {
-        id: 'crimson_mire_west_flank_reinforce',
-        name: '西側腐化增援點',
-        center: { x: -30, y: 4, z: 12 },
-        radius: 19,
-        spawnTags: ['west_torii'],
-      },
-      {
-        id: 'crimson_mire_east_flank_reinforce',
-        name: '東側血星增援點',
-        center: { x: 30, y: 4, z: 12 },
-        radius: 19,
-        spawnTags: ['east_observatory'],
-      },
-    ],
-    unlockableZones: [
-      {
-        id: 'sanctum_boss_gate',
-        name: '第三層神殿首領封印',
-        kind: 'gate',
-        requiredOutpostIds: ['west_torii', 'east_observatory'],
-      },
-    ],
+    outposts: STAGE2_CRIMSON_MIRE_EXPANSION.outposts,
+    maxFrontline: STAGE2_CRIMSON_MIRE_EXPANSION.maxFrontline,
+    initialFrontlineId: STAGE2_CRIMSON_MIRE_EXPANSION.initialFrontlineId,
+    frontlineStages: STAGE2_CRIMSON_MIRE_EXPANSION.frontlineStages,
+    reinforcementZones: STAGE2_CRIMSON_MIRE_EXPANSION.reinforcementZones,
+    unlockableZones: STAGE2_CRIMSON_MIRE_EXPANSION.unlockableZones,
   },
   abyssal_throne: {
     ...MAP_CONFIGS.abyssal_throne,
-    outposts: [
-      {
-        id: 'west_torii',
-        name: '西翼碎月高台',
-        position: { x: -29.5, y: 2.8, z: 12.0 },
-        captureRadius: 12.5,
-        triggerRadius: 15,
-        initialOwner: 'enemy',
-        baseCaptureRate: 5.0,
-        killAccelerationMult: 1.6,
-        killProgressBonus: 20,
-        guardWave: {
-          guardCount: 4,
-          spawnRadius: 8.0,
-          eliteArchetype: 'blademaster',
-        },
-        effects: {
-          suppressSpawnIds: ['abyssal_throne_west_wing_reinforce'],
-          unlockZoneIds: ['west_sky_bridge_seal'],
-          frontlineAdvance: 50,
-          advanceFrontlineTo: 'tier2_wing_front',
-          frontlineTier: 1,
-          healAmount: 25,
-          awakeningGain: 6.0,
-        },
-      },
-      {
-        id: 'east_observatory',
-        name: '東翼星環高台',
-        position: { x: 29.5, y: 2.8, z: 12.0 },
-        captureRadius: 12.5,
-        triggerRadius: 15,
-        initialOwner: 'enemy',
-        baseCaptureRate: 5.0,
-        killAccelerationMult: 1.6,
-        killProgressBonus: 20,
-        guardWave: {
-          guardCount: 4,
-          spawnRadius: 8.0,
-          eliteArchetype: 'blademaster',
-        },
-        effects: {
-          suppressSpawnIds: ['abyssal_throne_east_wing_reinforce'],
-          unlockZoneIds: ['east_sky_bridge_seal'],
-          frontlineAdvance: 50,
-          advanceFrontlineTo: 'tier3_sanctum_front',
-          frontlineTier: 2,
-          healAmount: 25,
-          awakeningGain: 6.0,
-        },
-      },
-    ],
-    maxFrontline: 100,
-    initialFrontlineId: 'tier1_entry_front',
-    frontlineStages: [
-      { id: 'tier1_entry_front', tier: 0, label: '星海浮石前線', advanceThresholdZ: 45 },
-      { id: 'tier2_wing_front', tier: 1, label: '雙翼浮台戰線', advanceThresholdZ: 12 },
-      { id: 'tier3_sanctum_front', tier: 2, label: '月蝕終焉聖壇', advanceThresholdZ: -28 },
-    ],
-    reinforcementZones: [
-      {
-        id: 'abyssal_throne_west_wing_reinforce',
-        name: '西翼浮台增援點',
-        center: { x: -29.5, y: 2.8, z: 12.0 },
-        radius: 15,
-        spawnTags: ['west_torii'],
-      },
-      {
-        id: 'abyssal_throne_east_wing_reinforce',
-        name: '東翼浮台增援點',
-        center: { x: 29.5, y: 2.8, z: 12.0 },
-        radius: 15,
-        spawnTags: ['east_observatory'],
-      },
-    ],
-    unlockableZones: [
-      {
-        id: 'sanctum_boss_gate',
-        name: '月蝕終焉聖壇封印',
-        kind: 'altar',
-        requiredOutpostIds: ['west_torii', 'east_observatory'],
-      },
-    ],
+    outposts: STAGE3_ABYSSAL_THRONE_EXPANSION.outposts,
+    maxFrontline: STAGE3_ABYSSAL_THRONE_EXPANSION.maxFrontline,
+    initialFrontlineId: STAGE3_ABYSSAL_THRONE_EXPANSION.initialFrontlineId,
+    frontlineStages: STAGE3_ABYSSAL_THRONE_EXPANSION.frontlineStages,
+    reinforcementZones: STAGE3_ABYSSAL_THRONE_EXPANSION.reinforcementZones,
+    unlockableZones: STAGE3_ABYSSAL_THRONE_EXPANSION.unlockableZones,
   },
 };
 

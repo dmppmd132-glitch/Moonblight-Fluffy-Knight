@@ -4,7 +4,7 @@ import { MAP_CONFIGS, type MapId } from './maps';
 
 const MINIMAP_SIZE = 78;
 const MINIMAP_HALF = MINIMAP_SIZE * 0.5;
-const MINIMAP_SCALE = 34 / 94; // 覆蓋 Z ∈ [-94, +90] 全戰場（含第 1 關北移神殿與 3 座階梯據點）
+const MINIMAP_SCALE = 34 / 98; // 覆蓋 Z ∈ [-98, +94] 全戰場（含第 1～3 關擴建戰場與多據點）
 
 const toMapX = (wx: number): number => MINIMAP_HALF + wx * MINIMAP_SCALE;
 const toMapY = (wz: number): number => MINIMAP_HALF + wz * MINIMAP_SCALE;
@@ -322,17 +322,31 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
     };
 
     if (mapId === 'abyssal_throne') {
-      drawCircleArea(0, 66, 16.5); // 第一座浮空島：碎月前庭
+      drawCircleArea(0, 66, 17.5); // 第一座浮空島：碎月前庭
+      drawRectArea(-18.0, -11.5, 49.5, 57.5); // 南側左跳板
+      drawRectArea(11.5, 18.0, 49.5, 57.5); // 南側右跳板
+      drawCircleArea(-15.5, 42.0, 4.8); // 左側浮空踏石
+      drawCircleArea(15.5, 42.0, 4.8); // 右側浮空踏石
+      drawRectArea(-17.5, -11.2, 30.0, 34.0); // 中島南翼左陽台
+      drawRectArea(11.2, 17.5, 30.0, 34.0); // 中島南翼右陽台
       drawRectArea(-4.5, 4.5, 44.5, 52.8); // 南側斷橋起跳台
       drawRectArea(-4.5, 4.5, 28.5, 36.5); // 中島南端接橋台
-      drawRectArea(-15.5, 15.5, -4.5, 29.5); // 第二座浮空島：雙翼神殿廣場
-      drawRectArea(-22.2, -14.2, 7.5, 16.5); // 西翼斜坡
-      drawCircleArea(-29.5, 12.0, 11.5); // 西翼碎月高台
-      drawRectArea(14.2, 22.2, 7.5, 16.5); // 東翼斜坡
-      drawCircleArea(29.5, 12.0, 11.5); // 東翼星環高台
+      drawRectArea(-17.5, 17.5, -4.5, 30.5); // 第二座浮空島：雙翼神殿廣場（據點 1）
+      drawRectArea(-23.8, -16.2, 7.5, 16.5); // 西翼斜坡
+      drawCircleArea(-32.5, 12.0, 14.0); // 西翼碎月高台（據點 2）
+      drawRectArea(16.2, 23.8, 7.5, 16.5); // 東翼斜坡
+      drawCircleArea(32.5, 12.0, 14.0); // 東翼星環高台（據點 3）
+      drawRectArea(-36.5, -14.0, -9.5, -1.5); // 西翼北後方繞背橋
+      drawRectArea(14.0, 36.5, -9.5, -1.5); // 東翼北後方繞背橋
+      drawRectArea(-35.5, -28.5, -39.5, -9.0); // 西北懸空側翼光橋
+      drawRectArea(-35.5, -9.5, -39.5, -31.5); // 終焉前哨西包抄臂
+      drawRectArea(28.5, 35.5, -39.5, -9.0); // 東北懸空側翼光橋
+      drawRectArea(9.5, 35.5, -39.5, -31.5); // 終焉前哨東包抄臂
       drawRectArea(-4.5, 4.5, -10.0, -2.8); // 北側斷橋起跳台
-      drawRectArea(-5.2, 5.2, -26.5, -19.5); // 終焉聖壇落地石板
-      drawCircleArea(0, -47.0, 25.0); // 第三座浮空島：月蝕終焉聖壇
+      drawRectArea(-5.2, 5.2, -26.5, -19.5); // 終焉前哨落地石板
+      drawCircleArea(0, -34.0, 12.5); // 第三層前哨島 3A（據點 4）
+      drawRectArea(-7.5, 7.5, -47.0, -38.0); // 聖壇神道
+      drawCircleArea(0, -64.0, 25.0); // 月蝕終焉聖壇 Boss 島
     } else if (mapId === 'moonlight_ruins') {
       drawCircleArea(0, 70, 20); // 第一層水鏡前庭
       drawRectArea(-7, 7, 32, 54); // 第一段斜坡
@@ -345,15 +359,35 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
       drawRectArea(-7, 7, -33, -4.5); // 第二段發光神橋
       drawCircleArea(0, -41, 11.5); // 第三層月蝕祭壇前哨
       drawCircleArea(0, -71, 22.5); // 第三層月神殿本陣
+    } else if (mapId === 'crimson_mire') {
+      drawCircleArea(0, 70, 20); // 第一層腥紅前庭
+      drawRectArea(12, 30, 51, 66); // 第一層東側平台
+      drawRectArea(22, 31, 31, 54); // 東南側翼繞背斜坡
+      drawRectArea(22, 33, 12, 33); // 東翼側廊（繞入據點 1）
+      drawRectArea(-7, 7, 32, 54); // 第一段斜坡
+      drawRectArea(-16, 16, -6, 33); // 第二層血門前哨廣場（據點 1）
+      drawRectArea(-35, -14, 4, 20); // 西側加寬石橋
+      drawRectArea(-40, -14, 23.5, 32.5); // 西南繞背石橋（包抄據點 2）
+      drawRectArea(-43, -31, 12, 31.5); // 西翼後方連接道
+      drawCircleArea(-35, 12, 19.5); // 西翼朱紅血祠據點（據點 2）
+      drawRectArea(14, 24, 4, 20); // 東側石橋
+      drawCircleArea(30, 12, 17); // 東翼腐化星象側翼
+      drawRectArea(-38, 6.5, -11, 2); // 西北腐沼捷徑石橋
+      drawRectArea(-32, -22, -31, -4.2); // 西北側翼繞背斜坡
+      drawRectArea(-32, -19, -48.5, -29); // 第三層西北平台
+      drawRectArea(-30, -7, -48.5, -38.5); // 第三層祭壇西包抄臂（繞入據點 3）
+      drawRectArea(-7, 7, -33, -4.5); // 第二段發光神橋
+      drawCircleArea(0, -41, 11.5); // 第三層血蝕斷罪祭壇前哨（據點 3）
+      drawCircleArea(0, -71, 24.0); // 第三層猩紅刑場本陣
     } else {
-      drawCircleArea(0, 70, 18); // 第一層水鏡前庭
-      drawRectArea(-7, 7, 32, 52); // 第一段斜坡
-      drawRectArea(-11, 11, -5, 32); // 第二層中央十字廣場
-      drawRectArea(-24, 24, 4, 20); // 東西向石橋
-      drawCircleArea(-30, 12, 17); // 西側鳥居據點
-      drawCircleArea(30, 12, 17); // 東側星象台據點
-      drawRectArea(-7, 7, -30, -5); // 第二段發光神橋
-      drawCircleArea(0, -56, 25); // 第三層神殿本陣
+      drawCircleArea(0, 70, 18);
+      drawRectArea(-7, 7, 32, 52);
+      drawRectArea(-11, 11, -5, 32);
+      drawRectArea(-24, 24, 4, 20);
+      drawCircleArea(-30, 12, 17);
+      drawCircleArea(30, 12, 17);
+      drawRectArea(-7, 7, -30, -5);
+      drawCircleArea(0, -56, 25);
     }
     sctx.restore();
   }
@@ -575,7 +609,7 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
     const allCaptured = state.totalOutposts > 0 && state.capturedOutposts >= state.totalOutposts;
     const altarText =
       state.mapId === 'abyssal_throne'
-        ? `${mapName} · 飛越或點亮光之橋前往北側月蝕終焉聖壇`
+        ? `${mapName} · 全據點壓制 · 前往北側月蝕終焉聖壇決戰`
         : `${mapName} · 據點全數壓制 · 前往第三層神殿喚醒首領`;
     const nextText = allCaptured
       ? altarText
