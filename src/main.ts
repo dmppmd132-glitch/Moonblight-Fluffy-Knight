@@ -29,7 +29,9 @@ import {
   type EnemyEntity,
   type EnemyManager,
 } from './game/enemies';
-import { MAP_CONFIGS, type MapId } from './game/maps';
+import { BATTLEFIELD_LEVEL_CONFIGS, MAP_CONFIGS, type MapId } from './game/maps';
+import type { BattlefieldLevelConfig, OutpostRuntimeState } from './game/levelTypes';
+import { createOutpostSystem, type OutpostSystem } from './game/outpostSystem';
 import {
   createPlayer,
   type CloakId,
@@ -192,6 +194,48 @@ interface CombatSession {
   prewarmedBoss: BossController | null;
   lockReticle: LockOnReticle;
   outpostGuards: Map<string, OutpostGuardState>;
+  levelConfig: BattlefieldLevelConfig;
+  outpostSystem: OutpostSystem;
+  baseBgColor: THREE.Color;
+  baseFogColor: THREE.Color;
+  baseFogDensity: number;
+  baseMoonColor: THREE.Color;
+  baseMoonIntensity: number;
+  eclipseBlend: number;
+}
+
+const ECLIPSE_BG_TARGET = new THREE.Color(0x14081c);
+const ECLIPSE_MOON_TARGET = new THREE.Color(0xf43f5e);
+
+function applyEclipseAtmosphere(session: CombatSession, rawBlend: number): void {
+  const blend = rawBlend <= 0.002 ? 0 : Math.min(1, rawBlend);
+  session.eclipseBlend = blend;
+
+  if (blend === 0) {
+    if (session.scene.background instanceof THREE.Color) {
+      session.scene.background.copy(session.baseBgColor);
+    }
+    if (session.scene.fog instanceof THREE.FogExp2) {
+      session.scene.fog.color.copy(session.baseFogColor);
+      session.scene.fog.density = session.baseFogDensity;
+    }
+    session.world.moonLight.color.copy(session.baseMoonColor);
+    session.world.moonLight.intensity = session.baseMoonIntensity;
+    return;
+  }
+
+  if (session.scene.background instanceof THREE.Color) {
+    session.scene.background.copy(session.baseBgColor).lerp(ECLIPSE_BG_TARGET, blend);
+  }
+  if (session.scene.fog instanceof THREE.FogExp2) {
+    session.scene.fog.color.copy(session.baseFogColor).lerp(ECLIPSE_BG_TARGET, blend);
+    const targetDensity = Math.max(session.baseFogDensity, 0.014);
+    session.scene.fog.density =
+      session.baseFogDensity + (targetDensity - session.baseFogDensity) * (blend * 0.65);
+  }
+  session.world.moonLight.color.copy(session.baseMoonColor).lerp(ECLIPSE_MOON_TARGET, blend * 0.85);
+  session.world.moonLight.intensity =
+    session.baseMoonIntensity * (1 - blend * 0.25) + 0.55 * blend;
 }
 
 const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -413,6 +457,30 @@ function syncPlayerHud(): void {
   });
 }
 
+function getTargetOutpostSummary(outposts: readonly OutpostRuntimeState[]): {
+  targetOutpostName?: string;
+  targetOutpostProgress: number;
+  targetOutpostInside: boolean;
+} {
+  let insideTarget: OutpostRuntimeState | null = null;
+  let nextTarget: OutpostRuntimeState | null = null;
+  for (let i = 0; i < outposts.length; i++) {
+    const op = outposts[i];
+    if (op.captured) continue;
+    if (!nextTarget) nextTarget = op;
+    if (op.playerInside) {
+      insideTarget = op;
+      break;
+    }
+  }
+  const target = insideTarget ?? nextTarget;
+  return {
+    targetOutpostName: target?.name,
+    targetOutpostProgress: target?.progress ?? 0,
+    targetOutpostInside: Boolean(target?.playerInside),
+  };
+}
+
 function syncBossAndStageHud(session: CombatSession | null): void {
   const showBoss =
     gamePhase === 'combat' &&
@@ -438,18 +506,26 @@ function syncBossAndStageHud(session: CombatSession | null): void {
     combatState.battleResult === 'playing';
   let capturedOutposts = 0;
   let totalOutposts = 0;
+  let targetSummary: ReturnType<typeof getTargetOutpostSummary> = {
+    targetOutpostProgress: 0,
+    targetOutpostInside: false,
+  };
   if (showStage && session) {
-    const outposts = session.world.getOutposts();
+    const outposts = session.outpostSystem.getOutposts();
     totalOutposts = outposts.length;
     for (let i = 0; i < totalOutposts; i++) {
       if (outposts[i].captured) capturedOutposts += 1;
     }
+    targetSummary = getTargetOutpostSummary(outposts);
   }
   battleHud.updateStageStatus({
     visible: showStage,
     mapId: selectedMapId,
     capturedOutposts,
     totalOutposts,
+    targetOutpostName: targetSummary.targetOutpostName,
+    targetOutpostProgress: targetSummary.targetOutpostProgress,
+    targetOutpostInside: targetSummary.targetOutpostInside,
   });
 }
 
@@ -680,7 +756,21 @@ function toggleLockOn(): void {
 function setWeaponType(next: WeaponType): void {
   selectedWeapon = next;
   const cfg = WEAPON_CONFIGS[selectedWeapon];
-  battleHud.setWeaponTheme(cfg.themeColor, '重擊');
+  const initialHint =
+    combatSession?.player.getCurrentWeapon() === selectedWeapon
+      ? combatSession.player.getHeavyDerivationState().tag
+      : selectedWeapon === 'twinblades'
+        ? 'C1 突刺'
+        : selectedWeapon === 'katana'
+          ? 'C1 一閃'
+          : selectedWeapon === 'blood_scythe'
+            ? 'C1 聚怪'
+            : selectedWeapon === 'moon_staff'
+              ? 'C1 斥力'
+              : selectedWeapon === 'starlight_bow'
+                ? 'C1 散射'
+                : 'C1 重劈';
+  battleHud.setWeaponTheme(cfg.themeColor, '重擊', initialHint);
 }
 
 function handleHeavyPress(): void {
@@ -760,16 +850,18 @@ function triggerUltimate(): void {
 
   combatState.ultimateCooldownTimer = ULTIMATE_COOLDOWN_SEC;
   combatSession.player.triggerUltimate(ultTargetsBuffer);
+  combatState.hitstopTimer = Math.max(combatState.hitstopTimer, 0.055);
 
-  cameraState.shakeDuration = 0.42;
-  cameraState.shakeTimer = 0.42;
-  cameraState.shakeIntensity = 0.48;
+  cameraState.shakeDuration = 0.45;
+  cameraState.shakeTimer = 0.45;
+  cameraState.shakeIntensity = 0.52;
 
   const pos = combatSession.player.mesh.position;
   const cfg = WEAPON_CONFIGS[combatSession.player.getCurrentWeapon()];
   spawnBurst(pos.x, pos.y + 1.0, pos.z, 0xfacc15, 18, 6.0, 0.48);
   spawnBurst(pos.x, pos.y + 0.85, pos.z, cfg.themeColor, 14, 5.2, 0.42);
-  battleHud.syncUltimate(combatState.ultimateCooldownTimer, ULTIMATE_COOLDOWN_SEC);
+  battleHud.syncUltimate(combatState.ultimateCooldownTimer, ULTIMATE_COOLDOWN_SEC, true);
+  battleHud.setEclipseActive(true);
 }
 
 function handlePotion(): void {
@@ -1253,6 +1345,9 @@ function settleBattle(result: 'victory' | 'defeat'): void {
 
 function disposeCombatSession(): void {
   if (!combatSession) return;
+  applyEclipseAtmosphere(combatSession, 0);
+  battleHud.setEclipseActive(false);
+  combatSession.outpostSystem.reset();
   clearBurstParticles();
   disposeCombatPopups();
   combatSession.lockReticle.dispose();
@@ -1324,6 +1419,7 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
   const effectiveMapId: MapId = isBossRush ? 'moonlight_ruins' : selectedMapId;
   const mapConfig = MAP_CONFIGS[effectiveMapId];
   const isSkyRuins = !isBossRush && effectiveMapId === 'abyssal_throne';
+  const isMoonlightStage1 = !isBossRush && effectiveMapId === 'moonlight_ruins';
   battleHud.resetForCombat(effectiveMapId, isBossRush);
   const world = createWorld(combatScene, mapConfig);
   initBurstParticlePool(combatScene);
@@ -1351,14 +1447,23 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
         [6.5, 21.5],
         [0, 11.5],
       ]
-    : [
-        [-3.5, 57],
-        [3.5, 57],
-        [0, 42],
-        [-6.5, 19],
-        [6.5, 19],
-        [0, 8],
-      ];
+    : isMoonlightStage1
+      ? [
+          [-3.8, 56.0],
+          [3.8, 56.0],
+          [0.0, 14.0],
+          [27.0, 12.0],
+          [38.0, 14.0],
+          [0.0, -35.0],
+        ]
+      : [
+          [-3.5, 57],
+          [3.5, 57],
+          [0, 42],
+          [-6.5, 19],
+          [6.5, 19],
+          [0, 8],
+        ];
   const skyCliffPlacements: ReadonlyArray<{
     x: number;
     z: number;
@@ -1374,16 +1479,32 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
     { x: 0.0, z: -4.0, archetype: 'shielded' },
     { x: 0.0, z: -33.0, archetype: 'blademaster', isElite: true },
   ];
+  const stage1CliffPlacements: ReadonlyArray<{
+    x: number;
+    z: number;
+    archetype: EnemyArchetype;
+    isElite?: boolean;
+  }> = [
+    { x: -4.5, z: 43.0, archetype: 'dasher' },
+    { x: -24.0, z: 12.0, archetype: 'ranged' },
+    { x: 22.0, z: 12.0, archetype: 'melee' },
+    { x: 24.0, z: -4.5, archetype: 'ranged' },
+    { x: 0.0, z: -18.0, archetype: 'dasher' },
+    { x: -4.2, z: -26.0, archetype: 'shielded' },
+  ];
   const enemyManager = isBossRush
     ? null
     : createEnemyManager(combatScene, mapConfig, {
         camera: combatCamera,
         obstacles: world.getObstacles(),
-        spawnPoints: pathSpawnPoints.slice(
-          0,
-          Math.min(pathSpawnPoints.length, mapConfig.enemyCount)
-        ),
-        cliffPlacements: isSkyRuins ? skyCliffPlacements : undefined,
+        spawnPoints: isMoonlightStage1
+          ? pathSpawnPoints
+          : pathSpawnPoints.slice(0, Math.min(pathSpawnPoints.length, mapConfig.enemyCount)),
+        cliffPlacements: isSkyRuins
+          ? skyCliffPlacements
+          : isMoonlightStage1
+            ? stage1CliffPlacements
+            : undefined,
         getGroundHeight: (x, z) => world.getGroundHeight(x, z),
         resolveWorldCollision: (pos, r) => world.resolveCollisions(pos, r),
         isWalkablePoint: world.isWalkablePoint,
@@ -1433,6 +1554,19 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
   }
 
   const lockReticle = createLockOnReticle(combatScene);
+  const baseBgColor =
+    combatScene.background instanceof THREE.Color
+      ? combatScene.background.clone()
+      : new THREE.Color(mapConfig.fogColor);
+  const fogExp = combatScene.fog instanceof THREE.FogExp2 ? combatScene.fog : null;
+  const baseFogColor = fogExp ? fogExp.color.clone() : baseBgColor.clone();
+  const baseFogDensity = fogExp ? fogExp.density : mapConfig.fogDensity;
+  const baseMoonColor = world.moonLight.color.clone();
+  const baseMoonIntensity = world.moonLight.intensity;
+
+  const levelConfig = BATTLEFIELD_LEVEL_CONFIGS[effectiveMapId];
+  const outpostSystem = createOutpostSystem(levelConfig, { initialCapturedAll: isBossRush });
+  world.syncOutpostVisuals?.(outpostSystem.getOutposts(), outpostSystem.isZoneUnlocked);
 
   combatSession = {
     scene: combatScene,
@@ -1444,6 +1578,14 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
     prewarmedBoss,
     lockReticle,
     outpostGuards,
+    levelConfig,
+    outpostSystem,
+    baseBgColor,
+    baseFogColor,
+    baseFogDensity,
+    baseMoonColor,
+    baseMoonIntensity,
+    eclipseBlend: 0,
   };
 
   const health = player.getHealthState();
@@ -1526,6 +1668,8 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
 const _moveInput = { x: 0, y: 0 };
 const _targetPositions: THREE.Vector3[] = [];
 const _minimapBossPos = { x: 0, z: 0, alive: false };
+const _outpostGuardCounts: Record<string, number> = {};
+const _clearedOutpostIds: string[] = [];
 
 function lerpAngleShortest(from: number, to: number, alpha: number): number {
   const diff = ((to - from + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
@@ -1644,6 +1788,8 @@ function tick(): void {
       combatState.bulletTimeTimer = 0;
       combatState.hitstopTimer = 0;
       battleHud.setBulletTimeActive(false);
+      battleHud.setEclipseActive(false);
+      applyEclipseAtmosphere(session, 0);
       battleHud.syncCombo({ visible: false, count: 0 });
       updateParticles(rawDt);
       updateCombatPopups(rawDt, session.camera);
@@ -1724,6 +1870,19 @@ function tick(): void {
         groundY,
         _targetPositions
       );
+      const eclipseState = session.player.getEclipseState();
+      const ultBeatShake = session.player.consumeUltBeatShake();
+      if (ultBeatShake > 0) {
+        triggerCameraShake(0.28, ultBeatShake);
+      }
+      const targetEclipseBlend = eclipseState.active ? 1 : 0;
+      const blendRate = eclipseState.active ? 14 : 6.5;
+      const nextBlend =
+        session.eclipseBlend +
+        (targetEclipseBlend - session.eclipseBlend) * (1 - Math.exp(-blendRate * rawDt));
+      if (eclipseState.active || session.eclipseBlend > 0.002) {
+        applyEclipseAtmosphere(session, nextBlend);
+      }
       session.world.resolveCollisions(pPos, 0.45, !session.player.isGrounded());
       if (combatMode === 'boss_rush' && pPos.z > -33.5) {
         pPos.z = -33.5;
@@ -1918,66 +2077,144 @@ function tick(): void {
           );
         }
 
-        // 無雙雙據點佔領循環（踏入半徑 15 生成守衛，清光後壓制回血 +25）
+        // 共用據點壓制系統（守衛生成 ＋ 站圈／擊殺加速進度 ＋ 戰線／增援／路徑解鎖與回血／覺醒回饋）
         const outposts = session.world.getOutposts();
+        _clearedOutpostIds.length = 0;
         for (let i = 0; i < outposts.length; i++) {
           const outpost = outposts[i];
-          if (outpost.captured) continue;
           const tracker = session.outpostGuards.get(outpost.id);
-          if (!tracker) continue;
+          if (!tracker) {
+            _outpostGuardCounts[outpost.id] = 0;
+            continue;
+          }
+
+          if (outpost.captured) {
+            _outpostGuardCounts[outpost.id] = 0;
+            continue;
+          }
+
+          const opCfg = session.levelConfig.outposts.find((c) => c.id === outpost.id);
+          const triggerRadius = opCfg?.triggerRadius ?? 15;
 
           if (!tracker.triggered) {
             const distToOutpost = Math.hypot(
               pPos.x - outpost.position.x,
               pPos.z - outpost.position.z
             );
-            if (distToOutpost <= 15) {
+            if (distToOutpost <= triggerRadius) {
               tracker.triggered = true;
-              const guardCount = selectedMapId === 'abyssal_throne' ? 4 : 3;
+              const guardCount =
+                opCfg?.guardWave?.guardCount ??
+                (selectedMapId === 'abyssal_throne' ? 4 : 3);
+              const spawnRadius = opCfg?.guardWave?.spawnRadius ?? 8.0;
+              const eliteArchetype =
+                opCfg?.guardWave?.eliteArchetype ??
+                (selectedMapId === 'abyssal_throne' ? 'blademaster' : 'slammer');
               tracker.guards = session.enemyManager.spawnWave(
                 outpost.position.x,
                 outpost.position.z,
                 guardCount,
                 {
-                  radius: 8.0,
+                  radius: spawnRadius,
                   tag: outpost.id,
                   noRespawn: true,
-                  eliteArchetype:
-                    selectedMapId === 'abyssal_throne' ? 'blademaster' : 'slammer',
+                  eliteArchetype,
                 }
               );
               battleHud.showFloatingMessage(`⚔️ 突入${outpost.name}！清光守衛以壓制據點`, 2400);
             }
-          } else if (
-            !tracker.completed &&
-            tracker.guards.length > 0 &&
-            tracker.guards.every((g) => !g.alive && !g.dying && g.hp <= 0)
-          ) {
-            tracker.completed = true;
-            session.world.setOutpostCaptured(outpost.id, true);
-            session.player.heal(25);
-            const healed = session.player.getHealthState();
-            combatState.playerHp = healed.hp;
-            spawnBurst(pPos.x, pPos.y + 0.95, pPos.z, 0x34d399, 18, 4.4, 0.46);
-            battleHud.showFloatingMessage('🚩 據點壓制成功！HP +25', 2800);
+          }
+
+          let aliveGuards = 0;
+          for (let g = 0; g < tracker.guards.length; g++) {
+            const guard = tracker.guards[g];
+            if (guard.alive || guard.dying || guard.hp > 0) {
+              aliveGuards += 1;
+            }
+          }
+          _outpostGuardCounts[outpost.id] = aliveGuards;
+
+          if (tracker.triggered && !tracker.completed && tracker.guards.length > 0 && aliveGuards === 0) {
+            _clearedOutpostIds.push(outpost.id);
           }
         }
 
-        if (
-          selectedMapId === 'abyssal_throne' &&
-          !altarHintShown &&
-          !combatState.bossSpawned &&
-          pPos.z <= -22 &&
-          !outposts.every((o) => o.captured)
-        ) {
-          altarHintShown = true;
-          battleHud.showFloatingMessage('⚠️ 須先壓制東西雙翼據點，方能喚醒蒼白聖女！', 2600);
+        const outpostResult = session.outpostSystem.update({
+          dt: worldDt,
+          playerPos: pPos,
+          killsCount: combatResult.killedCount,
+          activeGuardCounts: _outpostGuardCounts,
+          clearedOutpostIds: _clearedOutpostIds,
+        });
+
+        for (let i = 0; i < outpostResult.capturedEvents.length; i++) {
+          const evt = outpostResult.capturedEvents[i];
+          const tracker = session.outpostGuards.get(evt.outpostId);
+          if (tracker) tracker.completed = true;
+          session.world.setOutpostCaptured(evt.outpostId, true);
+
+          for (let s = 0; s < evt.suppressSpawnIds.length; s++) {
+            const zoneId = evt.suppressSpawnIds[s];
+            const zone = session.levelConfig.reinforcementZones.find((z) => z.id === zoneId);
+            if (!zone) continue;
+            const rSq = zone.radius * zone.radius;
+            for (let e = 0; e < activeEnemies.length; e++) {
+              const en = activeEnemies[e];
+              const matchTag = Boolean(en.tag && zone.spawnTags?.includes(en.tag));
+              const dx = en.patrolAnchorX - zone.center.x;
+              const dz = en.patrolAnchorZ - zone.center.z;
+              if (matchTag || dx * dx + dz * dz <= rSq) {
+                en.noRespawn = true;
+              }
+            }
+          }
+
+          if (evt.healAmount > 0) {
+            session.player.heal(evt.healAmount);
+            combatState.playerHp = session.player.getHealthState().hp;
+          }
+          if (evt.awakeningGain > 0 && combatState.ultimateCooldownTimer > 0) {
+            combatState.ultimateCooldownTimer = Math.max(
+              0,
+              combatState.ultimateCooldownTimer - evt.awakeningGain
+            );
+          }
+
+          spawnBurst(pPos.x, pPos.y + 0.95, pPos.z, 0x34d399, 18, 4.4, 0.46);
+          const hasUnlockOrSuppress =
+            evt.unlockedZoneIds.length > 0 || evt.suppressSpawnIds.length > 0;
+          battleHud.showFloatingMessage(
+            hasUnlockOrSuppress
+              ? `🚩 ${evt.outpostName}壓制！切斷增援·通路解鎖·HP+${evt.healAmount}·覺醒充能`
+              : `🚩 ${evt.outpostName}壓制成功！HP +${evt.healAmount} · 覺醒充能`,
+            2800
+          );
         }
 
-        // 雙據點皆壓制完成後，於北側聖壇召喚關卡首領
+        session.world.syncOutpostVisuals?.(
+          session.outpostSystem.getOutposts(),
+          session.outpostSystem.isZoneUnlocked
+        );
+
         if (
-          outposts.length > 0 &&
-          outposts.every((o) => o.captured) &&
+          !altarHintShown &&
+          !combatState.bossSpawned &&
+          !session.outpostSystem.areAllOutpostsCaptured() &&
+          ((selectedMapId === 'abyssal_throne' && pPos.z <= -22) ||
+            (selectedMapId === 'moonlight_ruins' && pPos.z <= -44))
+        ) {
+          altarHintShown = true;
+          battleHud.showFloatingMessage(
+            selectedMapId === 'abyssal_throne'
+              ? '⚠️ 須先壓制東西雙翼據點，方能喚醒蒼白聖女！'
+              : '⚠️ 須先完成據點壓制，方能解除第三層神殿封印！',
+            2600
+          );
+        }
+
+        // 雙據點皆壓制完成並解鎖聖壇封印後，於北側聖壇召喚關卡首領
+        if (
+          session.outpostSystem.isZoneUnlocked('sanctum_boss_gate') &&
           !combatState.bossSpawned
         ) {
           combatState.bossSpawned = true;
@@ -2250,11 +2487,17 @@ function tick(): void {
       const showBossHud = isPlayingHud && Boolean(session.boss) && combatState.bossHp > 0;
       const showStageStatus = isPlayingHud && combatMode === 'stage' && !showBossHud;
       const worldOutposts = session.world.getOutposts();
+      const outpostRuntimeStates = session.outpostSystem.getOutposts();
       let capturedOutposts = 0;
+      let targetSummary: ReturnType<typeof getTargetOutpostSummary> = {
+        targetOutpostProgress: 0,
+        targetOutpostInside: false,
+      };
       if (showStageStatus) {
-        for (let i = 0; i < worldOutposts.length; i++) {
-          if (worldOutposts[i].captured) capturedOutposts += 1;
+        for (let i = 0; i < outpostRuntimeStates.length; i++) {
+          if (outpostRuntimeStates[i].captured) capturedOutposts += 1;
         }
+        targetSummary = getTargetOutpostSummary(outpostRuntimeStates);
       }
       const bossRushSnap = combatMode === 'boss_rush' ? bossRushManager.getSnapshot() : null;
       const heavyDerivation = session.player.getHeavyDerivationState();
@@ -2283,7 +2526,10 @@ function tick(): void {
           visible: showStageStatus,
           mapId: selectedMapId,
           capturedOutposts,
-          totalOutposts: worldOutposts.length,
+          totalOutposts: outpostRuntimeStates.length,
+          targetOutpostName: targetSummary.targetOutpostName,
+          targetOutpostProgress: targetSummary.targetOutpostProgress,
+          targetOutpostInside: targetSummary.targetOutpostInside,
         },
         bossRush: bossRushSnap
           ? {
@@ -2304,6 +2550,7 @@ function tick(): void {
         },
         ultimateCooldownTimer: combatState.ultimateCooldownTimer,
         ultimateMaxCooldown: ULTIMATE_COOLDOWN_SEC,
+        ultimateActive: eclipseState.active,
         combo: {
           visible: isPlayingHud && combatState.comboCount > 0,
           count: combatState.comboCount,

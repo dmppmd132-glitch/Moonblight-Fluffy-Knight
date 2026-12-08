@@ -7,6 +7,7 @@ const IMPACT_RING_POOL_SIZE = 16;
 const ULT_SLASH_ARC_POOL_SIZE = 14;
 const ULT_AFTERIMAGE_POOL_SIZE = 12;
 const KATANA_FLASH_POOL_SIZE = 24;
+const KATANA_THUNDER_POOL_SIZE = 16;
 const ARROW_MESH_POOL_LIMIT = 32;
 const GLIDE_TRAIL_INTERVAL = 0.075;
 
@@ -264,6 +265,48 @@ interface UltKatanaSlash {
   endScaleX: number;
 }
 
+interface UltKatanaThunder {
+  active: boolean;
+  group: THREE.Group;
+  outerMat: THREE.MeshBasicMaterial;
+  coreMat: THREE.MeshBasicMaterial;
+  life: number;
+  maxLife: number;
+}
+
+interface UltGreatswordCleaveZone {
+  group: THREE.Group;
+  arcMesh: THREE.Mesh;
+  ring1: THREE.Mesh;
+  ring2: THREE.Mesh;
+  arcMat: THREE.MeshBasicMaterial;
+  ring1Mat: THREE.MeshBasicMaterial;
+  ring2Mat: THREE.MeshBasicMaterial;
+  geometries: THREE.BufferGeometry[];
+  materials: THREE.Material[];
+  elapsed: number;
+  duration: number;
+}
+
+interface UltStaffCircleZone {
+  group: THREE.Group;
+  outerRing: THREE.Mesh;
+  innerRing: THREE.Mesh;
+  outerMat: THREE.MeshBasicMaterial;
+  innerMat: THREE.MeshBasicMaterial;
+  fillMat: THREE.MeshBasicMaterial;
+  prismNodes: THREE.Mesh[];
+  prismMat: THREE.MeshBasicMaterial;
+  geometries: THREE.BufferGeometry[];
+  materials: THREE.Material[];
+  x: number;
+  groundY: number;
+  z: number;
+  radius: number;
+  elapsed: number;
+  duration: number;
+}
+
 export type WeaponSlashEffectSpec =
   | {
       kind: 'katana_flash';
@@ -330,6 +373,24 @@ export type WeaponSlashEffectSpec =
       groundY: number;
       colorHex?: number;
       radius?: number;
+    }
+  | {
+      kind: 'vortex_pull';
+      x: number;
+      y: number;
+      z: number;
+      groundY: number;
+      colorHex?: number;
+      radius?: number;
+    }
+  | {
+      kind: 'arcane_sigil';
+      x: number;
+      y: number;
+      z: number;
+      groundY: number;
+      colorHex?: number;
+      radius?: number;
     };
 
 export type ProjectileEffectSpec =
@@ -358,6 +419,7 @@ export type ProjectileEffectSpec =
       shieldBreakMult?: number;
       knockup?: number;
       stunDuration?: number;
+      colorHex?: number;
     }
   | {
       kind: 'signal_arrow';
@@ -388,10 +450,33 @@ export type ZoneEffectSpec =
 
 export type UltEffectSpec =
   | { kind: 'meteor'; x: number; z: number; groundY: number; facingYaw: number }
-  | { kind: 'twin_slash_arcs'; x: number; y: number; z: number; facingYaw: number }
+  | { kind: 'gs_eclipse_cleave'; x: number; z: number; groundY: number; facingYaw: number; isFinale?: boolean }
+  | { kind: 'twin_slash_arcs'; x: number; y: number; z: number; facingYaw: number; crimsonAccent?: boolean }
+  | { kind: 'twin_eclipse_cross'; x: number; y: number; z: number; groundY: number; facingYaw: number }
   | { kind: 'corona'; x: number; z: number; groundY: number }
-  | { kind: 'scythe_ring'; x: number; z: number; groundY: number }
-  | { kind: 'starlight_rain'; x: number; z: number; groundY: number };
+  | { kind: 'staff_eclipse_circle'; x: number; z: number; groundY: number; radius?: number; duration?: number }
+  | { kind: 'scythe_ring'; x: number; z: number; groundY: number; scale?: number; isFinale?: boolean }
+  | {
+      kind: 'katana_thunder';
+      x: number;
+      y: number;
+      z: number;
+      targetX?: number;
+      targetY?: number;
+      targetZ?: number;
+      isVertical?: boolean;
+      scale?: number;
+      colorHex?: number;
+    }
+  | {
+      kind: 'starlight_rain';
+      x: number;
+      z: number;
+      groundY: number;
+      radius?: number;
+      totalArrows?: number;
+      eclipsePalette?: boolean;
+    };
 
 export interface PlayerEffectsCallbacks {
   allocAttackId: () => number;
@@ -513,6 +598,8 @@ export function createPlayerEffects(
     ultArrowBeamShaft: new THREE.CylinderGeometry(0.045, 0.045, 2.2, 8),
     katanaFlashOuter: new THREE.BoxGeometry(0.11, 0.045, 1),
     katanaFlashCore: new THREE.BoxGeometry(0.04, 0.068, 1),
+    thunderOuterSeg: new THREE.BoxGeometry(0.14, 0.14, 1),
+    thunderCoreSeg: new THREE.BoxGeometry(0.055, 0.055, 1),
   };
 
   const sharedMats = {
@@ -791,6 +878,44 @@ export function createPlayerEffects(
   }
   let ultKatanaSlashPoolCursor = 0;
 
+  const ultKatanaThunders: UltKatanaThunder[] = [];
+  for (let i = 0; i < KATANA_THUNDER_POOL_SIZE; i++) {
+    const group = new THREE.Group();
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0xe11d48,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    for (let s = 0; s < 3; s++) {
+      const segGroup = new THREE.Group();
+      const outerSeg = new THREE.Mesh(sharedGeos.thunderOuterSeg, outerMat);
+      const coreSeg = new THREE.Mesh(sharedGeos.thunderCoreSeg, coreMat);
+      segGroup.add(outerSeg);
+      segGroup.add(coreSeg);
+      group.add(segGroup);
+    }
+    group.visible = false;
+    scene.add(group);
+    ultKatanaThunders.push({
+      active: false,
+      group,
+      outerMat,
+      coreMat,
+      life: 0,
+      maxLife: 0.28,
+    });
+  }
+  let ultKatanaThunderPoolCursor = 0;
+
   const projectiles: ActiveProjectile[] = [];
   const starfallZones: StarfallZone[] = [];
   const blackHoleZones: BlackHoleZone[] = [];
@@ -800,6 +925,8 @@ export function createPlayerEffects(
   const ultCoronaZones: UltCoronaZone[] = [];
   const ultScytheZones: UltScytheZone[] = [];
   const ultStarlightRainZones: UltStarlightArrowRainZone[] = [];
+  const ultGreatswordCleaveZones: UltGreatswordCleaveZone[] = [];
+  const ultStaffCircleZones: UltStaffCircleZone[] = [];
   const arrowMeshPool: THREE.Group[] = [];
 
   // =========================================================================
@@ -1196,6 +1323,38 @@ export function createPlayerEffects(
       return;
     }
 
+    if (spec.kind === 'vortex_pull') {
+      const color = spec.colorHex ?? 0xf43f5e;
+      const r = spec.radius ?? 4.2;
+      spawnImpactRing(spec.x, spec.z, color, r, 0.45, 0.3, spec.groundY + 0.065);
+      spawnImpactRing(spec.x, spec.z, 0xfda4af, r * 0.72, 0.3, 0.24, spec.groundY + 0.085);
+      for (let k = 0; k < 2; k++) {
+        const slot = acquireSlashArcSlot();
+        slot.active = true;
+        slot.life = 0.26;
+        slot.maxLife = 0.26;
+        slot.startScale = 1.65;
+        slot.endScale = 0.65;
+        slot.mesh.material.color.setHex(k === 0 ? color : 0xfda4af);
+        slot.mesh.material.opacity = 0.88;
+        slot.mesh.position.set(spec.x, spec.y + 0.65 + k * 0.22, spec.z);
+        slot.mesh.rotation.set(Math.PI * 0.48, k * Math.PI, k === 0 ? 0.16 : -0.16);
+        slot.mesh.scale.setScalar(slot.startScale);
+        slot.mesh.visible = true;
+      }
+      spawnBurstParticles(spec.x, spec.y + 0.88, spec.z, color, 16, 4.4, 0.32);
+      return;
+    }
+
+    if (spec.kind === 'arcane_sigil') {
+      const color = spec.colorHex ?? 0xa855f7;
+      const r = spec.radius ?? 2.8;
+      spawnImpactRing(spec.x, spec.z, color, 0.45, r, 0.34, spec.groundY + 0.07);
+      spawnImpactRing(spec.x, spec.z, 0xe9d5ff, r * 0.72, r * 1.12, 0.28, spec.groundY + 0.09);
+      spawnBurstParticles(spec.x, spec.y + 0.9, spec.z, 0xd8b4fe, 14, 6.2, 0.36);
+      return;
+    }
+
     // c4_radial_blast
     const color = spec.colorHex ?? 0x38bdf8;
     const r = spec.radius ?? 4.3;
@@ -1362,7 +1521,7 @@ export function createPlayerEffects(
         consumed: false,
         attackId,
         trailTimer: 0,
-        trailColor: piercing ? 0xfef08a : 0xfacc15,
+        trailColor: spec.colorHex ?? (piercing ? 0xfef08a : 0xfacc15),
         hitbox: {
           active: true,
           comboStep: piercing ? 3 : 1,
@@ -1784,6 +1943,7 @@ export function createPlayerEffects(
         poiseDamage: Math.round((isOrbital ? 52 : 34) * poiseBonusMult),
         shieldBreakMult: mods.poiseBreakMultBonus > 0 ? poiseBonusMult : undefined,
         isHeavyOrUlt: true,
+        isUlt: isOrbital,
         isCrit: beamCrit.isCrit,
         onHit: (hitX, hitZ) => {
           spawnBurstParticles(hitX, startY, hitZ, isOrbital ? 0xfacc15 : 0xc084fc, 8, 5.2, 0.25);
@@ -1794,7 +1954,91 @@ export function createPlayerEffects(
     return beam;
   }
 
+  const _thunderVecA = new THREE.Vector3();
+  const _thunderVecB = new THREE.Vector3();
+  const _thunderPts: THREE.Vector3[] = [
+    new THREE.Vector3(),
+    new THREE.Vector3(),
+    new THREE.Vector3(),
+    new THREE.Vector3(),
+  ];
+
+  function spawnKatanaThunder(
+    x1: number,
+    y1: number,
+    z1: number,
+    x2: number,
+    y2: number,
+    z2: number,
+    scale = 1.0,
+    colorHex = 0xe11d48,
+    maxLife = 0.26
+  ): void {
+    let slot: UltKatanaThunder | null = null;
+    for (let i = 0; i < KATANA_THUNDER_POOL_SIZE; i++) {
+      const idx = (ultKatanaThunderPoolCursor + i) % KATANA_THUNDER_POOL_SIZE;
+      if (!ultKatanaThunders[idx].active) {
+        slot = ultKatanaThunders[idx];
+        ultKatanaThunderPoolCursor = (idx + 1) % KATANA_THUNDER_POOL_SIZE;
+        break;
+      }
+    }
+    if (!slot) {
+      slot = ultKatanaThunders[ultKatanaThunderPoolCursor];
+      ultKatanaThunderPoolCursor = (ultKatanaThunderPoolCursor + 1) % KATANA_THUNDER_POOL_SIZE;
+    }
+
+    slot.active = true;
+    slot.life = maxLife;
+    slot.maxLife = maxLife;
+    slot.outerMat.color.setHex(colorHex);
+    slot.outerMat.opacity = 0.92;
+    slot.coreMat.opacity = 0.98;
+    slot.group.position.set(0, 0, 0);
+
+    _thunderPts[0].set(x1, y1, z1);
+    _thunderPts[3].set(x2, y2, z2);
+    const span = _thunderPts[0].distanceTo(_thunderPts[3]);
+    const jitter = Math.min(0.85, Math.max(0.24, span * 0.14)) * scale;
+    for (let p = 1; p <= 2; p++) {
+      const t = p / 3;
+      _thunderPts[p].lerpVectors(_thunderPts[0], _thunderPts[3], t);
+      _thunderPts[p].x += (Math.random() - 0.5) * 2 * jitter;
+      _thunderPts[p].y += (Math.random() - 0.5) * jitter * 0.85;
+      _thunderPts[p].z += (Math.random() - 0.5) * 2 * jitter;
+    }
+
+    for (let s = 0; s < 3; s++) {
+      const segGroup = slot.group.children[s] as THREE.Group;
+      _thunderVecA.copy(_thunderPts[s]);
+      _thunderVecB.copy(_thunderPts[s + 1]);
+      const segLen = Math.max(0.15, _thunderVecA.distanceTo(_thunderVecB));
+      segGroup.position.addVectors(_thunderVecA, _thunderVecB).multiplyScalar(0.5);
+      segGroup.lookAt(_thunderVecB);
+      segGroup.scale.set(scale, scale, segLen * 1.08);
+    }
+    slot.group.visible = true;
+  }
+
   function spawnUltEffect(spec: UltEffectSpec): void {
+    if (spec.kind === 'katana_thunder') {
+      const tx = spec.isVertical ? spec.x + (Math.random() - 0.5) * 0.8 : (spec.targetX ?? spec.x);
+      const ty = spec.isVertical ? spec.y + 11.5 : (spec.targetY ?? spec.y + 0.9);
+      const tz = spec.isVertical ? spec.z + (Math.random() - 0.5) * 0.8 : (spec.targetZ ?? spec.z);
+      spawnKatanaThunder(
+        spec.x,
+        spec.y,
+        spec.z,
+        tx,
+        ty,
+        tz,
+        spec.scale ?? 1.0,
+        spec.colorHex ?? 0xe11d48,
+        spec.isVertical ? 0.34 : 0.25
+      );
+      return;
+    }
+
     if (spec.kind === 'twin_slash_arcs') {
       const fwdX = Math.sin(spec.facingYaw);
       const fwdZ = Math.cos(spec.facingYaw);
@@ -1803,23 +2047,244 @@ export function createPlayerEffects(
         slot.active = true;
         slot.life = 0.24;
         slot.maxLife = 0.24;
-        slot.startScale = 1.35;
-        slot.endScale = 2.65;
-        slot.mesh.material.color.setHex(k === 0 ? 0x38bdf8 : 0x2dd4bf);
+        slot.startScale = 1.4;
+        slot.endScale = 2.85;
+        const color = spec.crimsonAccent
+          ? k === 0
+            ? 0xfb7185
+            : 0xfde047
+          : k === 0
+            ? 0x38bdf8
+            : 0x2dd4bf;
+        slot.mesh.material.color.setHex(color);
         slot.mesh.material.opacity = 0.92;
         slot.mesh.position.set(
           spec.x + fwdX * 0.6,
-          spec.y + 0.85 + (k === 0 ? 0.12 : -0.08),
+          spec.y + 0.85 + (k === 0 ? 0.14 : -0.08),
           spec.z + fwdZ * 0.6
         );
         slot.mesh.rotation.set(
-          Math.PI * 0.5 + (Math.random() - 0.5) * 0.8,
+          Math.PI * 0.5 + (Math.random() - 0.5) * 0.85,
           Math.random() * Math.PI * 2,
-          (k === 0 ? 1 : -1) * (0.45 + Math.random() * 0.45)
+          (k === 0 ? 1 : -1) * (0.48 + Math.random() * 0.45)
         );
-        slot.mesh.scale.setScalar(1.35);
+        slot.mesh.scale.setScalar(1.4);
         slot.mesh.visible = true;
       }
+      return;
+    }
+
+    if (spec.kind === 'twin_eclipse_cross') {
+      const fwdX = Math.sin(spec.facingYaw);
+      const fwdZ = Math.cos(spec.facingYaw);
+      const cx = spec.x + fwdX * 1.1;
+      const cz = spec.z + fwdZ * 1.1;
+      const colors = [0x38bdf8, 0x2dd4bf, 0xfb7185, 0xfde047];
+      for (let k = 0; k < 4; k++) {
+        const slot = acquireSlashArcSlot();
+        slot.active = true;
+        slot.life = 0.36;
+        slot.maxLife = 0.36;
+        slot.startScale = 1.65;
+        slot.endScale = 3.85;
+        slot.mesh.material.color.setHex(colors[k]);
+        slot.mesh.material.opacity = 0.96;
+        slot.mesh.position.set(cx, spec.y + 0.92 + (k % 2) * 0.16, cz);
+        slot.mesh.rotation.set(
+          Math.PI * 0.5 + (k < 2 ? 0.34 : -0.34),
+          spec.facingYaw + (k % 2 === 0 ? 0.62 : -0.62),
+          (k % 2 === 0 ? 1 : -1) * 0.68
+        );
+        slot.mesh.scale.setScalar(1.65);
+        slot.mesh.visible = true;
+      }
+      spawnImpactRing(cx, cz, 0x2dd4bf, 0.8, 6.2, 0.38, spec.groundY + 0.055);
+      spawnImpactRing(cx, cz, 0xfb7185, 0.5, 5.2, 0.34, spec.groundY + 0.078);
+      spawnImpactRing(cx, cz, 0xfef08a, 0.35, 3.8, 0.28, spec.groundY + 0.098);
+      return;
+    }
+
+    if (spec.kind === 'gs_eclipse_cleave') {
+      const { x: cx, z: cz, groundY, facingYaw, isFinale } = spec;
+      const geometries: THREE.BufferGeometry[] = [];
+      const materials: THREE.Material[] = [];
+      const group = new THREE.Group();
+      group.position.set(cx, groundY, cz);
+      group.rotation.y = facingYaw;
+
+      const arcGeo = createCrescentWaveGeometry(isFinale ? 2.2 : 1.5, isFinale ? 5.6 : 4.2);
+      const arcMat = new THREE.MeshBasicMaterial({
+        color: isFinale ? 0xfacc15 : 0xa855f7,
+        transparent: true,
+        opacity: 0.94,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const arcMesh = new THREE.Mesh(arcGeo, arcMat);
+      arcMesh.position.set(0, 1.05, 1.3);
+      arcMesh.rotation.set(Math.PI * 0.5, 0, isFinale ? 0.12 : -0.22);
+      group.add(arcMesh);
+      geometries.push(arcGeo);
+      materials.push(arcMat);
+
+      const rMax = isFinale ? 7.6 : 6.2;
+      const r1Geo = new THREE.RingGeometry(rMax - 0.75, rMax, 48);
+      const ring1Mat = new THREE.MeshBasicMaterial({
+        color: 0x9333ea,
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      const ring1 = new THREE.Mesh(r1Geo, ring1Mat);
+      ring1.rotation.x = -Math.PI * 0.5;
+      ring1.position.y = 0.055;
+      group.add(ring1);
+      geometries.push(r1Geo);
+      materials.push(ring1Mat);
+
+      const r2Geo = new THREE.RingGeometry(rMax * 0.55, rMax * 0.68, 42);
+      const ring2Mat = new THREE.MeshBasicMaterial({
+        color: isFinale ? 0xfde047 : 0xe11d48,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
+      const ring2 = new THREE.Mesh(r2Geo, ring2Mat);
+      ring2.rotation.x = -Math.PI * 0.5;
+      ring2.position.y = 0.082;
+      group.add(ring2);
+      geometries.push(r2Geo);
+      materials.push(ring2Mat);
+
+      scene.add(group);
+      ultGreatswordCleaveZones.push({
+        group,
+        arcMesh,
+        ring1,
+        ring2,
+        arcMat,
+        ring1Mat,
+        ring2Mat,
+        geometries,
+        materials,
+        elapsed: 0,
+        duration: isFinale ? 0.62 : 0.45,
+      });
+      return;
+    }
+
+    if (spec.kind === 'staff_eclipse_circle') {
+      const { x: cx, z: cz, groundY } = spec;
+      const radius = spec.radius ?? 8.2;
+      const duration = spec.duration ?? 1.45;
+      const geometries: THREE.BufferGeometry[] = [];
+      const materials: THREE.Material[] = [];
+      const group = new THREE.Group();
+      group.position.set(cx, groundY, cz);
+
+      const fillGeo = new THREE.CircleGeometry(radius * 0.96, 48);
+      const fillMat = new THREE.MeshBasicMaterial({
+        color: 0x4c1d95,
+        transparent: true,
+        opacity: 0.18,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      const fill = new THREE.Mesh(fillGeo, fillMat);
+      fill.rotation.x = -Math.PI * 0.5;
+      fill.position.y = 0.045;
+      group.add(fill);
+      geometries.push(fillGeo);
+      materials.push(fillMat);
+
+      const outerGeo = new THREE.RingGeometry(radius - 0.42, radius, 54);
+      const outerMat = new THREE.MeshBasicMaterial({
+        color: 0xfacc15,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
+      const outerRing = new THREE.Mesh(outerGeo, outerMat);
+      outerRing.rotation.x = -Math.PI * 0.5;
+      outerRing.position.y = 0.065;
+      group.add(outerRing);
+      geometries.push(outerGeo);
+      materials.push(outerMat);
+
+      const innerGeo = new THREE.RingGeometry(radius * 0.52, radius * 0.62, 6);
+      const innerMat = new THREE.MeshBasicMaterial({
+        color: 0xf43f5e,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      });
+      const innerRing = new THREE.Mesh(innerGeo, innerMat);
+      innerRing.rotation.x = -Math.PI * 0.5;
+      innerRing.position.y = 0.088;
+      group.add(innerRing);
+      geometries.push(innerGeo);
+      materials.push(innerMat);
+
+      const prismMat = new THREE.MeshBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      materials.push(prismMat);
+      const prismNodes: THREE.Mesh[] = [];
+      for (let i = 0; i < 4; i++) {
+        const prism = new THREE.Mesh(sharedGeos.spark, prismMat);
+        prism.scale.set(2.4, 4.2, 2.4);
+        group.add(prism);
+        prismNodes.push(prism);
+      }
+
+      scene.add(group);
+      ultStaffCircleZones.push({
+        group,
+        outerRing,
+        innerRing,
+        outerMat,
+        innerMat,
+        fillMat,
+        prismNodes,
+        prismMat,
+        geometries,
+        materials,
+        x: cx,
+        groundY,
+        z: cz,
+        radius,
+        elapsed: 0,
+        duration,
+      });
       return;
     }
 
@@ -2049,16 +2514,18 @@ export function createPlayerEffects(
 
     if (spec.kind === 'scythe_ring') {
       const { x: cx, z: cz, groundY } = spec;
+      const sc = spec.scale ?? 1.0;
+      const isFinale = Boolean(spec.isFinale);
       const geometries: THREE.BufferGeometry[] = [];
       const materials: THREE.Material[] = [];
       const group = new THREE.Group();
       group.position.set(cx, groundY, cz);
 
-      const geo1 = new THREE.TorusGeometry(4.4, 0.24, 8, 48, Math.PI * 1.65);
+      const geo1 = new THREE.TorusGeometry(4.4 * sc, isFinale ? 0.34 : 0.24, 8, 48, Math.PI * (isFinale ? 1.92 : 1.65));
       const mat1 = new THREE.MeshBasicMaterial({
         color: 0xf43f5e,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.94,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
@@ -2069,26 +2536,26 @@ export function createPlayerEffects(
       geometries.push(geo1);
       materials.push(mat1);
 
-      const geo2 = new THREE.TorusGeometry(5.5, 0.18, 8, 48, Math.PI * 1.5);
+      const geo2 = new THREE.TorusGeometry(5.5 * sc, isFinale ? 0.26 : 0.18, 8, 48, Math.PI * (isFinale ? 1.85 : 1.5));
       const mat2 = new THREE.MeshBasicMaterial({
-        color: 0xfda4af,
+        color: isFinale ? 0xfde047 : 0xfda4af,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.9,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
       const ring2 = new THREE.Mesh(geo2, mat2);
       ring2.rotation.x = Math.PI * 0.5;
-      ring2.position.y = 1.12;
+      ring2.position.y = 1.15;
       group.add(ring2);
       geometries.push(geo2);
       materials.push(mat2);
 
-      const groundGeo = new THREE.RingGeometry(4.8, 6.0, 48);
+      const groundGeo = new THREE.RingGeometry(4.8 * sc, 6.2 * sc, 48);
       const groundMat = new THREE.MeshBasicMaterial({
         color: 0xe11d48,
         transparent: true,
-        opacity: 0.82,
+        opacity: 0.86,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
@@ -2098,7 +2565,7 @@ export function createPlayerEffects(
       });
       const groundRing = new THREE.Mesh(groundGeo, groundMat);
       groundRing.rotation.x = -Math.PI * 0.5;
-      groundRing.position.y = 0.08;
+      groundRing.position.y = isFinale ? 0.092 : 0.068;
       group.add(groundRing);
       geometries.push(groundGeo);
       materials.push(groundMat);
@@ -2115,44 +2582,46 @@ export function createPlayerEffects(
         geometries,
         materials,
         elapsed: 0,
-        duration: 0.65,
+        duration: isFinale ? 0.72 : 0.48,
       });
       return;
     }
 
     // starlight_rain
     const { x: cx, z: cz, groundY } = spec;
-    const radius = 8.0;
+    const radius = spec.radius ?? 8.4;
+    const totalArrows = spec.totalArrows ?? 28;
+    const isEclipse = Boolean(spec.eclipsePalette);
     const geometries: THREE.BufferGeometry[] = [];
     const materials: THREE.Material[] = [];
 
     const ringGroup = new THREE.Group();
-    ringGroup.position.set(cx, groundY + 0.08, cz);
+    ringGroup.position.set(cx, groundY + 0.055, cz);
 
-    const outerGeo = new THREE.RingGeometry(radius - 0.35, radius, 54);
+    const outerGeo = new THREE.RingGeometry(radius - 0.38, radius, 54);
     const outerMat = new THREE.MeshBasicMaterial({
-      color: 0xfacc15,
+      color: isEclipse ? 0xf43f5e : 0xfacc15,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.9,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     const outer = new THREE.Mesh(outerGeo, outerMat);
     outer.rotation.x = -Math.PI * 0.5;
-    outer.position.y = 0.018;
+    outer.position.y = 0.025;
     ringGroup.add(outer);
     geometries.push(outerGeo);
     materials.push(outerMat);
 
-    const fillGeo = new THREE.CircleGeometry(radius - 0.1, 48);
+    const fillGeo = new THREE.CircleGeometry(radius - 0.12, 48);
     const fillMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: isEclipse ? 0xfacc15 : 0x38bdf8,
       transparent: true,
-      opacity: 0.14,
+      opacity: 0.15,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
@@ -2162,7 +2631,7 @@ export function createPlayerEffects(
     });
     const fill = new THREE.Mesh(fillGeo, fillMat);
     fill.rotation.x = -Math.PI * 0.5;
-    fill.position.y = 0.005;
+    fill.position.y = 0.008;
     ringGroup.add(fill);
     geometries.push(fillGeo);
     materials.push(fillMat);
@@ -2179,9 +2648,9 @@ export function createPlayerEffects(
       centerZ: cz,
       radius,
       elapsed: 0,
-      duration: 1.5,
+      duration: 1.35,
       spawnedCount: 0,
-      totalArrows: 24,
+      totalArrows,
       pulseIndex: 0,
       arrows: [],
     });
@@ -2859,6 +3328,72 @@ export function createPlayerEffects(
       ks.outerMat.opacity = 0.92 * fade;
       ks.coreMat.opacity = 0.98 * fade;
     }
+
+    for (let i = 0; i < ultKatanaThunders.length; i++) {
+      const kt = ultKatanaThunders[i];
+      if (!kt.active) continue;
+      kt.life -= dt;
+      if (kt.life <= 0) {
+        kt.active = false;
+        kt.group.visible = false;
+        continue;
+      }
+      const r = kt.life / kt.maxLife;
+      const flicker = 0.72 + Math.sin(kt.life * 90 + i) * 0.28;
+      kt.outerMat.opacity = 0.92 * r * flicker;
+      kt.coreMat.opacity = 0.98 * r;
+    }
+
+    for (let i = ultGreatswordCleaveZones.length - 1; i >= 0; i--) {
+      const gc = ultGreatswordCleaveZones[i];
+      gc.elapsed += dt;
+      const t = Math.min(1, gc.elapsed / gc.duration);
+      const fade = 1 - t;
+      gc.arcMesh.scale.setScalar(0.85 + t * 0.65);
+      gc.arcMesh.position.z = 1.3 + t * 3.4;
+      gc.ring1.scale.setScalar(0.68 + t * 0.48);
+      gc.ring2.scale.setScalar(0.62 + t * 0.62);
+      gc.arcMat.opacity = 0.94 * fade;
+      gc.ring1Mat.opacity = 0.88 * fade;
+      gc.ring2Mat.opacity = 0.9 * fade;
+      if (gc.elapsed >= gc.duration) {
+        scene.remove(gc.group);
+        for (let g = 0; g < gc.geometries.length; g++) gc.geometries[g].dispose();
+        for (let mt = 0; mt < gc.materials.length; mt++) gc.materials[mt].dispose();
+        ultGreatswordCleaveZones.splice(i, 1);
+      }
+    }
+
+    for (let i = ultStaffCircleZones.length - 1; i >= 0; i--) {
+      const sc = ultStaffCircleZones[i];
+      sc.elapsed += dt;
+      const t = Math.min(1, sc.elapsed / sc.duration);
+      const fadeIn = Math.min(1, t / 0.14);
+      const fadeOut = t > 0.8 ? Math.max(0, 1 - (t - 0.8) / 0.2) : 1;
+      const fade = fadeIn * fadeOut;
+      sc.outerRing.rotation.z += dt * 1.4;
+      sc.innerRing.rotation.z -= dt * 2.2;
+      sc.outerMat.opacity = 0.9 * fade;
+      sc.innerMat.opacity = 0.85 * fade;
+      sc.fillMat.opacity = (0.16 + Math.sin(sc.elapsed * 14) * 0.04) * fade;
+      sc.prismMat.opacity = 0.92 * fade;
+      const orbitR = sc.radius * (t < 0.72 ? 0.72 : THREE.MathUtils.lerp(0.72, 0.12, (t - 0.72) / 0.28));
+      for (let k = 0; k < sc.prismNodes.length; k++) {
+        const ang = (k / 4) * Math.PI * 2 + sc.elapsed * 3.4;
+        sc.prismNodes[k].position.set(
+          Math.cos(ang) * orbitR,
+          1.35 + Math.sin(sc.elapsed * 6 + k) * 0.35,
+          Math.sin(ang) * orbitR
+        );
+        sc.prismNodes[k].rotation.y += dt * 4.2;
+      }
+      if (sc.elapsed >= sc.duration) {
+        scene.remove(sc.group);
+        for (let g = 0; g < sc.geometries.length; g++) sc.geometries[g].dispose();
+        for (let mt = 0; mt < sc.materials.length; mt++) sc.materials[mt].dispose();
+        ultStaffCircleZones.splice(i, 1);
+      }
+    }
   }
 
   // =========================================================================
@@ -2976,6 +3511,25 @@ export function createPlayerEffects(
       ultKatanaSlashes[i].active = false;
       ultKatanaSlashes[i].group.visible = false;
     }
+    for (let i = 0; i < ultKatanaThunders.length; i++) {
+      ultKatanaThunders[i].active = false;
+      ultKatanaThunders[i].group.visible = false;
+    }
+    for (let i = 0; i < ultGreatswordCleaveZones.length; i++) {
+      const gc = ultGreatswordCleaveZones[i];
+      scene.remove(gc.group);
+      for (let g = 0; g < gc.geometries.length; g++) gc.geometries[g].dispose();
+      for (let mt = 0; mt < gc.materials.length; mt++) gc.materials[mt].dispose();
+    }
+    ultGreatswordCleaveZones.length = 0;
+
+    for (let i = 0; i < ultStaffCircleZones.length; i++) {
+      const sc = ultStaffCircleZones[i];
+      scene.remove(sc.group);
+      for (let g = 0; g < sc.geometries.length; g++) sc.geometries[g].dispose();
+      for (let mt = 0; mt < sc.materials.length; mt++) sc.materials[mt].dispose();
+    }
+    ultStaffCircleZones.length = 0;
   }
 
   function dispose(): void {
@@ -3016,6 +3570,13 @@ export function createPlayerEffects(
       ultKatanaSlashes[i].coreMat.dispose();
     }
     ultKatanaSlashes.length = 0;
+
+    for (let i = 0; i < ultKatanaThunders.length; i++) {
+      scene.remove(ultKatanaThunders[i].group);
+      ultKatanaThunders[i].outerMat.dispose();
+      ultKatanaThunders[i].coreMat.dispose();
+    }
+    ultKatanaThunders.length = 0;
 
     arrowMeshPool.length = 0;
     Object.values(sharedGeos).forEach((g) => g.dispose());

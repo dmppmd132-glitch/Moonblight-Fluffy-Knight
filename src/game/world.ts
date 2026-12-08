@@ -1,5 +1,11 @@
 import * as THREE from 'three';
-import { MAP_CONFIGS, type MapConfig } from './maps';
+import type { OutpostRuntimeState } from './levelTypes';
+import { BATTLEFIELD_LEVEL_CONFIGS, MAP_CONFIGS, type MapConfig } from './maps';
+import {
+  createOutpostVisualManager,
+  type BarrierSpec,
+  type OutpostVisualManager,
+} from './outpostVisuals';
 import type { SwordHitbox } from './player';
 import { createSkyRuinsWorld } from './skyRuinsWorld';
 import { soundManager } from './sound';
@@ -16,11 +22,13 @@ export interface WorldObstacle {
 }
 
 export interface WorldOutpost {
-  id: 'west_torii' | 'east_observatory';
+  id: string;
   name: string;
   position: THREE.Vector3;
   radius: number;
   captured: boolean;
+  progress?: number;
+  playerInside?: boolean;
 }
 
 export interface WorldOptions {
@@ -100,8 +108,13 @@ export interface WorldController {
   isWalkablePoint?: (x: number, z: number, margin?: number) => boolean;
   /** 取得場景內所有障礙物圓柱碰撞資訊 */
   getObstacles: () => readonly WorldObstacle[];
-  /** 取得雙據點資訊 */
+  /** 取得戰場據點資訊 */
   getOutposts: () => readonly WorldOutpost[];
+  /** 同步據點壓制進度與屏障解鎖狀態至 3D 視覺系統 */
+  syncOutpostVisuals?: (
+    outposts: readonly OutpostRuntimeState[],
+    isZoneUnlocked: (zoneId: string) => boolean
+  ) => void;
   /** 取得月光光之橋狀態（第 3 關浮空遺蹟專用） */
   getLightBridges?: () => readonly WorldLightBridge[];
   /** 取得月光共鳴水晶柱狀態（第 3 關浮空遺蹟專用） */
@@ -176,12 +189,37 @@ const WALKABLE_REGIONS: readonly WalkableRegion[] = [
   { kind: 'circle', cx: TIER3_CENTER_X, cz: TIER3_CENTER_Z, r: TIER3_RADIUS },
 ];
 
-/**
- * 檢查指定世界座標 (x, z) 是否位於三層平台、據點或斜坡通道的可行走範圍內。
- */
-export function isMythicWalkablePoint(x: number, z: number, margin = 0): boolean {
-  for (let i = 0; i < WALKABLE_REGIONS.length; i++) {
-    const reg = WALKABLE_REGIONS[i];
+const STAGE1_WALKABLE_REGIONS: readonly WalkableRegion[] = [
+  // 第一層：擴展水鏡前庭 (0, 0, +70), R=20
+  { kind: 'circle', cx: TIER1_CENTER_X, cz: TIER1_CENTER_Z, r: 20 },
+  // 第一段斜坡大道
+  { kind: 'rect', minX: -RAMP1_HALF_W, maxX: RAMP1_HALF_W, minZ: 31.2, maxZ: 54.5 },
+  // 第二層：擴展中央前哨廣場（Outpost 1 所在區域）
+  { kind: 'rect', minX: -16, maxX: 16, minZ: -6.2, maxZ: 33.5 },
+  // 第二層：西側石橋與神社側翼（可選探索補給區）
+  { kind: 'rect', minX: -24, maxX: -14, minZ: 4, maxZ: 20 },
+  { kind: 'circle', cx: WEST_OUTPOST_X, cz: WEST_OUTPOST_Z, r: OUTPOST_RADIUS },
+  // 第二層：東側加寬石橋與擴展中繼補給陣地（Outpost 2 所在區域）
+  { kind: 'rect', minX: 14, maxX: 35, minZ: 4, maxZ: 20 },
+  { kind: 'circle', cx: 35, cz: EAST_OUTPOST_Z, r: 19.5 },
+  // 新增：東北星象捷徑石橋（連接東翼北端與第二段神橋，免除折返空跑）
+  { kind: 'rect', minX: -6.5, maxX: 38, minZ: -11.0, maxZ: 2.0 },
+  // 第二段發光神橋斜坡
+  { kind: 'rect', minX: -RAMP2_HALF_W, maxX: RAMP2_HALF_W, minZ: -33.2, maxZ: -4.2 },
+  // 新增：第三層南緣月蝕祭壇前哨廣場（Outpost 3 所在區域）
+  { kind: 'circle', cx: 0, cz: -41, r: 11.5 },
+  // 第三層：擴展北移奧林帕斯月蝕神殿本陣 (0, 9, -71), R=22.5
+  { kind: 'circle', cx: 0, cz: -71, r: 22.5 },
+];
+
+function isPointInWalkableRegions(
+  regions: readonly WalkableRegion[],
+  x: number,
+  z: number,
+  margin = 0
+): boolean {
+  for (let i = 0; i < regions.length; i++) {
+    const reg = regions[i];
     if (reg.kind === 'circle') {
       const effR = Math.max(0.25, reg.r - margin);
       const dx = x - reg.cx;
@@ -199,6 +237,13 @@ export function isMythicWalkablePoint(x: number, z: number, margin = 0): boolean
     }
   }
   return false;
+}
+
+/**
+ * 檢查指定世界座標 (x, z) 是否位於三層平台、據點或斜坡通道的可行走範圍內。
+ */
+export function isMythicWalkablePoint(x: number, z: number, margin = 0): boolean {
+  return isPointInWalkableRegions(WALKABLE_REGIONS, x, z, margin);
 }
 
 /**
@@ -248,6 +293,14 @@ export function createWorld(
   if (mapConfig.id === 'abyssal_throne') {
     return createSkyRuinsWorld(scene, mapConfig, options);
   }
+
+  const isStage1 = mapConfig.id === 'moonlight_ruins';
+  const activeWalkableRegions = isStage1 ? STAGE1_WALKABLE_REGIONS : WALKABLE_REGIONS;
+  const activeTier1Radius = isStage1 ? 20 : TIER1_RADIUS;
+  const activeEastX = isStage1 ? 35 : EAST_OUTPOST_X;
+  const activeEastRadius = isStage1 ? 19.5 : OUTPOST_RADIUS;
+  const activeTier3CenterZ = isStage1 ? -71 : TIER3_CENTER_Z;
+  const activeTier3Radius = isStage1 ? 22.5 : TIER3_RADIUS;
 
   const enableShadows = options.enableShadows ?? true;
   const maxAnisotropy = Math.max(1, options.maxAnisotropy ?? 4);
@@ -842,13 +895,20 @@ export function createWorld(
   addToScene(abyssMistFloor);
 
   // =========================================================================
-  // 3. 第一層低地 (Y = 0)：南側「水鏡前庭」(0, 0, +70), R = 18
+  // 3. 第一層低地 (Y = 0)：南側「水鏡前庭」
   // =========================================================================
-  buildPlatformWithCliff(TIER1_CENTER_X, TIER1_Y, TIER1_CENTER_Z, TIER1_RADIUS + 0.6, slateFloorMat, 14);
+  buildPlatformWithCliff(
+    TIER1_CENTER_X,
+    TIER1_Y,
+    TIER1_CENTER_Z,
+    activeTier1Radius + 0.6,
+    slateFloorMat,
+    14
+  );
 
   // 微反光青藍色神聖淺水鏡面（高出地面 +0.035）
   const waterMirror = new THREE.Mesh(
-    trackGeo(new THREE.CircleGeometry(TIER1_RADIUS - 1.1, 64)),
+    trackGeo(new THREE.CircleGeometry(activeTier1Radius - 1.1, 64)),
     sacredWaterMat
   );
   waterMirror.rotation.x = -Math.PI / 2;
@@ -971,9 +1031,10 @@ export function createWorld(
   // =========================================================================
   // 5. 第二層中台 (Y = 4)：中央交匯廣場 + 東西向寬闊石橋 + 雙據點
   // =========================================================================
-  // 5A. 中央交匯十字廣場（銜接第一斜坡 z=+32 與第二神橋 z=-5，頂面維持 Y = 4.0）
+  // 5A. 中央交匯十字廣場（第 1 關擴寬為 X∈[-16,16]，頂面維持 Y = 4.0）
+  const centerPlazaW = isStage1 ? 32.4 : 22.4;
   const centerPlazaMesh = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(22.4, 1.4, 37.2)),
+    trackGeo(new THREE.BoxGeometry(centerPlazaW, 1.4, 37.2)),
     slateFloorMat
   );
   centerPlazaMesh.position.set(0, TIER2_Y - 0.7, 13.5);
@@ -983,7 +1044,7 @@ export function createWorld(
 
   // 中央交匯廣場下方深淵支撐柱基
   const centerSubFoundation = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(20.6, 16, 36.2)),
+    trackGeo(new THREE.BoxGeometry(centerPlazaW - 1.8, 16, 36.2)),
     cliffBaseMat
   );
   centerSubFoundation.position.set(0, TIER2_Y - 9.4, 13.5);
@@ -998,12 +1059,14 @@ export function createWorld(
   midRuneStrip.position.set(0, TIER2_Y + 0.038, 13.4);
   addToScene(midRuneStrip);
 
-  // 5B. 東西向寬闊石橋（橫跨 x = -24 到 +24, z = 4 到 20，橋頂微降至 Y = 3.97 消除與平台共面衝突）
+  // 5B. 東西向寬闊石橋（第 1 關向右延伸銜接擴展東翼平台，橋頂微降至 Y = 3.97）
+  const ewBridgeSpan = isStage1 ? 58 : 48;
+  const ewBridgeCenterX = isStage1 ? 4 : 0;
   const ewBridgeDeck = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(48, 1.4, 16.4)),
+    trackGeo(new THREE.BoxGeometry(ewBridgeSpan, 1.4, 16.4)),
     bridgeFloorMat
   );
-  ewBridgeDeck.position.set(0, TIER2_Y - 0.73, 12);
+  ewBridgeDeck.position.set(ewBridgeCenterX, TIER2_Y - 0.73, 12);
   ewBridgeDeck.receiveShadow = true;
   ewBridgeDeck.castShadow = true;
   addToScene(ewBridgeDeck);
@@ -1132,8 +1195,44 @@ export function createWorld(
     );
   }
 
-  // 5D. 東側「白玉星象台據點」(+30, 4, +12), R = 17
-  buildPlatformWithCliff(EAST_OUTPOST_X, TIER2_Y, EAST_OUTPOST_Z, OUTPOST_RADIUS + 0.6, marbleFloorMat, 16);
+  // 5D. 東側「白玉星象台據點／中繼補給陣地」
+  buildPlatformWithCliff(
+    activeEastX,
+    TIER2_Y,
+    EAST_OUTPOST_Z,
+    activeEastRadius + 0.6,
+    marbleFloorMat,
+    16
+  );
+
+  if (isStage1) {
+    // 第一關專屬：東北星象捷徑石橋（X∈[-6.5, 38], Z∈[-11, 2], Y=3.97），免除打完中繼點後走回頭路
+    const neCausewayDeck = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(44.5, 1.4, 13.0)),
+      bridgeFloorMat
+    );
+    neCausewayDeck.position.set(15.75, TIER2_Y - 0.73, -4.5);
+    neCausewayDeck.receiveShadow = true;
+    neCausewayDeck.castShadow = true;
+    addToScene(neCausewayDeck);
+
+    const neCausewayRune = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(32.0, 1.6)),
+      runeDeckGlowMat
+    );
+    neCausewayRune.rotation.x = -Math.PI / 2;
+    neCausewayRune.position.set(17.0, TIER2_Y + 0.052, -4.5);
+    addToScene(neCausewayRune);
+
+    for (const pierX of [14, 28]) {
+      const nePier = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(3.8, 16, 11.4)),
+        cliffBaseMat
+      );
+      nePier.position.set(pierX, TIER2_Y - 9.4, -4.5);
+      addToScene(nePier);
+    }
+  }
 
   // 星象台地面暗金色天文星盤環（高出地面 +0.036 與 +0.048，啟用 polygonOffset）
   const astroRingOuter = new THREE.Mesh(
@@ -1141,7 +1240,7 @@ export function createWorld(
     groundGoldTrimMat
   );
   astroRingOuter.rotation.x = -Math.PI / 2;
-  astroRingOuter.position.set(EAST_OUTPOST_X, TIER2_Y + 0.036, EAST_OUTPOST_Z);
+  astroRingOuter.position.set(activeEastX, TIER2_Y + 0.036, EAST_OUTPOST_Z);
   addToScene(astroRingOuter);
 
   const astroRingInner = new THREE.Mesh(
@@ -1149,7 +1248,7 @@ export function createWorld(
     groundGoldTrimMat
   );
   astroRingInner.rotation.x = -Math.PI / 2;
-  astroRingInner.position.set(EAST_OUTPOST_X, TIER2_Y + 0.048, EAST_OUTPOST_Z);
+  astroRingInner.position.set(activeEastX, TIER2_Y + 0.048, EAST_OUTPOST_Z);
   addToScene(astroRingInner);
 
   // 建立希臘凹槽白石柱幾何（可重複用於東側星象台與北側奧林帕斯神殿）
@@ -1202,14 +1301,15 @@ export function createWorld(
     registerObstacle(x, y, z, 0.85);
   }
 
-  // 環繞東側星象台的 8 根希臘凹槽白石柱（避開西側 -X 石橋入口）
-  const obsAnglesDeg = [-130, -88, -46, -6, 36, 78, 120];
+  // 環繞東側星象台的希臘凹槽白石柱（避開西側 -X 石橋入口與第 1 關北側捷徑出口）
+  const obsAnglesDeg = isStage1 ? [-52, -12, 28, 68, 108, 142] : [-130, -88, -46, -6, 36, 78, 120];
+  const obsColRadius = isStage1 ? 16.8 : 14.6;
   for (let i = 0; i < obsAnglesDeg.length; i++) {
     const rad = THREE.MathUtils.degToRad(obsAnglesDeg[i]);
     createGreekColumn(
-      EAST_OUTPOST_X + Math.cos(rad) * 14.6,
+      activeEastX + Math.cos(rad) * obsColRadius,
       TIER2_Y,
-      EAST_OUTPOST_Z + Math.sin(rad) * 14.6,
+      EAST_OUTPOST_Z + Math.sin(rad) * obsColRadius,
       1.0
     );
   }
@@ -1219,7 +1319,7 @@ export function createWorld(
     trackGeo(new THREE.TorusGeometry(4.4, 0.12, 10, 48)),
     antiqueGoldMat
   );
-  astrolabeRingA.position.set(EAST_OUTPOST_X, TIER2_Y + 7.2, EAST_OUTPOST_Z);
+  astrolabeRingA.position.set(activeEastX, TIER2_Y + 7.2, EAST_OUTPOST_Z);
   astrolabeRingA.rotation.set(0.45, 0.2, 0);
   addToScene(astrolabeRingA);
 
@@ -1227,7 +1327,7 @@ export function createWorld(
     trackGeo(new THREE.TorusGeometry(3.4, 0.1, 10, 48)),
     energyRailMat
   );
-  astrolabeRingB.position.set(EAST_OUTPOST_X, TIER2_Y + 7.2, EAST_OUTPOST_Z);
+  astrolabeRingB.position.set(activeEastX, TIER2_Y + 7.2, EAST_OUTPOST_Z);
   astrolabeRingB.rotation.set(-0.5, 0.4, 0.3);
   addToScene(astrolabeRingB);
 
@@ -1337,14 +1437,33 @@ export function createWorld(
     });
   }
 
-  createOutpostObelisk('west_torii', '朱紅鳥居神社據點', WEST_OUTPOST_X, TIER2_Y, WEST_OUTPOST_Z);
-  createOutpostObelisk(
-    'east_observatory',
-    '白玉星象台據點',
-    EAST_OUTPOST_X,
-    TIER2_Y,
-    EAST_OUTPOST_Z
-  );
+  let outpostVisualManager: OutpostVisualManager | null = null;
+  if (isStage1) {
+    const stage1OutpostCfgs = BATTLEFIELD_LEVEL_CONFIGS.moonlight_ruins.outposts;
+    const stage1Barriers: readonly BarrierSpec[] = [
+      { zoneId: 'mid_relay_gate', x: 16.5, y: TIER2_Y, z: 12, width: 16.2, height: 3.6, yaw: Math.PI / 2 },
+      { zoneId: 'altar_outpost_gate', x: 28.0, y: TIER2_Y, z: 1.8, width: 23.0, height: 3.6, yaw: 0 },
+      { zoneId: 'altar_outpost_gate', x: 16.2, y: TIER2_Y, z: -2.5, width: 13.0, height: 3.6, yaw: Math.PI / 2 },
+      { zoneId: 'altar_outpost_gate', x: 0, y: TIER2_Y, z: -4.5, width: 15.2, height: 3.6, yaw: 0 },
+      { zoneId: 'sanctum_boss_gate', x: 0, y: TIER3_Y, z: -50.8, width: 21.0, height: 3.8, yaw: 0 },
+    ];
+    outpostVisualManager = createOutpostVisualManager(scene, stage1OutpostCfgs, stage1Barriers, {
+      enableShadows,
+    });
+    for (let i = 0; i < stage1OutpostCfgs.length; i++) {
+      const cfg = stage1OutpostCfgs[i];
+      registerObstacle(cfg.position.x, cfg.position.y, cfg.position.z, 1.05);
+    }
+  } else {
+    createOutpostObelisk('west_torii', '朱紅鳥居神社據點', WEST_OUTPOST_X, TIER2_Y, WEST_OUTPOST_Z);
+    createOutpostObelisk(
+      'east_observatory',
+      '白玉星象台據點',
+      EAST_OUTPOST_X,
+      TIER2_Y,
+      EAST_OUTPOST_Z
+    );
+  }
 
   function setOutpostCaptured(id: string, captured: boolean): void {
     for (let i = 0; i < outpostVisuals.length; i++) {
@@ -1440,9 +1559,19 @@ export function createWorld(
   }
 
   // =========================================================================
-  // 7. 第三層最高台 (Y = 9)：北側「奧林帕斯月蝕神殿本陣」(0, 9, -56), R = 25
+  // 7. 第三層最高台 (Y = 9)：第 1 關前置月蝕祭壇前哨 + 北側奧林帕斯月蝕神殿本陣
   // =========================================================================
-  buildPlatformWithCliff(TIER3_CENTER_X, TIER3_Y, TIER3_CENTER_Z, TIER3_RADIUS + 0.8, marbleFloorMat, 22);
+  if (isStage1) {
+    buildPlatformWithCliff(0, TIER3_Y, -41, 12.1, slateFloorMat, 20);
+  }
+  buildPlatformWithCliff(
+    TIER3_CENTER_X,
+    TIER3_Y,
+    activeTier3CenterZ,
+    activeTier3Radius + 0.8,
+    marbleFloorMat,
+    22
+  );
 
   // 神殿中央暗金與青藍雙環月蝕法陣（分別高出地面 +0.038 與 +0.054）
   const templeOuterRing = new THREE.Mesh(
@@ -1450,7 +1579,7 @@ export function createWorld(
     groundGoldTrimMat
   );
   templeOuterRing.rotation.x = -Math.PI / 2;
-  templeOuterRing.position.set(TIER3_CENTER_X, TIER3_Y + 0.038, TIER3_CENTER_Z);
+  templeOuterRing.position.set(TIER3_CENTER_X, TIER3_Y + 0.038, activeTier3CenterZ);
   addToScene(templeOuterRing);
 
   const templeInnerRune = new THREE.Mesh(
@@ -1458,13 +1587,13 @@ export function createWorld(
     runeDeckGlowMat
   );
   templeInnerRune.rotation.x = -Math.PI / 2;
-  templeInnerRune.position.set(TIER3_CENTER_X, TIER3_Y + 0.054, TIER3_CENTER_Z);
+  templeInnerRune.position.set(TIER3_CENTER_X, TIER3_Y + 0.054, activeTier3CenterZ);
   addToScene(templeInnerRune);
 
   // 後方半圓形希臘神殿柱廊（9 根高大凹槽白玉柱 + 弧形神殿橫樑頂冠）
-  const colonnadeRadius = 21.8;
+  const colonnadeRadius = isStage1 ? 19.6 : 21.8;
   const colonnadeCount = 9;
-  const colonnadeStartAng = -Math.PI * 0.94; // 偏北半圓弧 (sin < 0 -> Z < -56)
+  const colonnadeStartAng = -Math.PI * 0.94; // 偏北半圓弧 (sin < 0 -> Z < center)
   const colonnadeEndAng = -Math.PI * 0.06;
   const colonnadeScale = 1.55; // 柱高約 7.8 單位
 
@@ -1472,7 +1601,7 @@ export function createWorld(
     const t = i / (colonnadeCount - 1);
     const ang = THREE.MathUtils.lerp(colonnadeStartAng, colonnadeEndAng, t);
     const cx = TIER3_CENTER_X + Math.cos(ang) * colonnadeRadius;
-    const cz = TIER3_CENTER_Z + Math.sin(ang) * colonnadeRadius;
+    const cz = activeTier3CenterZ + Math.sin(ang) * colonnadeRadius;
     createGreekColumn(cx, TIER3_Y, cz, colonnadeScale);
   }
 
@@ -1500,7 +1629,7 @@ export function createWorld(
   entablatureArc.rotation.x = Math.PI / 2;
   entablatureArc.rotation.z = Math.PI * 1.04;
   entablatureArc.scale.set(1, 1, 0.78);
-  entablatureArc.position.set(TIER3_CENTER_X, architraveHeight, TIER3_CENTER_Z);
+  entablatureArc.position.set(TIER3_CENTER_X, architraveHeight, activeTier3CenterZ);
   entablatureArc.castShadow = true;
   addToScene(entablatureArc);
 
@@ -1513,17 +1642,18 @@ export function createWorld(
   entablatureTrim.rotation.x = Math.PI / 2;
   entablatureTrim.rotation.z = Math.PI * 1.04;
   entablatureTrim.scale.set(1, 1, 0.25);
-  entablatureTrim.position.set(TIER3_CENTER_X, architraveHeight + 0.58, TIER3_CENTER_Z);
+  entablatureTrim.position.set(TIER3_CENTER_X, architraveHeight + 0.58, activeTier3CenterZ);
   addToScene(entablatureTrim);
   void architraveGeo;
 
   // 神殿前側左右迎賓柱（使本陣入口視覺宏偉且不擋路）
-  createGreekColumn(-13.5, TIER3_Y, -34.5, 1.3);
-  createGreekColumn(13.5, TIER3_Y, -34.5, 1.3);
+  const gateColZ = isStage1 ? -50.8 : -34.5;
+  createGreekColumn(-12.5, TIER3_Y, gateColZ, 1.3);
+  createGreekColumn(12.5, TIER3_Y, gateColZ, 1.3);
 
   // 空中懸浮巨大暗金色神環（TorusGeometry + 內層符文衛星環，於 update 中緩慢旋轉）
   const sacredRingGroup = new THREE.Group();
-  sacredRingGroup.position.set(TIER3_CENTER_X, TIER3_Y + 13.5, TIER3_CENTER_Z - 7);
+  sacredRingGroup.position.set(TIER3_CENTER_X, TIER3_Y + 13.5, activeTier3CenterZ - 7);
   sacredRingGroup.rotation.x = 0.28;
 
   const giantGoldRing = new THREE.Mesh(
@@ -1683,12 +1813,19 @@ export function createWorld(
   );
 
   // 4 座戰場「可破壞黑蝕水晶柱」（配置於中層廣場側翼、兩側據點旁與高台入口側邊，保持中央動線開闊）
-  const crystalPillarPlacements: ReadonlyArray<{ x: number; y: number; z: number }> = [
-    { x: -7.4, y: TIER2_Y, z: 21.5 },
-    { x: -22.8, y: TIER2_Y, z: 17.5 },
-    { x: 22.8, y: TIER2_Y, z: 6.5 },
-    { x: 11.5, y: TIER3_Y, z: -43.5 },
-  ];
+  const crystalPillarPlacements: ReadonlyArray<{ x: number; y: number; z: number }> = isStage1
+    ? [
+        { x: -10.4, y: TIER2_Y, z: 24.5 },
+        { x: -22.8, y: TIER2_Y, z: 17.5 },
+        { x: 25.5, y: TIER2_Y, z: 16.8 },
+        { x: 11.5, y: TIER3_Y, z: -57.5 },
+      ]
+    : [
+        { x: -7.4, y: TIER2_Y, z: 21.5 },
+        { x: -22.8, y: TIER2_Y, z: 17.5 },
+        { x: 22.8, y: TIER2_Y, z: 6.5 },
+        { x: 11.5, y: TIER3_Y, z: -43.5 },
+      ];
 
   for (let i = 0; i < crystalPillarPlacements.length; i++) {
     const pos = crystalPillarPlacements[i];
@@ -1812,14 +1949,20 @@ export function createWorld(
     y: number;
     z: number;
     yaw: number;
-  }> = [
-    // 1. 中層中央十字廣場北翼低矮殘牆（擋住橋口與神橋高台遠程火力）
-    { kind: 'wall', x: 5.4, y: TIER2_Y, z: 3.8, yaw: 0.18 },
-    // 2. 中層西側石橋掩體殘牆（面向西側朱紅鳥居遠程怪掩護）
-    { kind: 'wall', x: -12.6, y: TIER2_Y, z: 13.8, yaw: 1.42 },
-    // 3. 第三層奧林帕斯神殿前庭斷裂石柱（不遮視角且可擋彈幕）
-    { kind: 'pillar', x: -9.8, y: TIER3_Y, z: -43.5, yaw: -0.25 },
-  ];
+  }> = isStage1
+    ? [
+        { kind: 'wall', x: 8.6, y: TIER2_Y, z: 8.2, yaw: 0.22 },
+        { kind: 'wall', x: -12.6, y: TIER2_Y, z: 13.8, yaw: 1.42 },
+        { kind: 'pillar', x: -10.5, y: TIER3_Y, z: -57.5, yaw: -0.25 },
+      ]
+    : [
+        // 1. 中層中央十字廣場北翼低矮殘牆（擋住橋口與神橋高台遠程火力）
+        { kind: 'wall', x: 5.4, y: TIER2_Y, z: 3.8, yaw: 0.18 },
+        // 2. 中層西側石橋掩體殘牆（面向西側朱紅鳥居遠程怪掩護）
+        { kind: 'wall', x: -12.6, y: TIER2_Y, z: 13.8, yaw: 1.42 },
+        // 3. 第三層奧林帕斯神殿前庭斷裂石柱（不遮視角且可擋彈幕）
+        { kind: 'pillar', x: -9.8, y: TIER3_Y, z: -43.5, yaw: -0.25 },
+      ];
 
   const coverWallPlinthGeo = trackGeo(new THREE.BoxGeometry(3.05, 0.28, 0.92));
   const coverWallBodyGeo = trackGeo(new THREE.BoxGeometry(2.74, 1.06, 0.68));
@@ -2013,10 +2156,15 @@ export function createWorld(
   }
 
   // 2 座「地面月光共鳴陣」（位於中層南側廣場迎賓點 & 第三層神殿入口開闊區，半徑 4.5）
-  const resonancePlacements: ReadonlyArray<{ x: number; y: number; z: number }> = [
-    { x: 0, y: TIER2_Y, z: 27.5 },
-    { x: 0, y: TIER3_Y, z: -42.0 },
-  ];
+  const resonancePlacements: ReadonlyArray<{ x: number; y: number; z: number }> = isStage1
+    ? [
+        { x: 0, y: TIER2_Y, z: 30.2 },
+        { x: 0, y: TIER3_Y, z: -57.5 },
+      ]
+    : [
+        { x: 0, y: TIER2_Y, z: 27.5 },
+        { x: 0, y: TIER3_Y, z: -42.0 },
+      ];
 
   const resOuterRingGeo = trackGeo(new THREE.RingGeometry(3.88, 4.5, 48));
   const resInnerRingGeo = trackGeo(new THREE.RingGeometry(2.1, 2.52, 6));
@@ -2136,11 +2284,17 @@ export function createWorld(
     z: number;
     radius: number;
     phaseOffset: number;
-  }> = [
-    { x: 0, y: TIER1_Y, z: 54.8, radius: 2.65, phaseOffset: 0.2 },
-    { x: 0, y: TIER2_Y, z: 12.0, radius: 2.75, phaseOffset: 1.6 },
-    { x: 0, y: TIER2_Y, z: -2.4, radius: 2.65, phaseOffset: 3.1 },
-  ];
+  }> = isStage1
+    ? [
+        { x: 0, y: TIER1_Y, z: 54.8, radius: 2.65, phaseOffset: 0.2 },
+        { x: 20.5, y: TIER2_Y, z: -4.5, radius: 2.65, phaseOffset: 1.6 },
+        { x: -20.5, y: TIER2_Y, z: 12.0, radius: 2.65, phaseOffset: 3.1 },
+      ]
+    : [
+        { x: 0, y: TIER1_Y, z: 54.8, radius: 2.65, phaseOffset: 0.2 },
+        { x: 0, y: TIER2_Y, z: 12.0, radius: 2.75, phaseOffset: 1.6 },
+        { x: 0, y: TIER2_Y, z: -2.4, radius: 2.65, phaseOffset: 3.1 },
+      ];
 
   const trapRimGeo = trackGeo(new THREE.RingGeometry(0.88, 1.24, 24));
   const trapGrateGeo = trackGeo(new THREE.CircleGeometry(0.88, 24));
@@ -2576,12 +2730,13 @@ export function createWorld(
     astrolabeRingB.rotation.x += dt * 0.28;
     astrolabeRingB.rotation.y -= dt * 0.48;
 
-    // 據點方尖碑頂部晶體懸浮旋轉
+    // 據點方尖碑頂部晶體懸浮旋轉（含第 1 關 3 據點視覺管理器）
     for (let i = 0; i < outpostVisuals.length; i++) {
       const ov = outpostVisuals[i];
       ov.floatingCrown.rotation.y = elapsed * 1.4 + i;
       ov.floatingCrown.position.y = 5.35 + Math.sin(elapsed * 2.4 + i * 1.5) * 0.16;
     }
+    outpostVisualManager?.update(dt, elapsed);
 
     // 第一層水鏡與能量欄杆微光脈動
     waterNormalTex.offset.x = (elapsed * 0.018) % 1;
@@ -2610,8 +2765,8 @@ export function createWorld(
     let bestX = position.x;
     let bestZ = position.z;
 
-    for (let i = 0; i < WALKABLE_REGIONS.length; i++) {
-      const reg = WALKABLE_REGIONS[i];
+    for (let i = 0; i < activeWalkableRegions.length; i++) {
+      const reg = activeWalkableRegions[i];
       if (reg.kind === 'circle') {
         const effR = Math.max(0.5, reg.r - radius);
         const dx = position.x - reg.cx;
@@ -2658,6 +2813,9 @@ export function createWorld(
       position.x = bestX;
       position.z = bestZ;
     }
+
+    // 1.5 尚未解鎖的戰線能量屏障碰撞阻擋
+    outpostVisualManager?.resolveBarrierCollisions(position, radius);
 
     // 2. 障礙物圓柱與殘牆碰撞推擠（石柱、殘牆、鳥居柱腳、據點方尖碑、火盆）
     for (let i = 0; i < internalObstacles.length; i++) {
@@ -3253,6 +3411,9 @@ export function createWorld(
     resonanceCircles.length = 0;
     fireTraps.length = 0;
 
+    outpostVisualManager?.dispose();
+    outpostVisualManager = null;
+
     for (let i = 0; i < sceneObjects.length; i++) {
       scene.remove(sceneObjects[i]);
     }
@@ -3281,14 +3442,27 @@ export function createWorld(
     moonLight.dispose();
   }
 
+  function syncOutpostVisuals(
+    outposts: readonly OutpostRuntimeState[],
+    isZoneUnlocked: (zoneId: string) => boolean
+  ): void {
+    outpostVisualManager?.syncState(outposts, isZoneUnlocked);
+  }
+
   return {
     moonLight,
     update,
     updateCombatInteractions,
     getGroundHeight,
     resolveCollisions,
+    isWalkablePoint: (x: number, z: number, margin = 0) =>
+      isPointInWalkableRegions(activeWalkableRegions, x, z, margin),
     getObstacles: () => publicObstacles,
-    getOutposts: () => outpostVisuals.map((ov) => ov.data),
+    getOutposts: () =>
+      outpostVisualManager
+        ? outpostVisualManager.getOutposts()
+        : outpostVisuals.map((ov) => ov.data),
+    syncOutpostVisuals,
     setOutpostCaptured,
     dispose,
   };

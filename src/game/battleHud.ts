@@ -4,10 +4,10 @@ import { MAP_CONFIGS, type MapId } from './maps';
 
 const MINIMAP_SIZE = 78;
 const MINIMAP_HALF = MINIMAP_SIZE * 0.5;
-const MINIMAP_SCALE = 34 / 88; // 覆蓋 Z ∈ [-81, +88] 三層神域戰場
+const MINIMAP_SCALE = 34 / 94; // 覆蓋 Z ∈ [-94, +90] 全戰場（含第 1 關北移神殿與 3 座階梯據點）
 
 const toMapX = (wx: number): number => MINIMAP_HALF + wx * MINIMAP_SCALE;
-const toMapY = (wz: number): number => MINIMAP_HALF + (wz - 4) * MINIMAP_SCALE;
+const toMapY = (wz: number): number => MINIMAP_HALF + wz * MINIMAP_SCALE;
 
 export function formatBossRushWaveLabel(spec: BossRushWaveSpec | null): string {
   if (!spec) return 'WAVE 1/3';
@@ -40,6 +40,9 @@ export interface StageStatusHudState {
   mapId: MapId;
   capturedOutposts: number;
   totalOutposts: number;
+  targetOutpostName?: string;
+  targetOutpostProgress?: number;
+  targetOutpostInside?: boolean;
 }
 
 export interface BossRushHudState {
@@ -75,12 +78,15 @@ export interface BattleHudFrameState {
   statusBars: StatusBarsHudState;
   ultimateCooldownTimer: number;
   ultimateMaxCooldown: number;
+  ultimateActive?: boolean;
   combo: ComboHudState;
 }
 
 export interface MinimapOutpostRef {
   readonly position: { readonly x: number; readonly z: number };
   readonly captured: boolean;
+  readonly progress?: number;
+  readonly playerInside?: boolean;
 }
 
 export interface MinimapEnemyRef {
@@ -123,10 +129,10 @@ export interface BattleHudManager {
   updateStageStatus: (state: StageStatusHudState) => void;
   updateBossRushHud: (state: BossRushHudState) => void;
   syncStatusBars: (state: StatusBarsHudState) => void;
-  syncUltimate: (cooldownTimer: number, maxCooldown: number) => void;
+  syncUltimate: (cooldownTimer: number, maxCooldown: number, isUltActive?: boolean) => void;
   syncCombo: (state: ComboHudState) => void;
   syncLockOn: (locked: boolean) => void;
-  setWeaponTheme: (themeColorHex: number, label?: string) => void;
+  setWeaponTheme: (themeColorHex: number, label?: string, initialHeavyHint?: string) => void;
   setTrialHudVisible: (visible: boolean) => void;
   setMinimapVisible: (visible: boolean) => void;
   redrawMinimapTerrain: (mapId: MapId) => void;
@@ -135,6 +141,7 @@ export interface BattleHudManager {
   hideFloatingMessage: () => void;
   flashDamageVignette: () => void;
   setBulletTimeActive: (active: boolean) => void;
+  setEclipseActive: (active: boolean) => void;
   resetForCombat: (mapId: MapId, isBossRush: boolean) => void;
   clearForOverlay: () => void;
   resetForCampfire: () => void;
@@ -152,6 +159,10 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
   const sessionShardCountEl = document.getElementById('session-shard-count') as HTMLElement;
   const stageStatusHudEl = document.getElementById('stage-status-hud') as HTMLElement;
   const stageStatusTextEl = document.getElementById('stage-status-text') as HTMLElement;
+  const stageOutpostRowEl = document.getElementById('stage-outpost-row') as HTMLElement | null;
+  const stageOutpostNameEl = document.getElementById('stage-outpost-name') as HTMLElement | null;
+  const stageOutpostFillEl = document.getElementById('stage-outpost-fill') as HTMLElement | null;
+  const stageOutpostPctEl = document.getElementById('stage-outpost-pct') as HTMLElement | null;
   const bossRushWaveTextEl = document.getElementById('boss-rush-wave-text') as HTMLElement;
   const bossRushTimerTextEl = document.getElementById('boss-rush-timer-text') as HTMLElement;
   const btnPotion = document.getElementById('btn-potion') as HTMLElement;
@@ -169,6 +180,7 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
   const skillCooldownMask = document.getElementById('skill-cooldown-mask') as HTMLElement | null;
   const damageVignette = document.getElementById('damage-vignette') as HTMLElement;
   const bulletTimeVignette = document.getElementById('bullet-time-vignette') as HTMLElement;
+  const eclipseUltVignette = document.getElementById('eclipse-ult-vignette') as HTMLElement | null;
   const bossHudEl = document.getElementById('boss-hud') as HTMLElement;
   const bossHudName = document.getElementById('boss-hud-name') as HTMLElement;
   const bossHpFill = document.getElementById('boss-hp-fill') as HTMLElement;
@@ -221,6 +233,10 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
   let lastComboLabel = '';
   let lastStageVisible = false;
   let lastStageStatusText = '';
+  let lastTargetRowVisible = false;
+  let lastTargetOutpostName = '';
+  let lastTargetOutpostPctStr = '';
+  let lastTargetOutpostInside = false;
   let lastBossRushWaveLabel = '';
   let lastBossRushTimerLabel = '';
   let lastStaminaPctStr = '';
@@ -228,12 +244,13 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
   let lastResonanceUi = false;
   let lastSkyBuffUi = false;
   let lastBulletTimeUi = false;
+  let lastEclipseUi = false;
   let lastDodgeScaleStr = '';
   let lastPotionScaleStr = '';
   let lastPotionCooling = false;
   let lastSkillReady = true;
   let lastSkillScaleStr = '';
-  let lastHeavyHintTag = 'C1~C4';
+  let lastHeavyHintTag = '';
   let lastHeavyHintPrimed = false;
 
   let lastPlayerHpPctStr = '';
@@ -244,6 +261,7 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
   let lastPotionEmpty = false;
 
   let lastUltReady: boolean | null = null;
+  let lastUltActive: boolean | null = null;
   let lastUltBtnText = '';
   let lastUltBarText = '';
   let lastUltMaskScale = '';
@@ -315,6 +333,18 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
       drawRectArea(-4.5, 4.5, -10.0, -2.8); // 北側斷橋起跳台
       drawRectArea(-5.2, 5.2, -26.5, -19.5); // 終焉聖壇落地石板
       drawCircleArea(0, -47.0, 25.0); // 第三座浮空島：月蝕終焉聖壇
+    } else if (mapId === 'moonlight_ruins') {
+      drawCircleArea(0, 70, 20); // 第一層水鏡前庭
+      drawRectArea(-7, 7, 32, 54); // 第一段斜坡
+      drawRectArea(-16, 16, -6, 33); // 第二層擴展中央廣場（前哨哨站）
+      drawRectArea(-24, -14, 4, 20); // 西側石橋
+      drawCircleArea(-30, 12, 17); // 西側神社側翼
+      drawRectArea(14, 35, 4, 20); // 東側加寬石橋
+      drawCircleArea(35, 12, 19.5); // 東翼中繼補給陣地
+      drawRectArea(-6.5, 38, -11, 2); // 東北星象捷徑石橋
+      drawRectArea(-7, 7, -33, -4.5); // 第二段發光神橋
+      drawCircleArea(0, -41, 11.5); // 第三層月蝕祭壇前哨
+      drawCircleArea(0, -71, 22.5); // 第三層月神殿本陣
     } else {
       drawCircleArea(0, 70, 18); // 第一層水鏡前庭
       drawRectArea(-7, 7, 32, 52); // 第一段斜坡
@@ -379,21 +409,26 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
       }
     }
 
-    // 繪製第二層雙據點狀態（未佔領紅點 / 已佔領藍點）
+    // 繪製據點狀態（未佔領紅點 / 壓制中琥珀金 / 已佔領青藍）
     const outposts = state.outposts;
     const pulse = 0.5 + 0.5 * Math.sin(state.elapsed * 5.0);
     for (let i = 0; i < outposts.length; i++) {
       const op = outposts[i];
       const ox = toMapX(op.position.x);
       const oy = toMapY(op.position.z);
+      const isAdvancing = !op.captured && (Boolean(op.playerInside) || (op.progress ?? 0) > 0);
       ctx.beginPath();
       ctx.arc(ox, oy, op.captured ? 5.2 : 5.5 + pulse * 1.8, 0, Math.PI * 2);
-      ctx.fillStyle = op.captured ? 'rgba(56, 189, 248, 0.28)' : 'rgba(239, 68, 68, 0.28)';
+      ctx.fillStyle = op.captured
+        ? 'rgba(56, 189, 248, 0.28)'
+        : isAdvancing
+          ? 'rgba(250, 204, 21, 0.34)'
+          : 'rgba(239, 68, 68, 0.28)';
       ctx.fill();
 
       ctx.beginPath();
       ctx.arc(ox, oy, 3.2, 0, Math.PI * 2);
-      ctx.fillStyle = op.captured ? '#38bdf8' : '#ef4444';
+      ctx.fillStyle = op.captured ? '#38bdf8' : isAdvancing ? '#facc15' : '#ef4444';
       ctx.fill();
       ctx.lineWidth = 0.9;
       ctx.strokeStyle = '#ffffff';
@@ -537,17 +572,51 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
     if (!state.visible) return;
 
     const mapName = MAP_CONFIGS[state.mapId].name;
+    const allCaptured = state.totalOutposts > 0 && state.capturedOutposts >= state.totalOutposts;
     const altarText =
       state.mapId === 'abyssal_throne'
         ? `${mapName} · 飛越或點亮光之橋前往北側月蝕終焉聖壇`
-        : `${mapName} · 前往第三層神殿喚醒首領`;
-    const nextText =
-      state.totalOutposts > 0 && state.capturedOutposts >= state.totalOutposts
-        ? altarText
-        : `${mapName} · 據點 ${state.capturedOutposts}/${state.totalOutposts}`;
+        : `${mapName} · 據點全數壓制 · 前往第三層神殿喚醒首領`;
+    const nextText = allCaptured
+      ? altarText
+      : `${mapName} · 據點 ${state.capturedOutposts}/${state.totalOutposts}`;
     if (nextText !== lastStageStatusText) {
       lastStageStatusText = nextText;
       stageStatusTextEl.textContent = nextText;
+    }
+
+    const showTargetRow = !allCaptured && Boolean(state.targetOutpostName);
+    if (showTargetRow !== lastTargetRowVisible) {
+      lastTargetRowVisible = showTargetRow;
+      stageOutpostRowEl?.classList.toggle('visible', showTargetRow);
+    }
+    if (!showTargetRow) return;
+
+    const inside = Boolean(state.targetOutpostInside);
+    const labelPrefix = inside ? '壓制中：' : '目標：';
+    const targetNameText = `${labelPrefix}${state.targetOutpostName ?? ''}`;
+    if (targetNameText !== lastTargetOutpostName) {
+      lastTargetOutpostName = targetNameText;
+      if (stageOutpostNameEl) {
+        stageOutpostNameEl.textContent = targetNameText;
+      }
+    }
+    if (inside !== lastTargetOutpostInside) {
+      lastTargetOutpostInside = inside;
+      stageOutpostNameEl?.classList.toggle('capturing', inside);
+      stageOutpostFillEl?.classList.toggle('capturing', inside);
+    }
+
+    const pct = Math.max(0, Math.min(100, state.targetOutpostProgress ?? 0));
+    const pctRounded = `${Math.round(pct)}%`;
+    if (pctRounded !== lastTargetOutpostPctStr) {
+      lastTargetOutpostPctStr = pctRounded;
+      if (stageOutpostFillEl) {
+        stageOutpostFillEl.style.width = `${pct.toFixed(1)}%`;
+      }
+      if (stageOutpostPctEl) {
+        stageOutpostPctEl.textContent = pctRounded;
+      }
     }
   }
 
@@ -605,11 +674,11 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
     }
   }
 
-  function syncUltimate(cooldownTimer: number, maxCooldown: number): void {
+  function syncUltimate(cooldownTimer: number, maxCooldown: number, isUltActive = false): void {
     const safeMax = Math.max(0.001, maxCooldown);
     const cd = Math.max(0, cooldownTimer);
-    const ready = cd <= 0.001;
-    const chargePct = ready ? 100 : Math.max(0, Math.min(100, (1 - cd / safeMax) * 100));
+    const ready = !isUltActive && cd <= 0.001;
+    const chargePct = isUltActive ? 100 : ready ? 100 : Math.max(0, Math.min(100, (1 - cd / safeMax) * 100));
 
     if (ready !== lastUltReady) {
       lastUltReady = ready;
@@ -618,13 +687,20 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
       playerUltText.classList.toggle('ready', ready);
     }
 
-    const btnText = ready ? '無雙' : `${Math.ceil(cd)}s`;
+    if (isUltActive !== lastUltActive) {
+      lastUltActive = isUltActive;
+      btnUltimate.classList.toggle('ult-active', isUltActive);
+      playerUltFill.classList.toggle('active', isUltActive);
+      playerUltText.classList.toggle('active', isUltActive);
+    }
+
+    const btnText = isUltActive ? '覺醒' : ready ? '無雙' : `${Math.ceil(cd)}s`;
     if (btnText !== lastUltBtnText) {
       lastUltBtnText = btnText;
       ultimateLabelEl.textContent = btnText;
     }
 
-    const maskScale = Math.min(1, cd / safeMax).toFixed(3);
+    const maskScale = isUltActive ? '0.000' : Math.min(1, cd / safeMax).toFixed(3);
     if (maskScale !== lastUltMaskScale) {
       lastUltMaskScale = maskScale;
       ultimateCooldownMask.style.transform = `scaleY(${maskScale})`;
@@ -636,7 +712,7 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
       playerUltFill.style.width = fillWidth;
     }
 
-    const barText = ready ? 'MAX' : `${Math.ceil(cd)}s`;
+    const barText = isUltActive ? '覺醒中' : ready ? 'MAX' : `${Math.ceil(cd)}s`;
     if (barText !== lastUltBarText) {
       lastUltBarText = barText;
       playerUltText.textContent = barText;
@@ -779,13 +855,24 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
     lockLabel.textContent = locked ? '鎖定中' : '鎖定';
   }
 
-  function setWeaponTheme(themeColorHex: number, label = '重擊'): void {
+  function setWeaponTheme(themeColorHex: number, label = '重擊', initialHeavyHint?: string): void {
     const hex = `#${themeColorHex.toString(16).padStart(6, '0')}`;
     switchWeaponLabel.textContent = label;
     btnSwitchWeapon.style.setProperty('--skill-color', hex);
     lastSkillReady = true;
     btnSwitchWeapon.classList.add('skill-ready');
     musouComboBadge.style.borderColor = hex;
+
+    lastHeavyHintPrimed = false;
+    btnSwitchWeapon.classList.remove('combo-primed');
+    if (initialHeavyHint !== undefined) {
+      lastHeavyHintTag = initialHeavyHint;
+      if (heavyComboHintEl) {
+        heavyComboHintEl.textContent = initialHeavyHint;
+      }
+    } else {
+      lastHeavyHintTag = '';
+    }
   }
 
   function setTrialHudVisible(visible: boolean): void {
@@ -813,6 +900,12 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
     bulletTimeVignette.classList.toggle('active', active);
   }
 
+  function setEclipseActive(active: boolean): void {
+    if (active === lastEclipseUi) return;
+    lastEclipseUi = active;
+    eclipseUltVignette?.classList.toggle('active', active);
+  }
+
   function updateHud(state: BattleHudFrameState): void {
     if (state.isPlaying && state.isBossRush && state.bossRush) {
       updateBossRushHud(state.bossRush);
@@ -821,7 +914,8 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
     updateStageStatus(state.stageStatus);
     updatePlayerStats(state.player);
     syncStatusBars(state.statusBars);
-    syncUltimate(state.ultimateCooldownTimer, state.ultimateMaxCooldown);
+    syncUltimate(state.ultimateCooldownTimer, state.ultimateMaxCooldown, Boolean(state.ultimateActive));
+    setEclipseActive(Boolean(state.ultimateActive));
     syncCombo(state.combo);
   }
 
@@ -833,6 +927,15 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
     setMinimapVisible(true);
 
     lastStageStatusText = '';
+    lastTargetRowVisible = false;
+    lastTargetOutpostName = '';
+    lastTargetOutpostPctStr = '';
+    lastTargetOutpostInside = false;
+    stageOutpostRowEl?.classList.remove('visible');
+    stageOutpostNameEl?.classList.remove('capturing');
+    stageOutpostFillEl?.classList.remove('capturing');
+    if (stageOutpostFillEl) stageOutpostFillEl.style.width = '0%';
+    if (stageOutpostPctEl) stageOutpostPctEl.textContent = '0%';
     lastBossRushWaveLabel = '';
     lastBossRushTimerLabel = '';
     lastComboLabel = '';
@@ -845,7 +948,7 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
     lastPotionCooling = false;
     lastSkillScaleStr = '0.000';
     lastSkillReady = true;
-    lastHeavyHintTag = 'C1~C4';
+    lastHeavyHintTag = '';
     lastHeavyHintPrimed = false;
     lastLockedUi = null;
 
@@ -866,11 +969,16 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
     btnSwitchWeapon.classList.add('skill-ready');
     btnSwitchWeapon.classList.remove('combo-primed');
     if (heavyComboHintEl) {
-      heavyComboHintEl.textContent = 'C1~C4';
+      heavyComboHintEl.textContent = 'C1';
     }
 
     hideFloatingMessage();
     setBulletTimeActive(false);
+    setEclipseActive(false);
+    lastUltActive = false;
+    btnUltimate.classList.remove('ult-active');
+    playerUltFill.classList.remove('active');
+    playerUltText.classList.remove('active');
     syncLockOn(false);
     syncCombo({ visible: false, count: 0 });
   }
@@ -878,11 +986,11 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
   function clearForOverlay(): void {
     syncLockOn(false);
     lastComboLabel = '';
-    lastHeavyHintTag = 'C1~C4';
+    lastHeavyHintTag = '';
     lastHeavyHintPrimed = false;
     btnSwitchWeapon.classList.remove('combo-primed');
     if (heavyComboHintEl) {
-      heavyComboHintEl.textContent = 'C1~C4';
+      heavyComboHintEl.textContent = 'C1';
     }
     musouComboBadge.classList.remove('visible');
     musouComboBadge.textContent = '';
@@ -895,6 +1003,11 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
     lastInvulnUi = false;
 
     setBulletTimeActive(false);
+    setEclipseActive(false);
+    lastUltActive = false;
+    btnUltimate.classList.remove('ult-active');
+    playerUltFill.classList.remove('active');
+    playerUltText.classList.remove('active');
     hideFloatingMessage();
     setMinimapVisible(false);
     updateStageStatus({
@@ -919,6 +1032,10 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
   function resetForCampfire(): void {
     clearForOverlay();
     lastStageStatusText = '';
+    lastTargetRowVisible = false;
+    lastTargetOutpostName = '';
+    lastTargetOutpostPctStr = '';
+    lastTargetOutpostInside = false;
     lastBossRushWaveLabel = '';
     lastBossRushTimerLabel = '';
     setTrialHudVisible(false);
@@ -963,6 +1080,7 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
     hideFloatingMessage,
     flashDamageVignette,
     setBulletTimeActive,
+    setEclipseActive,
     resetForCombat,
     clearForOverlay,
     resetForCampfire,

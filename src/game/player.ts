@@ -180,8 +180,20 @@ export interface PlayerController {
   getPotionCooldownRatio: () => number;
   /** 無雙連段系統無技能冷卻，固定回傳 0（保留舊 HUD 介面相容性） */
   getSkillCooldownRatio: () => number;
+  /** 取得「月蝕降臨」無雙覺醒進行狀態（零分配重用物件） */
+  getEclipseState: () => Readonly<PlayerEclipseState>;
+  /** 讀取並清零本幀無雙大招節奏重擊震動強度 */
+  consumeUltBeatShake: () => number;
   /** 釋放幾何體與材質資源 */
   dispose: () => void;
+}
+
+export interface PlayerEclipseState {
+  active: boolean;
+  weapon: WeaponId;
+  progress: number;
+  remaining: number;
+  duration: number;
 }
 
 type HeavyKind =
@@ -191,7 +203,9 @@ type HeavyKind =
   | 'gs_c4'
   | 'gs_c5'
   | 'tb_c1'
+  | 'tb_c1_finisher'
   | 'tb_c2'
+  | 'tb_c2_finisher'
   | 'tb_c3'
   | 'tb_c4'
   | 'tb_c5'
@@ -212,10 +226,48 @@ type HeavyKind =
   | 'sb_c4'
   | 'sb_c5'
   | 'kt_c1'
+  | 'kt_c1_flash'
   | 'kt_c2'
   | 'kt_c3'
   | 'kt_c4'
   | 'kt_c5';
+
+function getWeaponLightMaxSteps(weapon: WeaponId): number {
+  return weapon === 'twinblades' || weapon === 'katana' ? 3 : 4;
+}
+
+function getDefaultHeavyKindForWeapon(weapon: WeaponId): HeavyKind {
+  switch (weapon) {
+    case 'twinblades':
+      return 'tb_c1';
+    case 'katana':
+      return 'kt_c1';
+    case 'blood_scythe':
+      return 'bs_c1';
+    case 'moon_staff':
+      return 'ms_c1';
+    case 'starlight_bow':
+      return 'sb_c1';
+    default:
+      return 'gs_c1';
+  }
+}
+
+function isChainableHeavy(hk: HeavyKind, chainStep: number): boolean {
+  return (
+    (hk === 'gs_c1' && chainStep < 2) ||
+    (hk.startsWith('gs_') && hk !== 'gs_c1' && chainStep < (hk === 'gs_c5' ? 4 : 3)) ||
+    hk === 'tb_c1' ||
+    hk === 'tb_c2' ||
+    hk === 'tb_c3' ||
+    hk === 'kt_c1' ||
+    hk === 'kt_c4' ||
+    hk === 'bs_c1' ||
+    hk === 'ms_c1' ||
+    hk === 'sb_c1' ||
+    hk === 'sb_c2'
+  );
+}
 
 // 模組層級重用向量（確保遊戲迴圈零 GC）
 const _vec3A = new THREE.Vector3();
@@ -520,12 +572,25 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     potionCooldown: 0,
     potionMaxCooldown: 5.0,
 
-    // 無雙大招持續型動作狀態（雙刀連影斬 / 血月圓舞 / 太刀居合連續閃斬）
+    // 無雙大招「月蝕降臨」持續型動作狀態（六把武器專屬覺醒節奏）
+    ultEclipseTimer: 0,
+    ultEclipseDuration: 0,
+    ultEclipseWeapon: 'greatsword' as WeaponId,
+    ultBeatShake: 0,
     ultTwinTimer: 0,
     ultTwinSlashCount: 0,
+    ultTwinFinaleDone: false,
+    ultGreatswordTimer: 0,
+    ultGreatswordStep: 0,
     ultScytheTimer: 0,
-    ultScytheSecondDone: false,
+    ultScytheStep: 0,
     ultScytheHealTotal: 0,
+    ultStaffTimer: 0,
+    ultStaffStep: 0,
+    ultStaffCenterX: 0,
+    ultStaffCenterZ: 0,
+    ultBowTimer: 0,
+    ultBowStep: 0,
     ultKatanaTimer: 0,
     ultKatanaFlashCount: 0,
     ultKatanaOriginX: 0,
@@ -1225,39 +1290,43 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     alignAttackFacing(false);
 
     if (currentWeapon === 'greatsword') {
-      state.currentRadius = 0.58;
+      state.currentRadius = 0.6;
       state.currentIsRadial = false;
       if (step === 1) {
-        setActiveComboLabel('L1 · 符文橫掃');
-        state.attackDuration = 0.42;
-        state.currentDamage = 34;
-        state.currentReach = 2.65;
-        state.currentKnockbackScale = 1.0;
-        state.pendingLungeSpeed = 6.2;
+        setActiveComboLabel('L1 · 符文重橫掃');
+        state.attackDuration = 0.45;
+        state.currentDamage = 36;
+        state.currentReach = 2.7;
+        state.currentPoiseDamage = 26;
+        state.currentKnockbackScale = 1.05;
+        state.pendingLungeSpeed = 5.8;
         slashPivot.rotation.set(0, 0, 0);
       } else if (step === 2) {
-        setActiveComboLabel('L2 · 反手斜撩');
-        state.attackDuration = 0.39;
-        state.currentDamage = 38;
-        state.currentReach = 2.7;
-        state.currentKnockbackScale = 1.05;
-        state.pendingLungeSpeed = 7.4;
+        setActiveComboLabel('L2 · 反手重斜撩');
+        state.attackDuration = 0.42;
+        state.currentDamage = 40;
+        state.currentReach = 2.75;
+        state.currentPoiseDamage = 28;
+        state.currentKnockbackScale = 1.1;
+        state.pendingLungeSpeed = 7.2;
         slashPivot.rotation.set(0.14, 0, -0.44);
       } else if (step === 3) {
-        setActiveComboLabel('L3 · 旋身重斬');
-        state.attackDuration = 0.44;
-        state.currentDamage = 45;
-        state.currentReach = 2.85;
-        state.currentKnockbackScale = 1.15;
-        state.pendingLungeSpeed = 8.8;
+        setActiveComboLabel('L3 · 沉重旋身斬');
+        state.attackDuration = 0.47;
+        state.currentDamage = 48;
+        state.currentReach = 2.9;
+        state.currentPoiseDamage = 34;
+        state.currentKnockbackScale = 1.2;
+        state.pendingLungeSpeed = 8.6;
         slashPivot.rotation.set(0, 0, 0.14);
       } else {
         setActiveComboLabel('L4 · 跳躍碎地劈');
-        state.attackDuration = 0.52;
-        state.currentDamage = 55;
-        state.currentReach = 3.0;
-        state.currentKnockbackScale = 1.35;
-        state.pendingLungeSpeed = 11.6;
+        state.attackDuration = 0.54;
+        state.currentDamage = 58;
+        state.currentReach = 3.05;
+        state.currentPoiseDamage = 42;
+        state.currentKnockbackScale = 1.4;
+        state.pendingLungeSpeed = 11.4;
         slashPivot.rotation.set(0, 0, Math.PI * 0.5);
         if (state.grounded) {
           state.grounded = false;
@@ -1270,54 +1339,46 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
 
     if (currentWeapon === 'twinblades') {
-      state.currentRadius = 0.44;
+      state.currentRadius = 0.46;
       if (step === 1) {
-        setActiveComboLabel('L1 · 月影右斬');
-        state.attackDuration = 0.26;
-        state.currentDamage = 18;
-        state.currentReach = 1.9;
-        state.currentIsRadial = false;
-        state.currentKnockbackScale = 0.85;
-        state.pendingLungeSpeed = 6.4;
-        slashPivot.rotation.set(0.16, 0, 0.48);
-      } else if (step === 2) {
-        setActiveComboLabel('L2 · 左刃回撩');
-        state.attackDuration = 0.25;
-        state.currentDamage = 20;
+        setActiveComboLabel('L1 · 月影閃斬');
+        state.attackDuration = 0.22;
+        state.currentDamage = 19;
         state.currentReach = 1.95;
         state.currentIsRadial = false;
         state.currentKnockbackScale = 0.85;
-        state.pendingLungeSpeed = 7.4;
-        slashPivot.rotation.set(0.14, 0, -0.46);
-      } else if (step === 3) {
-        setActiveComboLabel('L3 · 十字雙閃');
-        state.attackDuration = 0.28;
-        state.currentDamage = 24;
+        state.pendingLungeSpeed = 7.0;
+        slashPivot.rotation.set(0.16, 0, 0.48);
+      } else if (step === 2) {
+        setActiveComboLabel('L2 · 雙星迴旋');
+        state.attackDuration = 0.21;
+        state.currentDamage = 22;
         state.currentReach = 2.05;
         state.currentIsRadial = false;
-        state.currentKnockbackScale = 0.9;
-        state.pendingLungeSpeed = 8.8;
-        slashPivot.rotation.set(0.14, 0, 0.52);
-        slashPivot2.rotation.set(0.14, 0, -0.52);
+        state.currentKnockbackScale = 0.88;
+        state.pendingLungeSpeed = 8.2;
+        slashPivot.rotation.set(0.14, 0, -0.46);
       } else {
-        setActiveComboLabel('L4 · 疾風旋斬');
-        state.attackDuration = 0.32;
-        state.currentDamage = 28;
-        state.currentReach = 2.2;
+        setActiveComboLabel('L3 · 疾風十字旋斬');
+        state.attackDuration = 0.24;
+        state.currentDamage = 27;
+        state.currentReach = 2.25;
         state.currentIsRadial = true;
+        state.currentPoiseDamage = 28;
         state.currentKnockbackScale = 1.0;
-        state.pendingLungeSpeed = 11.4;
+        state.pendingLungeSpeed = 11.2;
         slashPivot.rotation.set(0, 0, 0);
+        slashPivot2.rotation.set(0.14, 0, -0.52);
         state.earRollVel += 7.5;
       }
-      soundManager.playTwinSlash(step);
+      soundManager.playTwinSlash(Math.min(3, step));
       return;
     }
 
     if (currentWeapon === 'moon_staff') {
-      const labels = ['L1 · 星輝魔彈', 'L2 · 月輪光矢', 'L3 · 紫星追蹤彈', 'L4 · 連星聚法球'];
+      const labels = ['L1 · 星輝魔彈', 'L2 · 月輪光矢', 'L3 · 紫星追蹤彈', 'L4 · 雙星聚法球'];
       setActiveComboLabel(labels[Math.min(3, step - 1)]);
-      state.attackDuration = step === 4 ? 0.34 : 0.29;
+      state.attackDuration = step === 4 ? 0.33 : 0.28;
       state.currentDamage = 0;
       const staffFwdX = Math.sin(state.facingYaw);
       const staffFwdZ = Math.cos(state.facingYaw);
@@ -1385,16 +1446,16 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
 
     if (currentWeapon === 'katana') {
-      state.currentRadius = 0.6;
-      state.currentShieldBreakMult = 1.85;
+      state.currentRadius = 0.62;
+      state.currentShieldBreakMult = 1.9;
       if (step === 1) {
-        const crit = rollKatanaCritDamage(34, 0.46, 1.75);
+        const crit = rollKatanaCritDamage(36, 0.48, 1.78);
         state.currentIsCrit = crit.isCrit;
         state.currentDamage = crit.damage;
-        state.currentPoiseDamage = crit.isCrit ? 64 : 48;
+        state.currentPoiseDamage = crit.isCrit ? 66 : 50;
         setActiveComboLabel(crit.isCrit ? 'L1 · 居合踏前斬 ⚡會心破防' : 'L1 · 居合踏前斬');
-        state.attackDuration = 0.28;
-        state.currentReach = 2.85;
+        state.attackDuration = 0.27;
+        state.currentReach = 2.9;
         state.currentIsRadial = false;
         state.currentKnockbackScale = 0.95;
         state.pendingLungeSpeed = 16.8;
@@ -1402,40 +1463,26 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         soundManager.playKatanaDraw();
         soundManager.playKatanaSlash(1);
       } else if (step === 2) {
-        const crit = rollKatanaCritDamage(36, 0.48, 1.75);
+        const crit = rollKatanaCritDamage(40, 0.52, 1.8);
         state.currentIsCrit = crit.isCrit;
         state.currentDamage = crit.damage;
-        state.currentPoiseDamage = crit.isCrit ? 60 : 46;
+        state.currentPoiseDamage = crit.isCrit ? 70 : 54;
         setActiveComboLabel(crit.isCrit ? 'L2 · 緋紅逆袈裟 ⚡會心' : 'L2 · 緋紅逆袈裟');
-        state.attackDuration = 0.26;
-        state.currentReach = 2.8;
+        state.attackDuration = 0.25;
+        state.currentReach = 2.9;
         state.currentIsRadial = false;
-        state.currentKnockbackScale = 0.9;
-        state.pendingLungeSpeed = 9.2;
+        state.currentKnockbackScale = 0.95;
+        state.pendingLungeSpeed = 10.0;
         slashPivot.rotation.set(0.14, 0, -0.44);
         soundManager.playKatanaSlash(2);
-      } else if (step === 3) {
-        const crit = rollKatanaCritDamage(42, 0.52, 1.8);
-        state.currentIsCrit = crit.isCrit;
-        state.currentDamage = crit.damage;
-        state.currentPoiseDamage = crit.isCrit ? 72 : 54;
-        setActiveComboLabel(crit.isCrit ? 'L3 · 燕返連閃 ⚡會心破防' : 'L3 · 燕返連閃');
-        state.attackDuration = 0.28;
-        state.currentReach = 2.95;
-        state.currentIsRadial = false;
-        state.currentKnockbackScale = 1.05;
-        state.pendingLungeSpeed = 10.6;
-        slashPivot.rotation.set(-0.1, 0, 0.48);
-        slashPivot2.rotation.set(0.1, 0, -0.48);
-        soundManager.playKatanaSlash(3);
       } else {
         const crit = rollKatanaCritDamage(54, 0.6, 1.9);
         state.currentIsCrit = crit.isCrit;
         state.currentDamage = crit.damage;
         state.currentPoiseDamage = crit.isCrit ? 96 : 74;
-        state.currentShieldBreakMult = 2.05;
-        setActiveComboLabel(crit.isCrit ? 'L4 · 居合迅影穿身斬 ⚡極限會心' : 'L4 · 居合迅影穿身斬');
-        state.attackDuration = 0.34;
+        state.currentShieldBreakMult = 2.1;
+        setActiveComboLabel(crit.isCrit ? 'L3 · 居合迅影穿身斬 ⚡極限會心' : 'L3 · 居合迅影穿身斬');
+        state.attackDuration = 0.31;
         state.currentReach = 3.25;
         state.currentIsRadial = true;
         state.currentKnockbackScale = 1.2;
@@ -1502,18 +1549,21 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     // ① 黑暗符文大劍重擊連鎖 (C1 破防重斬 / C2 昇龍挑空 / C3 連斬破盾 / C4 360°橫掃轟飛)
     // -----------------------------------------------------------------
     if (kind === 'gs_c1') {
-      setActiveComboLabel('C1 · 破防蓄力突斬');
-      state.attackDuration = 0.44;
-      state.currentDamage = 58;
-      state.currentReach = 3.15;
-      state.currentRadius = 0.72;
-      state.currentIsRadial = false;
-      state.currentKnockbackScale = 1.45;
-      state.currentPoiseDamage = 78;
-      state.currentShieldBreakMult = 1.95;
-      state.pendingLungeSpeed = 10.8;
-      slashPivot.rotation.set(0.08, 0, 0.2);
+      const isSecond = chainStep === 2;
+      setActiveComboLabel(isSecond ? 'C1-2 · 符文震地重擊' : 'C1-1 · 破防蓄力突斬');
+      state.attackDuration = isSecond ? 0.5 : 0.44;
+      state.currentDamage = isSecond ? 78 : 58;
+      state.currentReach = isSecond ? 3.6 : 3.15;
+      state.currentRadius = isSecond ? 0.85 : 0.72;
+      state.currentIsRadial = isSecond;
+      state.currentKnockbackScale = isSecond ? 1.65 : 1.45;
+      state.currentPoiseDamage = isSecond ? 94 : 78;
+      state.currentShieldBreakMult = isSecond ? 2.0 : 1.95;
+      state.currentStunDuration = isSecond ? 1.35 : 0;
+      state.pendingLungeSpeed = isSecond ? 8.2 : 10.8;
+      slashPivot.rotation.set(0.08, 0, isSecond ? Math.PI * 0.5 : 0.2);
       soundManager.playSlash(3);
+      if (isSecond) soundManager.playSkillBurst();
       return;
     }
 
@@ -1608,36 +1658,57 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     // -----------------------------------------------------------------
     if (kind === 'tb_c1') {
       setActiveComboLabel('C1 · 雙刃破防突刺 (2連斬)');
-      state.attackDuration = 0.36;
+      state.attackDuration = 0.34;
       state.currentPoiseDamage = 62;
       state.currentShieldBreakMult = 1.85;
       state.pendingLungeSpeed = 11.2;
       soundManager.playTwinSlash(1);
       return;
     }
+    if (kind === 'tb_c1_finisher') {
+      setActiveComboLabel('C1連 · 雙星十字剪 (交錯氣刃)');
+      state.attackDuration = 0.36;
+      state.currentPoiseDamage = 68;
+      state.currentShieldBreakMult = 1.9;
+      state.pendingLungeSpeed = 9.4;
+      soundManager.playTwinSlash(3);
+      soundManager.playSkillBurst();
+      return;
+    }
     if (kind === 'tb_c2') {
       setActiveComboLabel('C2 · 翔月昇龍挑 (3連斬)');
-      state.attackDuration = 0.46;
+      state.attackDuration = 0.42;
       state.currentKnockup = 9.2;
       state.currentPoiseDamage = 44;
       state.pendingLungeSpeed = 8.8;
       soundManager.playTwinSlash(2);
       return;
     }
+    if (kind === 'tb_c2_finisher') {
+      setActiveComboLabel('C2連 · 浮空雙刃亂斬 (4連爆裂)');
+      state.attackDuration = 0.48;
+      state.invulnTimer = Math.max(state.invulnTimer, 0.42);
+      state.currentPoiseDamage = 74;
+      state.currentShieldBreakMult = 1.75;
+      state.pendingLungeSpeed = 10.2;
+      soundManager.playTwinSlash(3);
+      soundManager.playSkillBurst();
+      return;
+    }
     if (kind === 'tb_c3') {
       setActiveComboLabel('C3 · 狂風十字破盾斬 (4連斬)');
-      state.attackDuration = 0.56;
+      state.attackDuration = 0.52;
       state.currentPoiseDamage = 78;
       state.currentShieldBreakMult = 2.15;
       state.currentStunDuration = 1.65;
-      state.pendingLungeSpeed = 8.2;
+      state.pendingLungeSpeed = 8.4;
       soundManager.playTwinSlash(3);
       return;
     }
     if (kind === 'tb_c4') {
-      setActiveComboLabel('C4 · 幻影旋風轟飛斬 (6連斬)');
-      state.attackDuration = 0.72;
-      state.invulnTimer = Math.max(state.invulnTimer, 0.76);
+      setActiveComboLabel('C3連 · 幻影旋風轟飛斬 (6連斬)');
+      state.attackDuration = 0.68;
+      state.invulnTimer = Math.max(state.invulnTimer, 0.72);
       state.currentPoiseDamage = 72;
       state.currentShieldBreakMult = 1.7;
       slashPivot.rotation.set(0.1, 0, 0.25);
@@ -1648,8 +1719,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
     if (kind === 'tb_c5') {
       setActiveComboLabel('C5 · 月蝕千刃 (8連斬)');
-      state.attackDuration = 0.96;
-      state.invulnTimer = Math.max(state.invulnTimer, 1.02);
+      state.attackDuration = 0.92;
+      state.invulnTimer = Math.max(state.invulnTimer, 1.0);
       state.currentPoiseDamage = 84;
       state.currentShieldBreakMult = 1.8;
       slashPivot.rotation.set(0.12, 0, 0.3);
@@ -1700,17 +1771,17 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     // ④ 血月巨鐮吸血與死神舞步交替
     // -----------------------------------------------------------------
     if (kind === 'bs_c1') {
-      setActiveComboLabel('C1 · 血鎖破甲鉤鐮');
+      setActiveComboLabel('C1 · 血鎖聚怪鉤鐮');
       state.attackDuration = 0.44;
-      state.currentDamage = 48;
+      state.currentDamage = 50;
       state.currentReach = 0;
-      state.currentRadius = 1.08;
+      state.currentRadius = 1.28;
       state.currentIsRadial = true;
-      state.currentKnockbackScale = -1.65; // 拉近前方怪物
-      state.currentPoiseDamage = 74;
-      state.currentShieldBreakMult = 1.85;
+      state.currentKnockbackScale = -1.9; // 強力拉近周圍怪物
+      state.currentPoiseDamage = 76;
+      state.currentShieldBreakMult = 1.9;
       state.pendingLungeSpeed = 4.6;
-      state.currentOnHit = (hitX, hitZ) => healRabbit(8, hitX, hitZ);
+      state.currentOnHit = (hitX, hitZ) => healRabbit(10, hitX, hitZ);
       slashPivot.rotation.set(0, 0, 0.06);
       soundManager.playSlash(2);
       return;
@@ -1809,15 +1880,34 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         const crit = rollKatanaCritDamage(60, 0.58, 1.88);
         state.currentIsCrit = crit.isCrit;
         state.currentDamage = crit.damage;
-        state.currentPoiseDamage = crit.isCrit ? 96 : 82;
+        state.currentPoiseDamage = crit.isCrit ? 98 : 84;
+        state.currentStunDuration = 0.85;
         setActiveComboLabel(crit.isCrit ? 'C1 · 納刀一閃 ⚡會心破防' : 'C1 · 納刀一閃');
-        state.attackDuration = 0.35;
-        state.currentReach = 3.3;
+        state.attackDuration = 0.34;
+        state.currentReach = 3.35;
         state.currentIsRadial = false;
-        state.currentKnockbackScale = 1.3;
+        state.currentKnockbackScale = 1.25;
         state.pendingLungeSpeed = 16.5;
         slashPivot.rotation.set(0.06, 0, 0.16);
         soundManager.playKatanaDraw();
+        return;
+      }
+      if (kind === 'kt_c1_flash') {
+        const crit = rollKatanaCritDamage(72, 0.68, 1.95);
+        state.currentIsCrit = crit.isCrit;
+        state.currentDamage = crit.damage;
+        state.currentPoiseDamage = crit.isCrit ? 110 : 94;
+        state.currentShieldBreakMult = 2.2;
+        state.currentStunDuration = 1.1;
+        setActiveComboLabel(crit.isCrit ? 'C1連 · 殘心二連拔刀閃 ⚡極限會心' : 'C1連 · 殘心二連拔刀閃');
+        state.attackDuration = 0.34;
+        state.currentReach = 3.6;
+        state.currentIsRadial = true;
+        state.currentKnockbackScale = 1.45;
+        state.pendingLungeSpeed = 14.0;
+        slashPivot.rotation.set(-0.08, 0, -0.3);
+        soundManager.playKatanaDraw();
+        soundManager.playSkillBurst();
         return;
       }
       if (kind === 'kt_c2') {
@@ -1901,23 +1991,23 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     state.squash = 1.2;
 
     if (kind === 'sb_c1') {
-      setActiveComboLabel('C1 · 後躍破防三連矢');
-      state.attackDuration = 0.42;
+      setActiveComboLabel('C1 · 近身散射五連矢');
+      state.attackDuration = 0.38;
       state.vy = 5.4;
       state.lungeVx = backX * 9.5;
       state.lungeVz = backZ * 9.5;
       soundManager.playBowShoot(1);
     } else if (kind === 'sb_c2') {
-      setActiveComboLabel('C2 · 穿雲昇空光矢');
-      state.attackDuration = 0.46;
-      state.vy = 6.0;
-      state.lungeVx = backX * 10.2;
-      state.lungeVz = backZ * 10.2;
+      setActiveComboLabel('C2 · 穿雲破甲狙擊');
+      state.attackDuration = 0.42;
+      state.vy = 4.2;
+      state.lungeVx = backX * 5.2;
+      state.lungeVz = backZ * 5.2;
       soundManager.playBowShoot(1);
       soundManager.playSkillBurst();
     } else if (kind === 'sb_c3') {
       setActiveComboLabel('C3 · 騰空流星破盾箭雨');
-      state.attackDuration = 0.5;
+      state.attackDuration = 0.48;
       state.vy = 7.2;
       state.lungeVx = backX * 10.6;
       state.lungeVz = backZ * 10.6;
@@ -1942,12 +2032,14 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
   }
 
-  function resolveNextHeavyFromState(): { kind: HeavyKind; chainStep: number } | null {
+  function computeNextHeavySpec(mutateScytheAlt: boolean): { kind: HeavyKind; chainStep: number } {
     const step = state.lightComboStep;
 
     if (currentWeapon === 'greatsword') {
-      // 連鎖重擊：於 C2~C5 期間繼續按強攻可追擊至滿段
       if (state.actionMode === 'heavy') {
+        if (state.heavyKind === 'gs_c1' && state.heavyChainStep < 2) {
+          return { kind: 'gs_c1', chainStep: 2 };
+        }
         if (state.heavyKind === 'gs_c2' && state.heavyChainStep < 3) {
           return { kind: 'gs_c2', chainStep: state.heavyChainStep + 1 };
         }
@@ -1970,14 +2062,23 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
 
     if (currentWeapon === 'twinblades') {
+      if (state.actionMode === 'heavy') {
+        if (state.heavyKind === 'tb_c1') return { kind: 'tb_c1_finisher', chainStep: 2 };
+        if (state.heavyKind === 'tb_c2') return { kind: 'tb_c2_finisher', chainStep: 2 };
+        if (state.heavyKind === 'tb_c3') return { kind: 'tb_c4', chainStep: 2 };
+        return { kind: 'tb_c1', chainStep: 1 };
+      }
       if (step === 1) return { kind: 'tb_c2', chainStep: 1 };
       if (step === 2) return { kind: 'tb_c3', chainStep: 1 };
-      if (step === 3) return { kind: 'tb_c4', chainStep: 1 };
-      if (step >= 4) return { kind: 'tb_c5', chainStep: 1 };
+      if (step >= 3) return { kind: 'tb_c5', chainStep: 1 };
       return { kind: 'tb_c1', chainStep: 1 };
     }
 
     if (currentWeapon === 'moon_staff') {
+      if (state.actionMode === 'heavy') {
+        if (state.heavyKind === 'ms_c1') return { kind: 'ms_c2', chainStep: 2 };
+        return { kind: 'ms_c1', chainStep: 1 };
+      }
       if (step === 1) return { kind: 'ms_c2', chainStep: 1 };
       if (step === 2) return { kind: 'ms_c3', chainStep: 1 };
       if (step === 3) return { kind: 'ms_c4', chainStep: 1 };
@@ -1986,20 +2087,24 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
 
     if (currentWeapon === 'blood_scythe') {
+      if (state.actionMode === 'heavy') {
+        if (state.heavyKind === 'bs_c1') return { kind: 'bs_c3', chainStep: 2 };
+        return { kind: 'bs_c1', chainStep: 1 };
+      }
       // 血月巨鐮：輕→重→輕→重 交替觸發「幽影瞬步處決」
       if (state.scytheAltCount > 0 && state.actionMode === 'light') {
         return { kind: 'bs_alt_cross', chainStep: 1 };
       }
       if (step === 1) {
-        state.scytheAltCount = Math.max(1, state.scytheAltCount);
+        if (mutateScytheAlt) state.scytheAltCount = Math.max(1, state.scytheAltCount);
         return { kind: 'bs_c2', chainStep: 1 };
       }
       if (step === 2) {
-        state.scytheAltCount = Math.max(1, state.scytheAltCount);
+        if (mutateScytheAlt) state.scytheAltCount = Math.max(1, state.scytheAltCount);
         return { kind: 'bs_c3', chainStep: 1 };
       }
       if (step === 3) {
-        state.scytheAltCount = Math.max(1, state.scytheAltCount);
+        if (mutateScytheAlt) state.scytheAltCount = Math.max(1, state.scytheAltCount);
         return { kind: 'bs_c4', chainStep: 1 };
       }
       if (step >= 4) return { kind: 'bs_c5', chainStep: 1 };
@@ -2007,14 +2112,23 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
 
     if (currentWeapon === 'katana') {
+      if (state.actionMode === 'heavy') {
+        if (state.heavyKind === 'kt_c1') return { kind: 'kt_c1_flash', chainStep: 2 };
+        if (state.heavyKind === 'kt_c4') return { kind: 'kt_c5', chainStep: 2 };
+        return { kind: 'kt_c1', chainStep: 1 };
+      }
       if (step === 1) return { kind: 'kt_c2', chainStep: 1 };
       if (step === 2) return { kind: 'kt_c3', chainStep: 1 };
-      if (step === 3) return { kind: 'kt_c4', chainStep: 1 };
-      if (step >= 4) return { kind: 'kt_c5', chainStep: 1 };
+      if (step >= 3) return { kind: 'kt_c4', chainStep: 1 };
       return { kind: 'kt_c1', chainStep: 1 };
     }
 
     // 星辰獵月弓
+    if (state.actionMode === 'heavy') {
+      if (state.heavyKind === 'sb_c1') return { kind: 'sb_c2', chainStep: 2 };
+      if (state.heavyKind === 'sb_c2') return { kind: 'sb_c3', chainStep: 2 };
+      return { kind: 'sb_c1', chainStep: 1 };
+    }
     if (step === 1) return { kind: 'sb_c2', chainStep: 1 };
     if (step === 2) return { kind: 'sb_c3', chainStep: 1 };
     if (step === 3) return { kind: 'sb_c4', chainStep: 1 };
@@ -2022,22 +2136,41 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     return { kind: 'sb_c1', chainStep: 1 };
   }
 
+  function resolveNextHeavyFromState(): { kind: HeavyKind; chainStep: number } | null {
+    return computeNextHeavySpec(true);
+  }
+
+  function getWeaponBufferThreshold(): number {
+    return currentWeapon === 'twinblades' ||
+      currentWeapon === 'katana' ||
+      currentWeapon === 'starlight_bow'
+      ? 0.42
+      : 0.48;
+  }
+
+  function isUltimateChanneling(): boolean {
+    return state.ultEclipseTimer > 0;
+  }
+
   function triggerLightAttack(): boolean {
     soundManager.unlock();
-    if (state.hp <= 0 || state.ultKatanaTimer > 0) return false;
+    if (state.hp <= 0 || isUltimateChanneling()) return false;
     if (state.dodging) {
       state.queuedAction = 'light';
       return true;
     }
 
+    const maxLightSteps = getWeaponLightMaxSteps(currentWeapon);
     if (state.actionMode === 'idle') {
       if (currentWeapon === 'blood_scythe' && state.comboResetTimer > 0 && state.lastActionWasHeavy) {
         state.scytheAltCount += 1;
-        startLightStep(Math.min(4, Math.max(2, state.lightComboStep + 1)));
+        startLightStep(Math.min(maxLightSteps, Math.max(2, state.lightComboStep + 1)));
         return true;
       }
       const nextStep =
-        state.comboResetTimer > 0 && state.lightComboStep < 4 ? state.lightComboStep + 1 : 1;
+        state.comboResetTimer > 0 && state.lightComboStep < maxLightSteps
+          ? state.lightComboStep + 1
+          : 1;
       if (state.comboResetTimer <= 0) {
         state.scytheAltCount = 0;
       }
@@ -2046,8 +2179,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
 
     const progress = state.attackTimer / Math.max(0.01, state.attackDuration);
-    // 攻擊動作進行至 50% 後寫入預讀緩衝 queuedAction，於判定窗口結束 (75%) 無縫銜接下一段
-    if (progress >= 0.5) {
+    if (progress >= getWeaponBufferThreshold()) {
       state.queuedAction = 'light';
       return true;
     }
@@ -2056,7 +2188,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
   function triggerHeavyAttack(): boolean {
     soundManager.unlock();
-    if (state.hp <= 0 || state.ultKatanaTimer > 0) return false;
+    if (state.hp <= 0 || isUltimateChanneling()) return false;
     if (state.dodging) {
       state.queuedAction = 'heavy';
       return true;
@@ -2074,8 +2206,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
 
     const progress = state.attackTimer / Math.max(0.01, state.attackDuration);
-    // 攻擊動作進行至 50% 後寫入預讀緩衝 queuedAction，於判定窗口結束 (75%) 無縫銜接強攻派生
-    if (progress >= 0.5) {
+    const heavyBufferThreshold =
+      state.actionMode === 'heavy' && !isChainableHeavy(state.heavyKind, state.heavyChainStep)
+        ? 0.74
+        : getWeaponBufferThreshold();
+    if (progress >= heavyBufferThreshold) {
       state.queuedAction = 'heavy';
       return true;
     }
@@ -2100,95 +2235,139 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
   const heavyHintCache: HeavyDerivationHint = {
     stepIndex: 0,
-    tag: 'C1~C4',
+    tag: 'C1 重劈',
     primed: false,
   };
 
-  function getWeaponComboTag(step: number): string {
-    if (step === 1) return 'C1 破防';
-    if (step === 2) {
-      if (currentWeapon === 'moon_staff') return 'C2 星彈';
-      if (currentWeapon === 'katana') return 'C2 昇龍';
-      if (currentWeapon === 'starlight_bow') return 'C2 昇空';
-      return 'C2 挑空';
+  function getIdleHeavyHintTag(): string {
+    switch (currentWeapon) {
+      case 'twinblades':
+        return 'C1 突刺';
+      case 'katana':
+        return 'C1 一閃';
+      case 'blood_scythe':
+        return 'C1 聚怪';
+      case 'moon_staff':
+        return 'C1 斥力';
+      case 'starlight_bow':
+        return 'C1 散射';
+      default:
+        return 'C1 重劈';
     }
-    if (step === 3) {
-      if (currentWeapon === 'moon_staff') return 'C3 光柱';
-      if (currentWeapon === 'starlight_bow') return 'C3 箭雨';
-      return 'C3 震暈';
+  }
+
+  function getHeavyTagForSpec(kind: HeavyKind, chainStep: number): { stepIndex: number; tag: string } {
+    switch (kind) {
+      case 'gs_c1':
+        return { stepIndex: 1, tag: chainStep === 2 ? 'C1-2 震地' : 'C1 重劈' };
+      case 'gs_c2':
+        return {
+          stepIndex: 2,
+          tag: chainStep === 1 ? 'C2 挑空' : chainStep === 2 ? 'C2-2 旋風' : 'C2-3 斷岳',
+        };
+      case 'gs_c3':
+        return {
+          stepIndex: 3,
+          tag: chainStep === 1 ? 'C3 突刺' : chainStep === 2 ? 'C3-2 狂斬' : 'C3-3 月牙',
+        };
+      case 'gs_c4':
+        return {
+          stepIndex: 4,
+          tag: chainStep === 1 ? 'C4 迴旋' : chainStep === 2 ? 'C4-2 斜劈' : 'C4-3 橫掃',
+        };
+      case 'gs_c5':
+        return {
+          stepIndex: 5,
+          tag:
+            chainStep === 1
+              ? 'C5 橫掃'
+              : chainStep === 2
+                ? 'C5-2 十字'
+                : chainStep === 3
+                  ? 'C5-3 騰躍'
+                  : 'C5-4 隕星',
+        };
+      case 'tb_c1':
+        return { stepIndex: 1, tag: 'C1 突刺' };
+      case 'tb_c1_finisher':
+        return { stepIndex: 1, tag: 'C1連 十字' };
+      case 'tb_c2':
+        return { stepIndex: 2, tag: 'C2 挑空' };
+      case 'tb_c2_finisher':
+        return { stepIndex: 2, tag: 'C2連 亂斬' };
+      case 'tb_c3':
+        return { stepIndex: 3, tag: 'C3 破盾' };
+      case 'tb_c4':
+        return { stepIndex: 4, tag: chainStep >= 2 ? 'C3連 旋風' : 'C4 旋風' };
+      case 'tb_c5':
+        return { stepIndex: 5, tag: 'C5 千刃' };
+      case 'kt_c1':
+        return { stepIndex: 1, tag: 'C1 一閃' };
+      case 'kt_c1_flash':
+        return { stepIndex: 1, tag: 'C1連 逆閃' };
+      case 'kt_c2':
+        return { stepIndex: 2, tag: 'C2 昇龍' };
+      case 'kt_c3':
+        return { stepIndex: 3, tag: 'C3 震暈' };
+      case 'kt_c4':
+        return { stepIndex: 4, tag: 'C4 旋風' };
+      case 'kt_c5':
+        return { stepIndex: 5, tag: 'C5 次元' };
+      case 'bs_c1':
+        return { stepIndex: 1, tag: 'C1 聚怪' };
+      case 'bs_c2':
+        return { stepIndex: 2, tag: 'C2 挑空' };
+      case 'bs_c3':
+        return { stepIndex: 3, tag: chainStep >= 2 ? 'C1連 血輪' : 'C3 血輪' };
+      case 'bs_c4':
+        return { stepIndex: 4, tag: 'C4 狂嵐' };
+      case 'bs_alt_cross':
+        return { stepIndex: 4, tag: '交替 處決' };
+      case 'bs_c5':
+        return { stepIndex: 5, tag: 'C5 血月' };
+      case 'ms_c1':
+        return { stepIndex: 1, tag: 'C1 斥力' };
+      case 'ms_c2':
+        return { stepIndex: 2, tag: chainStep >= 2 ? 'C1連 星彈' : 'C2 星彈' };
+      case 'ms_c3':
+        return { stepIndex: 3, tag: 'C3 光柱' };
+      case 'ms_c4':
+        return { stepIndex: 4, tag: 'C4 極光' };
+      case 'ms_c5':
+        return { stepIndex: 5, tag: 'C5 黑洞' };
+      case 'sb_c1':
+        return { stepIndex: 1, tag: 'C1 散射' };
+      case 'sb_c2':
+        return { stepIndex: 2, tag: chainStep >= 2 ? 'C1連 狙擊' : 'C2 狙擊' };
+      case 'sb_c3':
+        return { stepIndex: 3, tag: chainStep >= 2 ? 'C2連 箭雨' : 'C3 箭雨' };
+      case 'sb_c4':
+        return { stepIndex: 4, tag: 'C4 星環' };
+      case 'sb_c5':
+        return { stepIndex: 5, tag: 'C5 光砲' };
     }
-    if (step === 4) {
-      if (currentWeapon === 'twinblades') return 'C4 旋風';
-      if (currentWeapon === 'moon_staff') return 'C4 極光';
-      if (currentWeapon === 'starlight_bow') return 'C4 星環';
-      return 'C4 橫掃';
-    }
-    if (currentWeapon === 'twinblades') return 'C5 千刃';
-    if (currentWeapon === 'moon_staff') return 'C5 黑洞';
-    if (currentWeapon === 'blood_scythe') return 'C5 血月';
-    if (currentWeapon === 'katana') return 'C5 次元';
-    if (currentWeapon === 'starlight_bow') return 'C5 光砲';
-    return 'C5 隕星';
   }
 
   function getHeavyDerivationState(): Readonly<HeavyDerivationHint> {
-    if (state.hp <= 0 || state.ultKatanaTimer > 0) {
+    const idleTag = getIdleHeavyHintTag();
+    if (state.hp <= 0 || isUltimateChanneling()) {
       heavyHintCache.stepIndex = 0;
-      heavyHintCache.tag = 'C1~C4';
+      heavyHintCache.tag = idleTag;
       heavyHintCache.primed = false;
       return heavyHintCache;
     }
 
     if (state.actionMode === 'heavy') {
-      const hk = state.heavyKind;
-      if (currentWeapon === 'greatsword') {
-        if (hk === 'gs_c2' && state.heavyChainStep < 3) {
-          heavyHintCache.stepIndex = 2;
-          heavyHintCache.tag = state.heavyChainStep === 1 ? 'C2-2 追擊' : 'C2-3 落劈';
-          heavyHintCache.primed = true;
-          return heavyHintCache;
-        }
-        if (hk === 'gs_c3' && state.heavyChainStep < 3) {
-          heavyHintCache.stepIndex = 3;
-          heavyHintCache.tag = state.heavyChainStep === 1 ? 'C3-2 狂斬' : 'C3-3 震擊';
-          heavyHintCache.primed = true;
-          return heavyHintCache;
-        }
-        if (hk === 'gs_c4' && state.heavyChainStep < 3) {
-          heavyHintCache.stepIndex = 4;
-          heavyHintCache.tag = state.heavyChainStep === 1 ? 'C4-2 斜劈' : 'C4-3 橫掃';
-          heavyHintCache.primed = true;
-          return heavyHintCache;
-        }
-        if (hk === 'gs_c5' && state.heavyChainStep < 4) {
-          heavyHintCache.stepIndex = 5;
-          heavyHintCache.tag =
-            state.heavyChainStep === 1
-              ? 'C5-2 十字'
-              : state.heavyChainStep === 2
-                ? 'C5-3 騰躍'
-                : 'C5-4 隕星';
-          heavyHintCache.primed = true;
-          return heavyHintCache;
-        }
-      }
-      if (hk === 'bs_alt_cross') {
-        heavyHintCache.stepIndex = 4;
-        heavyHintCache.tag = '交替 處決';
-        heavyHintCache.primed = true;
-        return heavyHintCache;
-      }
-      const step = hk.endsWith('_c5')
-        ? 5
-        : hk.endsWith('_c4')
-          ? 4
-          : hk.endsWith('_c3')
-            ? 3
-            : hk.endsWith('_c2')
-              ? 2
-              : 1;
-      heavyHintCache.stepIndex = step;
-      heavyHintCache.tag = getWeaponComboTag(step);
+      const next = computeNextHeavySpec(false);
+      // 若下一次重攻能銜接變招／連鎖，則顯示下一步變招；否則顯示當前正在施放的重擊名稱
+      const isChainable =
+        next.chainStep > 1 ||
+        next.kind !== `${currentWeapon === 'greatsword' ? 'gs' : currentWeapon === 'twinblades' ? 'tb' : currentWeapon === 'katana' ? 'kt' : currentWeapon === 'blood_scythe' ? 'bs' : currentWeapon === 'moon_staff' ? 'ms' : 'sb'}_c1`;
+      const spec = isChainable
+        ? getHeavyTagForSpec(next.kind, next.chainStep)
+        : getHeavyTagForSpec(state.heavyKind, state.heavyChainStep);
+      heavyHintCache.stepIndex = spec.stepIndex;
+      heavyHintCache.tag = spec.tag;
       heavyHintCache.primed = true;
       return heavyHintCache;
     }
@@ -2197,28 +2376,23 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.lightComboStep > 0 &&
       (state.actionMode === 'light' || (state.comboResetTimer > 0 && !state.lastActionWasHeavy));
     if (inLightWindow) {
-      if (currentWeapon === 'blood_scythe' && state.scytheAltCount > 0 && state.actionMode === 'light') {
-        heavyHintCache.stepIndex = 4;
-        heavyHintCache.tag = '交替 處決';
-        heavyHintCache.primed = true;
-        return heavyHintCache;
-      }
-      const nextStep = Math.min(5, state.lightComboStep + 1);
-      heavyHintCache.stepIndex = nextStep;
-      heavyHintCache.tag = getWeaponComboTag(nextStep);
+      const next = computeNextHeavySpec(false);
+      const spec = getHeavyTagForSpec(next.kind, next.chainStep);
+      heavyHintCache.stepIndex = spec.stepIndex;
+      heavyHintCache.tag = spec.tag;
       heavyHintCache.primed = true;
       return heavyHintCache;
     }
 
     heavyHintCache.stepIndex = 0;
-    heavyHintCache.tag = 'C1~C4';
+    heavyHintCache.tag = idleTag;
     heavyHintCache.primed = false;
     return heavyHintCache;
   }
 
   function triggerJump(): boolean {
     soundManager.unlock();
-    if (state.hp <= 0) return false;
+    if (state.hp <= 0 || isUltimateChanneling()) return false;
     if (!state.grounded) {
       if (
         state.actionMode === 'idle' &&
@@ -2247,9 +2421,42 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     return true;
   }
 
+  function resetComboTransientState(clearEffects = false): void {
+    state.actionMode = 'idle';
+    state.hasSoftLockTarget = false;
+    state.queuedAction = null;
+    state.inHitWindow = false;
+    state.snapFreezeTimer = 0;
+    state.pendingLungeSpeed = 0;
+    state.pendingLungePassThrough = false;
+    state.lightComboStep = 0;
+    state.heavyChainStep = 1;
+    state.comboResetTimer = 0;
+    state.lastActionWasHeavy = false;
+    state.scytheAltCount = 0;
+    state.heavyHeld = false;
+    state.beamZoneRef = null;
+    state.currentIsCrit = false;
+    state.currentKnockup = 0;
+    state.currentStunDuration = 0;
+    state.currentShieldBreakMult = 1.0;
+    state.currentPoiseDamage = 24;
+    state.waistYaw = 0;
+    state.waistLean = 0;
+    state.bodyBackflipAngle = 0;
+    state.slashActive = false;
+    bodyPivot.rotation.x = 0;
+    slashVfx.visible = false;
+    slashVfx2.visible = false;
+    swordGroup.rotation.set(0, 0, 0);
+    if (clearEffects) {
+      playerEffects.clear();
+    }
+  }
+
   function triggerDodge(bypassAttackLock = false): boolean {
     soundManager.unlock();
-    if (state.hp <= 0 || state.ultKatanaTimer > 0) return false;
+    if (state.hp <= 0 || isUltimateChanneling()) return false;
     if (state.dodging || state.dodgeCooldown > 0) {
       if (!state.dodging && state.dodgeCooldown <= 0.16) {
         state.dodgeBufferTimer = 0.16;
@@ -2272,29 +2479,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     state.dodgeTimer = 0;
     state.dodgeCooldown = state.dodgeMaxCooldown;
     state.invulnTimer = Math.max(state.invulnTimer, 0.34);
-    state.actionMode = 'idle';
-    state.hasSoftLockTarget = false;
-    state.queuedAction = null;
-    state.inHitWindow = false;
-    state.snapFreezeTimer = 0;
-    state.pendingLungeSpeed = 0;
-    state.pendingLungePassThrough = false;
     state.lungeVx = 0;
     state.lungeVz = 0;
-    state.waistYaw = 0;
-    state.waistLean = 0;
-    state.beamZoneRef = null;
-    state.lightComboStep = 0;
-    state.scytheAltCount = 0;
-    state.currentKnockup = 0;
-    state.currentStunDuration = 0;
-    state.currentShieldBreakMult = 1.0;
-    state.bodyBackflipAngle = 0;
-    state.slashActive = false;
+    state.comboLabelTimer = 0;
+    resetComboTransientState(false);
     bodyPivot.visible = true;
-    bodyPivot.rotation.x = 0;
-    slashVfx.visible = false;
-    slashVfx2.visible = false;
 
     if (state.lastInputLenSq > 0.02) {
       const norm = Math.sqrt(state.lastInputLenSq);
@@ -2391,6 +2580,28 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     return true;
   }
 
+  function clearUltimateState(): void {
+    state.ultEclipseTimer = 0;
+    state.ultEclipseDuration = 0;
+    state.ultBeatShake = 0;
+    state.ultTwinTimer = 0;
+    state.ultTwinSlashCount = 0;
+    state.ultTwinFinaleDone = false;
+    state.ultGreatswordTimer = 0;
+    state.ultGreatswordStep = 0;
+    state.ultScytheTimer = 0;
+    state.ultScytheStep = 0;
+    state.ultScytheHealTotal = 0;
+    state.ultStaffTimer = 0;
+    state.ultStaffStep = 0;
+    state.ultBowTimer = 0;
+    state.ultBowStep = 0;
+    state.ultKatanaTimer = 0;
+    state.ultKatanaFlashCount = 0;
+    state.ultKatanaFinaleDone = false;
+    ultKatanaTargets.length = 0;
+  }
+
   function setWeapon(weapon: WeaponId, weaponLevel?: number): void {
     currentWeapon = weapon;
     if (weaponLevel !== undefined && Number.isFinite(weaponLevel)) {
@@ -2402,38 +2613,19 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     setWeaponVisual(weapon);
     syncSlashColorForWeapon(weapon);
 
-    state.actionMode = 'idle';
-    state.hasSoftLockTarget = false;
+    clearUltimateState();
+    resetComboTransientState(true);
+    state.heavyKind = getDefaultHeavyKindForWeapon(weapon);
+    state.dodging = false;
+    state.dodgeBufferTimer = 0;
     state.gliding = false;
-    state.queuedAction = null;
-    state.inHitWindow = false;
-    state.snapFreezeTimer = 0;
-    state.pendingLungeSpeed = 0;
-    state.pendingLungePassThrough = false;
-    state.lightComboStep = 0;
-    state.comboResetTimer = 0;
+    state.lungeVx = 0;
+    state.lungeVz = 0;
     state.comboLabel = '';
     state.comboLabelTimer = 0;
     state.attackTimer = 0;
-    state.slashActive = false;
     state.moonOrbs = 0;
-    state.scytheAltCount = 0;
-    state.lastActionWasHeavy = false;
-    state.heavyHeld = false;
-    state.ultKatanaTimer = 0;
-    state.ultKatanaFlashCount = 0;
-    state.currentIsCrit = false;
-    state.currentKnockup = 0;
-    state.currentStunDuration = 0;
-    state.currentShieldBreakMult = 1.0;
-    state.currentPoiseDamage = 24;
-    state.waistYaw = 0;
-    state.waistLean = 0;
-    state.bodyBackflipAngle = 0;
-    bodyPivot.rotation.x = 0;
-    slashVfx.visible = false;
-    slashVfx2.visible = false;
-    swordGroup.rotation.set(0, 0, 0);
+    bodyPivot.visible = true;
   }
 
   function getCurrentWeapon(): WeaponId {
@@ -2454,6 +2646,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
     state.hp = Math.max(0, state.hp - dmg);
     state.hurtInvulnTimer = 1.1;
+    resetComboTransientState(false);
+    if (state.hp <= 0) {
+      clearUltimateState();
+    }
     soundManager.playPlayerHurt();
 
     if (attackerPos) {
@@ -2504,9 +2700,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   function triggerUltimate(targets?: readonly THREE.Vector3[]): void {
     if (state.hp <= 0) return;
     soundManager.unlock();
+    clearUltimateState();
+    resetComboTransientState(false);
     syncCachedTargets(targets);
-    grantSuperArmor(1.2);
     state.gliding = false;
+    state.dodging = false;
     alignAttackFacing(true);
     _vec3A.set(state.x, state.y, state.z);
     spirits.onResonancePulse(_vec3A, targets, state.hasLockedTarget ? state.lockedTarget : null);
@@ -2514,8 +2712,54 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     const fwdX = Math.sin(state.facingYaw);
     const fwdZ = Math.cos(state.facingYaw);
 
+    const ultDurations: Record<WeaponId, number> = {
+      greatsword: 1.45,
+      twinblades: 1.15,
+      moon_staff: 1.55,
+      blood_scythe: 1.35,
+      katana: 1.25,
+      starlight_bow: 1.45,
+    };
+    const totalDur = ultDurations[currentWeapon];
+    state.ultEclipseWeapon = currentWeapon;
+    state.ultEclipseDuration = totalDur;
+    state.ultEclipseTimer = totalDur;
+    state.ultBeatShake = 0.44;
+    grantSuperArmor(totalDur + 0.2);
+
+    // 月蝕降臨共用起手震盪波（+0.06 與 +0.088 錯開地面防閃爍）
+    playerEffects.spawnWeaponSlash({
+      kind: 'impact_ring',
+      x: state.x,
+      z: state.z,
+      colorHex: 0xe11d48,
+      startScale: 0.65,
+      endScale: 5.8,
+      life: 0.36,
+      y: state.currentGroundY + 0.06,
+    });
+    playerEffects.spawnWeaponSlash({
+      kind: 'impact_ring',
+      x: state.x,
+      z: state.z,
+      colorHex: 0xfacc15,
+      startScale: 0.45,
+      endScale: 4.4,
+      life: 0.28,
+      y: state.currentGroundY + 0.088,
+    });
+
     if (currentWeapon === 'greatsword') {
-      setActiveComboLabel('⚡ 無雙奧義 · 月蝕天墜');
+      setActiveComboLabel('🌙 月蝕降臨 · 暗蝕隕星重劈');
+      state.ultGreatswordTimer = totalDur;
+      state.ultGreatswordStep = 0;
+      if (state.grounded) {
+        state.grounded = false;
+        state.vy = 7.6;
+        state.squash = 1.24;
+      }
+      state.lungeVx = fwdX * 8.6;
+      state.lungeVz = fwdZ * 8.6;
       const pt = findNearestForwardPoint(5.2, targets);
       playerEffects.spawnUltEffect({
         kind: 'meteor',
@@ -2524,91 +2768,84 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         groundY: state.currentGroundY,
         facingYaw: state.facingYaw,
       });
-      spawnSkillBurst(state.x, state.y + 1.0, state.z, 0xa855f7, 16, 6.2, 0.42);
+      spawnSkillBurst(state.x, state.y + 1.0, state.z, 0xa855f7, 18, 6.4, 0.42);
       soundManager.playSkillBurst();
       return;
     }
 
     if (currentWeapon === 'twinblades') {
-      setActiveComboLabel('⚡ 無雙奧義 · 幻月千影斬');
-      state.ultTwinTimer = 0.72;
+      setActiveComboLabel('🌙 月蝕降臨 · 千影交叉狂舞');
+      state.ultTwinTimer = totalDur;
       state.ultTwinSlashCount = 0;
-      state.lungeVx = fwdX * 14.5;
-      state.lungeVz = fwdZ * 14.5;
+      state.ultTwinFinaleDone = false;
+      state.lungeVx = fwdX * 15.5;
+      state.lungeVz = fwdZ * 15.5;
       soundManager.playSkillBurst();
       return;
     }
 
     if (currentWeapon === 'moon_staff') {
-      setActiveComboLabel('⚡ 無雙奧義 · 星辰日冕大爆炸');
+      setActiveComboLabel('🌙 月蝕降臨 · 星隕審判秘陣');
       state.moonOrbs = 4;
+      const pt = findNearestForwardPoint(3.6, targets);
+      state.ultStaffTimer = totalDur;
+      state.ultStaffStep = 0;
+      state.ultStaffCenterX = pt.x;
+      state.ultStaffCenterZ = pt.z;
       playerEffects.spawnUltEffect({
-        kind: 'corona',
-        x: state.x,
-        z: state.z,
+        kind: 'staff_eclipse_circle',
+        x: pt.x,
+        z: pt.z,
         groundY: state.currentGroundY,
+        radius: 8.4,
+        duration: 1.48,
       });
-      emitRadialPulse(state.x, state.z, 7.5, 195, 1.35, (hx, hz) => {
-        spawnSkillBurst(hx, state.currentGroundY + 0.9, hz, 0xfef08a, 8, 5.8, 0.34);
-      }, 3, state.currentGroundY, 4.0, undefined, undefined, false, true, false);
-      playerEffects.spawnWeaponSlash({
-        kind: 'impact_ring',
-        x: state.x,
-        z: state.z,
-        colorHex: 0xfacc15,
-        startScale: 0.8,
-        endScale: 7.5,
-        life: 0.44,
-        y: state.currentGroundY + 0.08,
-      });
-      playerEffects.spawnWeaponSlash({
-        kind: 'impact_ring',
-        x: state.x,
-        z: state.z,
-        colorHex: 0x38bdf8,
-        startScale: 0.6,
-        endScale: 6.4,
-        life: 0.38,
-        y: state.currentGroundY + 0.085,
-      });
+      spawnSkillBurst(pt.x, state.currentGroundY + 1.1, pt.z, 0xfacc15, 18, 6.4, 0.4);
       soundManager.playMagicCast();
       soundManager.playSkillBurst();
       return;
     }
 
     if (currentWeapon === 'blood_scythe') {
-      setActiveComboLabel('⚡ 無雙奧義 · 猩紅死神圓舞');
-      state.ultScytheTimer = 0.56;
-      state.ultScytheSecondDone = false;
+      setActiveComboLabel('🌙 月蝕降臨 · 血月猩紅收割');
+      state.ultScytheTimer = totalDur;
+      state.ultScytheStep = 1;
       state.ultScytheHealTotal = 0;
-      const healPerEnemy = Math.ceil(state.maxHp * 0.08);
-      const maxHeal = Math.ceil(state.maxHp * 0.4);
+      const healPerEnemy = Math.ceil(state.maxHp * 0.06);
+      const maxHeal = Math.ceil(state.maxHp * 0.48);
       playerEffects.spawnUltEffect({
         kind: 'scythe_ring',
         x: state.x,
         z: state.z,
         groundY: state.currentGroundY,
+        scale: 0.95,
       });
-      emitRadialPulse(state.x, state.z, 6.0, 125, 1.25, (hx, hz) => {
-        spawnSkillBurst(hx, state.currentGroundY + 0.9, hz, 0xf43f5e, 10, 6.2, 0.36);
+      playerEffects.spawnWeaponSlash({
+        kind: 'vortex_pull',
+        x: state.x,
+        y: state.y,
+        z: state.z,
+        groundY: state.currentGroundY,
+        colorHex: 0xe11d48,
+        radius: 6.8,
+      });
+      emitRadialPulse(state.x, state.z, 6.8, 78, -1.45, (hx, hz) => {
+        spawnSkillBurst(hx, state.currentGroundY + 0.9, hz, 0xf43f5e, 10, 6.2, 0.34);
         if (state.ultScytheHealTotal < maxHeal && state.hp > 0) {
           const add = Math.min(healPerEnemy, maxHeal - state.ultScytheHealTotal);
           state.ultScytheHealTotal += add;
           state.hp = Math.min(state.maxHp, state.hp + add);
-          spawnSkillBurst(state.x, state.y + 1.0, state.z, 0x34d399, 6, 3.8, 0.32);
+          spawnSkillBurst(state.x, state.y + 1.0, state.z, 0x34d399, 6, 3.8, 0.3);
           soundManager.playHeal();
         }
-      }, 3, state.currentGroundY, undefined, undefined, undefined, false, true, false);
-      soundManager.playSlash(3);
+      }, 3, state.currentGroundY, undefined, 46, 1.4, false, true, false);
+      soundManager.playSlash(2);
       soundManager.playSkillBurst();
       return;
     }
 
     if (currentWeapon === 'katana') {
-      setActiveComboLabel('⚡ 無雙奧義 · 居合連續閃斬');
-      // 約 0.2 秒收刀蓄力與全程無敵，免除施放期間受擊中斷
-      state.invulnTimer = Math.max(state.invulnTimer, 1.15);
-      grantSuperArmor(1.15);
+      setActiveComboLabel('🌙 月蝕降臨 · 緋雷居合連閃');
       state.actionMode = 'idle';
       state.queuedAction = null;
       state.inHitWindow = false;
@@ -2619,14 +2856,14 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       slashVfx.visible = false;
       slashVfx2.visible = false;
 
-      state.ultKatanaTimer = 1.0;
+      state.ultKatanaTimer = totalDur;
       state.ultKatanaFlashCount = 0;
       state.ultKatanaOriginX = state.x;
       state.ultKatanaOriginZ = state.z;
       state.ultKatanaBaseYaw = state.facingYaw;
       state.ultKatanaFinaleDone = false;
 
-      // 篩選前方扇形範圍內（半角 ~75°、距離 <= 11）之敵人作為連續瞬閃目標
+      // 篩選前方扇形（半角 ~78°、距離 <= 12.5）與周身敵人作為連續瞬閃目標
       ultKatanaTargets.length = 0;
       const baseFwdX = Math.sin(state.ultKatanaBaseYaw);
       const baseFwdZ = Math.cos(state.ultKatanaBaseYaw);
@@ -2637,12 +2874,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           const dx = tgt.x - state.x;
           const dz = tgt.z - state.z;
           const dSq = dx * dx + dz * dz;
-          if (dSq <= 11.2 * 11.2) {
+          if (dSq <= 12.5 * 12.5) {
             const d = Math.sqrt(dSq);
             const dot = d > 0.1 ? (dx * baseFwdX + dz * baseFwdZ) / d : 1;
-            if (dot >= 0.25) {
+            if (dot >= 0.2) {
               ultKatanaTargets.push(tgt.clone());
-            } else if (d <= 4.5) {
+            } else if (d <= 5.5) {
               fallbackTargets.push(tgt.clone());
             }
           }
@@ -2660,29 +2897,32 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         }
       }
 
-      // 收刀蓄力腳下緋紅衝擊環（+0.08 錯開地面，搭配 polygonOffset 防閃爍）
-      playerEffects.spawnWeaponSlash({
-        kind: 'impact_ring',
+      // 收刀蓄勢伴隨兩道緋金天雷落雷弧光
+      playerEffects.spawnUltEffect({
+        kind: 'katana_thunder',
         x: state.x,
+        y: state.currentGroundY,
         z: state.z,
+        isVertical: true,
+        scale: 1.05,
         colorHex: 0xe11d48,
-        startScale: 0.45,
-        endScale: 5.4,
-        life: 0.34,
-        y: state.currentGroundY + 0.08,
       });
-      spawnSkillBurst(state.x, state.y + 0.72, state.z, 0xfb7185, 18, 5.8, 0.36);
+      spawnSkillBurst(state.x, state.y + 0.72, state.z, 0xfb7185, 18, 6.2, 0.36);
       soundManager.playKatanaDraw();
       return;
     }
 
-    // starlight_bow — 流星群星箭雨
-    setActiveComboLabel('⚡ 無雙奧義 · 流星群星箭雨');
+    // starlight_bow — 星辰月蝕箭雨與軌道貫穿炮
+    setActiveComboLabel('🌙 月蝕降臨 · 星雨貫穿軌道砲');
+    state.ultBowTimer = totalDur;
+    state.ultBowStep = 0;
     if (state.grounded) {
       state.grounded = false;
-      state.vy = 9.2;
+      state.vy = 9.4;
       state.squash = 1.28;
     }
+    state.lungeVx = -fwdX * 5.8;
+    state.lungeVz = -fwdZ * 5.8;
     const muzzle = new THREE.Vector3(state.x, state.y + 1.15, state.z);
     for (let s = -1; s <= 1; s++) {
       playerEffects.spawnProjectile({
@@ -2690,12 +2930,15 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         startPos: new THREE.Vector3(muzzle.x + s * 0.25, muzzle.y, muzzle.z),
       });
     }
-    const pt = findNearestForwardPoint(5.2, targets);
+    const pt = findNearestForwardPoint(6.2, targets);
     playerEffects.spawnUltEffect({
       kind: 'starlight_rain',
       x: pt.x,
       z: pt.z,
       groundY: state.currentGroundY,
+      radius: 8.8,
+      totalArrows: 32,
+      eclipsePalette: true,
     });
     soundManager.playBowShoot(1.0);
     soundManager.playSkillBurst();
@@ -2795,7 +3038,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       if (
         state.hp <= 0 ||
         state.dodging ||
-        (state.actionMode === 'idle' && state.ultTwinTimer <= 0 && state.ultKatanaTimer <= 0)
+        (state.actionMode === 'idle' && !isUltimateChanneling())
       ) {
         state.hasSoftLockTarget = false;
       } else {
@@ -2850,46 +3093,55 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       }
     }
 
-    // 雙刀無雙：幻月千影斬（連續 6 段高頻斬擊＋殘影突進）
+    if (state.ultEclipseTimer > 0) {
+      state.ultEclipseTimer = Math.max(0, state.ultEclipseTimer - dt);
+    }
+
+    // ① 雙刀無雙：【月蝕幻舞 · 極速千影交叉斬】（最快頻率 8 段高速瞬掠 + 雙刃 X 字星環終結斬）
     if (state.ultTwinTimer > 0) {
-      const prevElapsed = 0.72 - state.ultTwinTimer;
+      const twinTotal = 1.15;
+      const prevElapsed = twinTotal - state.ultTwinTimer;
       state.ultTwinTimer = Math.max(0, state.ultTwinTimer - dt);
-      const ultElapsed = 0.72 - state.ultTwinTimer;
+      const ultElapsed = twinTotal - state.ultTwinTimer;
       if (state.hasLockedTarget) {
         const ldx = state.lockedTarget.x - state.x;
         const ldz = state.lockedTarget.z - state.z;
         if (ldx * ldx + ldz * ldz > 0.0004) {
-          state.facingYaw = lerpAngle(state.facingYaw, Math.atan2(ldx, ldz), 1 - Math.exp(-16 * dt));
+          state.facingYaw = lerpAngle(state.facingYaw, Math.atan2(ldx, ldz), 1 - Math.exp(-18 * dt));
         }
       } else if (state.hasSoftLockTarget) {
         const sdx = state.softLockTarget.x - state.x;
         const sdz = state.softLockTarget.z - state.z;
         if (sdx * sdx + sdz * sdz > 0.0004) {
           const targetYaw = Math.atan2(sdx, sdz);
-          if (Math.abs(wrapAngleDiff(state.facingYaw, targetYaw)) <= Math.PI * 0.65) {
-            state.facingYaw = lerpAngle(state.facingYaw, targetYaw, 1 - Math.exp(-14 * dt));
+          if (Math.abs(wrapAngleDiff(state.facingYaw, targetYaw)) <= Math.PI * 0.72) {
+            state.facingYaw = lerpAngle(state.facingYaw, targetYaw, 1 - Math.exp(-15 * dt));
           }
         }
       }
-      const dashSpd = ultElapsed < 0.45 ? 14.0 : 5.5;
-      state.x += Math.sin(state.facingYaw) * dashSpd * dt;
-      state.z += Math.cos(state.facingYaw) * dashSpd * dt;
+      const dashSpd = ultElapsed < 0.76 ? 15.2 : 4.2;
+      const weaveOffset = ultElapsed < 0.76 ? Math.sin(ultElapsed * 24) * 0.24 : 0;
+      const moveYaw = state.facingYaw + weaveOffset;
+      state.x += Math.sin(moveYaw) * dashSpd * dt;
+      state.z += Math.cos(moveYaw) * dashSpd * dt;
 
-      const slashTimes = [0.02, 0.13, 0.24, 0.35, 0.46, 0.58];
+      const slashTimes = [0.02, 0.125, 0.23, 0.335, 0.44, 0.545, 0.65, 0.755];
       while (
         state.ultTwinSlashCount < slashTimes.length &&
         ultElapsed >= slashTimes[state.ultTwinSlashCount]
       ) {
+        const idx = state.ultTwinSlashCount;
         state.ultTwinSlashCount += 1;
-        emitRadialPulse(state.x, state.z, 4.8, 42, 0.35, (hx, hz) => {
-          spawnSkillBurst(hx, state.currentGroundY + 0.9, hz, 0x38bdf8, 6, 4.8, 0.24);
-        }, 3, state.currentGroundY, undefined, undefined, undefined, false, true, state.ultTwinSlashCount === slashTimes.length);
+        emitRadialPulse(state.x, state.z, 5.2, 44, 0.3, (hx, hz) => {
+          spawnSkillBurst(hx, state.currentGroundY + 0.9, hz, idx % 2 === 0 ? 0x38bdf8 : 0xfb7185, 6, 5.0, 0.24);
+        }, 3, state.currentGroundY, undefined, 34, 1.3, false, true, false);
         playerEffects.spawnUltEffect({
           kind: 'twin_slash_arcs',
           x: state.x,
           y: state.y,
           z: state.z,
           facingYaw: state.facingYaw,
+          crimsonAccent: idx % 2 === 1,
         });
         playerEffects.spawnWeaponSlash({
           kind: 'afterimage',
@@ -2897,54 +3149,427 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           y: state.y,
           z: state.z,
           yaw: state.facingYaw,
+          colorHex: idx % 2 === 0 ? 0x2dd4bf : 0xfb7185,
+        });
+        if (idx % 2 === 1) {
+          const aimYaw = getAimYawFrom(state.x, state.z, state.facingYaw);
+          _vec3A.set(state.x + Math.sin(aimYaw) * 0.9, state.y + 0.92, state.z + Math.cos(aimYaw) * 0.9);
+          playerEffects.spawnProjectile({
+            kind: 'twin_wave',
+            startPos: _vec3A,
+            dirX: Math.sin(aimYaw),
+            dirZ: Math.cos(aimYaw),
+            damage: 38,
+            speed: 24,
+            life: 0.48,
+            scale: 1.05,
+            isHeavyOrUlt: true,
+          });
+        }
+        soundManager.playTwinSlash((idx % 3) + 1);
+      }
+
+      if (!state.ultTwinFinaleDone && ultElapsed >= 0.9) {
+        state.ultTwinFinaleDone = true;
+        setActiveComboLabel('🌙 終結斬 · 雙刃月蝕星環！');
+        state.ultBeatShake = Math.max(state.ultBeatShake, 0.42);
+        const fx = state.x + Math.sin(state.facingYaw) * 1.1;
+        const fz = state.z + Math.cos(state.facingYaw) * 1.1;
+        emitRadialPulse(fx, fz, 6.6, 138, 1.75, (hx, hz) => {
+          spawnSkillBurst(hx, state.currentGroundY + 1.0, hz, 0xfef08a, 12, 7.2, 0.34);
+        }, 3, state.currentGroundY, undefined, 88, 1.85, true, true, true);
+        playerEffects.spawnUltEffect({
+          kind: 'twin_eclipse_cross',
+          x: state.x,
+          y: state.y,
+          z: state.z,
+          groundY: state.currentGroundY,
+          facingYaw: state.facingYaw,
         });
         playerEffects.spawnWeaponSlash({
-          kind: 'impact_ring',
-          x: state.x,
-          z: state.z,
+          kind: 'katana_flash',
+          x: fx,
+          y: state.y + 1.0,
+          z: fz,
+          length: 9.2,
+          yaw: state.facingYaw + 0.68,
+          pitch: 0.25,
+          roll: 0.42,
+          maxLife: 0.42,
           colorHex: 0x2dd4bf,
-          startScale: 0.6,
-          endScale: 4.8,
-          life: 0.24,
-          y: state.currentGroundY + 0.08,
         });
-        soundManager.playTwinSlash(((state.ultTwinSlashCount - 1) % 3) + 1);
+        playerEffects.spawnWeaponSlash({
+          kind: 'katana_flash',
+          x: fx,
+          y: state.y + 1.0,
+          z: fz,
+          length: 9.2,
+          yaw: state.facingYaw - 0.68,
+          pitch: -0.25,
+          roll: -0.42,
+          maxLife: 0.42,
+          colorHex: 0xfb7185,
+        });
+        const aimYaw = getAimYawFrom(state.x, state.z, state.facingYaw);
+        for (const s of [-0.26, 0.26]) {
+          const wYaw = aimYaw + s;
+          _vec3A.set(state.x + Math.sin(wYaw) * 1.0, state.y + 0.95, state.z + Math.cos(wYaw) * 1.0);
+          playerEffects.spawnProjectile({
+            kind: 'twin_wave',
+            startPos: _vec3A,
+            dirX: Math.sin(wYaw),
+            dirZ: Math.cos(wYaw),
+            damage: 64,
+            speed: 26,
+            life: 0.58,
+            scale: 1.35,
+            isHeavyOrUlt: true,
+          });
+        }
+        soundManager.playTwinSlash(3);
+        soundManager.playSkillBurst();
       }
-      if (prevElapsed < 0.72 && state.ultTwinTimer <= 0) {
+      if (prevElapsed < twinTotal && state.ultTwinTimer <= 0) {
         state.waistYaw = 0;
       }
     }
 
-    // 血月巨鐮無雙：猩紅死神圓舞（第 2 段 360° 血刃風暴＋吸血）
-    if (state.ultScytheTimer > 0) {
-      state.ultScytheTimer = Math.max(0, state.ultScytheTimer - dt);
-      const scytheElapsed = 0.56 - state.ultScytheTimer;
-      if (!state.ultScytheSecondDone && scytheElapsed >= 0.26) {
-        state.ultScytheSecondDone = true;
-        const healPerEnemy = Math.ceil(state.maxHp * 0.08);
-        const maxHeal = Math.ceil(state.maxHp * 0.4);
-        emitRadialPulse(state.x, state.z, 6.0, 125, 1.45, (hx, hz) => {
-          spawnSkillBurst(hx, state.currentGroundY + 0.9, hz, 0xf43f5e, 10, 6.4, 0.36);
-          if (state.ultScytheHealTotal < maxHeal && state.hp > 0) {
-            const add = Math.min(healPerEnemy, maxHeal - state.ultScytheHealTotal);
-            state.ultScytheHealTotal += add;
-            state.hp = Math.min(state.maxHp, state.hp + add);
-            spawnSkillBurst(state.x, state.y + 1.0, state.z, 0x34d399, 6, 3.8, 0.32);
-            soundManager.playHeal();
+    // ② 黑暗符文大劍無雙：【暗蝕隕星 · 連環重劈震地】（跳躍墜地 -> 符文裂地掃擊 -> 終極三連暗蝕月牙波）
+    if (state.ultGreatswordTimer > 0) {
+      const gsTotal = 1.45;
+      state.ultGreatswordTimer = Math.max(0, state.ultGreatswordTimer - dt);
+      const gsElapsed = gsTotal - state.ultGreatswordTimer;
+      const stepTimes = [0.34, 0.68, 1.06];
+      while (state.ultGreatswordStep < stepTimes.length && gsElapsed >= stepTimes[state.ultGreatswordStep]) {
+        const sIdx = state.ultGreatswordStep;
+        state.ultGreatswordStep += 1;
+        alignAttackFacing(true);
+        const fwdX = Math.sin(state.facingYaw);
+        const fwdZ = Math.cos(state.facingYaw);
+        const slamX = state.x + fwdX * (sIdx === 2 ? 2.4 : 1.8);
+        const slamZ = state.z + fwdZ * (sIdx === 2 ? 2.4 : 1.8);
+        const isFinale = sIdx === 2;
+        state.ultBeatShake = Math.max(state.ultBeatShake, isFinale ? 0.5 : 0.36);
+
+        if (sIdx === 0) {
+          setActiveComboLabel('🌙 暗蝕第一重 · 符文重壓震地');
+        } else if (sIdx === 1) {
+          setActiveComboLabel('🌙 暗蝕第二重 · 裂地大橫掃');
+        } else {
+          setActiveComboLabel('🌙 終結斬 · 暗蝕月牙滅界劈！');
+        }
+
+        emitRadialPulse(
+          slamX,
+          slamZ,
+          isFinale ? 7.8 : sIdx === 1 ? 7.2 : 6.6,
+          isFinale ? 190 : sIdx === 1 ? 125 : 110,
+          isFinale ? 2.1 : 1.45,
+          (hx, hz) => {
+            spawnSkillBurst(hx, state.currentGroundY + 0.9, hz, isFinale ? 0xfacc15 : 0xa855f7, 10, 6.8, 0.36);
+          },
+          3,
+          state.currentGroundY,
+          undefined,
+          isFinale ? 124 : 88,
+          isFinale ? 2.2 : 1.85,
+          isFinale,
+          true,
+          isFinale,
+          isFinale ? 6.5 : 0,
+          sIdx === 1 ? 1.25 : 0
+        );
+        playerEffects.spawnUltEffect({
+          kind: 'gs_eclipse_cleave',
+          x: slamX,
+          z: slamZ,
+          groundY: state.currentGroundY,
+          facingYaw: state.facingYaw,
+          isFinale,
+        });
+        if (isFinale) {
+          for (const spread of [-0.28, 0, 0.28]) {
+            const wy = state.facingYaw + spread;
+            _vec3A.set(slamX + Math.sin(wy) * 0.8, state.y + 0.95, slamZ + Math.cos(wy) * 0.8);
+            playerEffects.spawnProjectile({
+              kind: 'crescent_wave',
+              startPos: _vec3A,
+              dirX: Math.sin(wy),
+              dirZ: Math.cos(wy),
+              damage: 98,
+              speed: 23,
+              life: 0.72,
+              scale: 1.72,
+              colorHex: spread === 0 ? 0xfacc15 : 0xa855f7,
+              poiseDamage: 74,
+              shieldBreakMult: 1.8,
+              isHeavyOrUlt: true,
+            });
           }
-        }, 3, state.currentGroundY, undefined, undefined, undefined, false, true, true);
-        soundManager.playSlash(3);
+          soundManager.playBossSlam();
+          soundManager.playSkillBurst();
+        } else {
+          soundManager.playSlash(3);
+          if (sIdx === 0) soundManager.playBossSlam();
+        }
+      }
+      if (state.ultGreatswordTimer <= 0) {
+        state.waistYaw = 0;
+        state.waistLean = 0;
       }
     }
 
-    // 緋紅太刀無雙：居合連續閃斬（0.20s 無敵納刀蓄勢 → 前方扇形 8 段高速瞬閃次元斬 → 殘心收刀）
+    // ③ 血月巨鐮無雙：【血月收割 · 猩紅黑洞圓舞】（三段引力聚怪吸血圓舞 -> 滿月猩紅收割終結斬）
+    if (state.ultScytheTimer > 0) {
+      const scytheTotal = 1.35;
+      state.ultScytheTimer = Math.max(0, state.ultScytheTimer - dt);
+      const scytheElapsed = scytheTotal - state.ultScytheTimer;
+      const scytheTimes = [0.36, 0.72, 1.06];
+      const healPerEnemy = Math.ceil(state.maxHp * 0.06);
+      const maxHeal = Math.ceil(state.maxHp * 0.48);
+
+      while (state.ultScytheStep <= scytheTimes.length && scytheElapsed >= scytheTimes[state.ultScytheStep - 1]) {
+        const sIdx = state.ultScytheStep;
+        state.ultScytheStep += 1;
+        const isFinale = sIdx === 3;
+        const reach = isFinale ? 8.6 : sIdx === 2 ? 8.2 : 7.6;
+        state.ultBeatShake = Math.max(state.ultBeatShake, isFinale ? 0.48 : 0.32);
+
+        if (isFinale) {
+          setActiveComboLabel('🌙 終結斬 · 滿月猩紅收割！');
+        } else {
+          setActiveComboLabel('🌙 血月圓舞 · 猩紅引力漩渦');
+        }
+
+        playerEffects.spawnUltEffect({
+          kind: 'scythe_ring',
+          x: state.x,
+          z: state.z,
+          groundY: state.currentGroundY,
+          scale: isFinale ? 1.55 : sIdx === 2 ? 1.38 : 1.18,
+          isFinale,
+        });
+        if (!isFinale) {
+          playerEffects.spawnWeaponSlash({
+            kind: 'vortex_pull',
+            x: state.x,
+            y: state.y,
+            z: state.z,
+            groundY: state.currentGroundY,
+            colorHex: 0xf43f5e,
+            radius: reach,
+          });
+        } else {
+          playerEffects.spawnWeaponSlash({
+            kind: 'impact_ring',
+            x: state.x,
+            z: state.z,
+            colorHex: 0xfde047,
+            startScale: 0.7,
+            endScale: 8.6,
+            life: 0.44,
+            y: state.currentGroundY + 0.095,
+          });
+        }
+
+        emitRadialPulse(
+          state.x,
+          state.z,
+          reach,
+          isFinale ? 185 : sIdx === 2 ? 108 : 92,
+          isFinale ? 1.85 : -1.7,
+          (hx, hz) => {
+            spawnSkillBurst(hx, state.currentGroundY + 0.9, hz, 0xf43f5e, isFinale ? 12 : 8, 6.4, 0.36);
+            if (state.ultScytheHealTotal < maxHeal && state.hp > 0) {
+              const add = Math.min(healPerEnemy, maxHeal - state.ultScytheHealTotal);
+              state.ultScytheHealTotal += add;
+              state.hp = Math.min(state.maxHp, state.hp + add);
+              spawnSkillBurst(state.x, state.y + 1.0, state.z, 0x34d399, 6, 3.8, 0.32);
+              soundManager.playHeal();
+            }
+          },
+          3,
+          state.currentGroundY,
+          undefined,
+          isFinale ? 98 : 48,
+          isFinale ? 1.95 : 1.4,
+          isFinale,
+          true,
+          isFinale
+        );
+        soundManager.playSlash(3);
+        if (isFinale) soundManager.playBossSlam();
+      }
+      if (state.ultScytheTimer <= 0) {
+        state.waistYaw = 0;
+      }
+    }
+
+    // ④ 聖光月輪法杖無雙：【月蝕秘陣 · 星隕審判降臨】（追蹤法球群＋多點星隕光柱 -> 聖光審判巨柱終結）
+    if (state.ultStaffTimer > 0) {
+      const staffTotal = 1.55;
+      state.ultStaffTimer = Math.max(0, state.ultStaffTimer - dt);
+      const staffElapsed = staffTotal - state.ultStaffTimer;
+      const staffTimes = [0.22, 0.52, 0.82, 1.14];
+
+      while (state.ultStaffStep < staffTimes.length && staffElapsed >= staffTimes[state.ultStaffStep]) {
+        const sIdx = state.ultStaffStep;
+        state.ultStaffStep += 1;
+        const isFinale = sIdx === 3;
+
+        if (!isFinale) {
+          for (let k = 0; k < 4; k++) {
+            const ang = (k / 4) * Math.PI * 2 + sIdx * 0.55;
+            _vec3A.set(state.x + Math.cos(ang) * 0.85, state.y + 1.15, state.z + Math.sin(ang) * 0.85);
+            playerEffects.spawnProjectile({
+              kind: 'magic_orb',
+              startPos: _vec3A,
+              dirX: Math.cos(ang),
+              dirZ: Math.sin(ang),
+              damage: 44,
+              speed: 15.5,
+            });
+          }
+          // 在秘陣內或鎖定敵人位置落下星隕審判光柱
+          let sx = state.ultStaffCenterX + Math.cos(sIdx * 2.1) * 2.6;
+          let sz = state.ultStaffCenterZ + Math.sin(sIdx * 2.1) * 2.6;
+          if (cachedTargetsCount > 0) {
+            const tgt = cachedTargetsPool[sIdx % cachedTargetsCount];
+            const dSq = (tgt.x - state.ultStaffCenterX) ** 2 + (tgt.z - state.ultStaffCenterZ) ** 2;
+            if (dSq <= 11.5 * 11.5) {
+              sx = tgt.x;
+              sz = tgt.z;
+            }
+          }
+          playerEffects.spawnZoneEffect({
+            kind: 'starfall',
+            x: sx,
+            z: sz,
+            groundY: state.currentGroundY,
+            bonusDamage: 24,
+          });
+          soundManager.playMagicCast();
+        } else {
+          setActiveComboLabel('🌙 終結審判 · 聖光星隕日冕！');
+          state.ultBeatShake = Math.max(state.ultBeatShake, 0.48);
+          const cx = state.ultStaffCenterX;
+          const cz = state.ultStaffCenterZ;
+          playerEffects.spawnUltEffect({
+            kind: 'corona',
+            x: cx,
+            z: cz,
+            groundY: state.currentGroundY,
+          });
+          emitRadialPulse(cx, cz, 8.8, 215, 1.5, (hx, hz) => {
+            spawnSkillBurst(hx, state.currentGroundY + 1.0, hz, 0xfef08a, 10, 6.2, 0.36);
+          }, 3, state.currentGroundY, 4.0, 105, 1.9, true, true, true, 9.2);
+          playerEffects.spawnWeaponSlash({
+            kind: 'impact_ring',
+            x: cx,
+            z: cz,
+            colorHex: 0xfacc15,
+            startScale: 0.9,
+            endScale: 8.6,
+            life: 0.46,
+            y: state.currentGroundY + 0.068,
+          });
+          playerEffects.spawnWeaponSlash({
+            kind: 'impact_ring',
+            x: cx,
+            z: cz,
+            colorHex: 0x38bdf8,
+            startScale: 0.6,
+            endScale: 7.4,
+            life: 0.4,
+            y: state.currentGroundY + 0.092,
+          });
+          soundManager.playBossSlam();
+          soundManager.playMagicCast();
+        }
+      }
+      if (state.ultStaffTimer <= 0) {
+        state.waistYaw = 0;
+      }
+    }
+
+    // ⑤ 星辰獵月弓無雙：【星辰獵月 · 月蝕箭雨與軌道貫穿炮】（滯空後躍拉距齊射 -> 軌道星辰光砲貫穿終結）
+    if (state.ultBowTimer > 0) {
+      const bowTotal = 1.45;
+      state.ultBowTimer = Math.max(0, state.ultBowTimer - dt);
+      const bowElapsed = bowTotal - state.ultBowTimer;
+      if (bowElapsed < 0.96 && !state.grounded) {
+        state.vy = Math.max(state.vy, 1.15);
+      }
+      const bowTimes = [0.28, 0.56, 0.84, 1.08];
+      while (state.ultBowStep < bowTimes.length && bowElapsed >= bowTimes[state.ultBowStep]) {
+        const sIdx = state.ultBowStep;
+        state.ultBowStep += 1;
+        alignAttackFacing(true);
+        const aimYaw = getAimYawFrom(state.x, state.z, state.facingYaw);
+
+        if (sIdx < 3) {
+          _vec3A.set(state.x + Math.sin(aimYaw) * 0.65, Math.max(state.y + 1.05, state.currentGroundY + 1.1), state.z + Math.cos(aimYaw) * 0.65);
+          for (let s = -2; s <= 2; s++) {
+            const yaw = aimYaw + s * 0.16;
+            playerEffects.spawnProjectile({
+              kind: 'starlight_arrow',
+              startPos: _vec3A,
+              dirX: Math.sin(yaw),
+              dirZ: Math.cos(yaw),
+              damage: 34,
+              speed: 30,
+              homing: true,
+              range: 18,
+              colorHex: s % 2 === 0 ? 0xfacc15 : 0xfb7185,
+            });
+          }
+          soundManager.playBowShoot(0.9);
+        } else {
+          setActiveComboLabel('🌙 終結齊射 · 星辰軌道貫穿砲！');
+          state.ultBeatShake = Math.max(state.ultBeatShake, 0.45);
+          const dirX = Math.sin(aimYaw);
+          const dirZ = Math.cos(aimYaw);
+          const ox = state.x + dirX * 0.95;
+          const oy = Math.max(state.y + 1.0, state.currentGroundY + 1.0);
+          const oz = state.z + dirZ * 0.95;
+          playerEffects.spawnBeamZone('orbital_cannon', ox, oy, oz, dirX, dirZ, 0.68, 64);
+          _vec3A.set(ox, oy, oz);
+          playerEffects.spawnProjectile({
+            kind: 'starlight_arrow',
+            startPos: _vec3A,
+            dirX,
+            dirZ,
+            damage: 165,
+            speed: 48,
+            piercing: true,
+            range: 24,
+            scale: 1.85,
+            radius: 0.85,
+            poiseDamage: 105,
+            shieldBreakMult: 2.0,
+            colorHex: 0xfef08a,
+          });
+          const pt = findNearestForwardPoint(6.2, targets);
+          emitRadialPulse(pt.x, pt.z, 6.2, 85, 1.4, (hx, hz) => {
+            spawnSkillBurst(hx, state.currentGroundY + 0.9, hz, 0xfef08a, 10, 6.4, 0.32);
+          }, 3, state.currentGroundY, undefined, 74, 1.8, true, true, true);
+          soundManager.playSaintessBeam();
+          soundManager.playBowShoot(1.0);
+        }
+      }
+      if (state.ultBowTimer <= 0) {
+        state.waistYaw = 0;
+      }
+    }
+
+    // ⑥ 緋紅太刀無雙：【月蝕天雷 · 居合八連瞬閃】（0.18s 收刀蓄勢 → 8 段緋雷瞬閃次元斬 → 月蝕天雷終結斬 → 殘心）
     if (state.ultKatanaTimer > 0) {
+      const katanaTotal = 1.25;
       state.ultKatanaTimer = Math.max(0, state.ultKatanaTimer - dt);
-      const ultElapsed = 1.0 - state.ultKatanaTimer;
-      const flashTimes = [0.2, 0.27, 0.34, 0.41, 0.48, 0.55, 0.62, 0.7];
-      // 前方扇形閃斬軌跡角度與深度（保證無目標時亦在前方扇形內交錯瞬閃）
+      const ultElapsed = katanaTotal - state.ultKatanaTimer;
+      const flashTimes = [0.18, 0.25, 0.32, 0.39, 0.46, 0.53, 0.6, 0.68];
       const fanAngles = [-0.72, 0.64, -0.45, 0.48, -0.82, 0.76, -0.24, 0.0];
-      const fanRadii = [3.6, 4.8, 6.2, 5.4, 7.2, 6.6, 4.2, 6.0];
+      const fanRadii = [3.8, 5.0, 6.4, 5.6, 7.5, 6.8, 4.4, 6.0];
 
       while (
         state.ultKatanaFlashCount < flashTimes.length &&
@@ -2952,7 +3577,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       ) {
         const idx = state.ultKatanaFlashCount;
         state.ultKatanaFlashCount += 1;
-        const isFinale = idx === flashTimes.length - 1;
+        const isLastStep = idx === flashTimes.length - 1;
+        const prevFlashX = state.x;
+        const prevFlashZ = state.z;
 
         playerEffects.spawnWeaponSlash({
           kind: 'afterimage',
@@ -2968,19 +3595,18 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         let targetZ = state.ultKatanaOriginZ + Math.cos(fanYaw) * fanRadii[idx];
         let dashDirYaw = Math.atan2(targetX - state.x, targetZ - state.z);
 
-        if (ultKatanaTargets.length > 0 && !isFinale) {
+        if (ultKatanaTargets.length > 0 && !isLastStep) {
           const tgt = ultKatanaTargets[idx % ultKatanaTargets.length];
           const tdx = tgt.x - state.x;
           const tdz = tgt.z - state.z;
           const dist = Math.hypot(tdx, tdz);
           if (dist > 0.2) {
             dashDirYaw = Math.atan2(tdx, tdz);
-            const stepLen = Math.min(3.8, dist * 0.92 + 0.85);
+            const stepLen = Math.min(4.2, dist * 0.92 + 0.85);
             targetX = state.x + (tdx / dist) * stepLen;
             targetZ = state.z + (tdz / dist) * stepLen;
           }
-        } else if (isFinale && ultKatanaTargets.length > 0) {
-          // 終結一閃取前方扇形目標群重心
+        } else if (isLastStep && ultKatanaTargets.length > 0) {
           let sumX = 0;
           let sumZ = 0;
           for (let k = 0; k < ultKatanaTargets.length; k++) {
@@ -2992,34 +3618,46 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           dashDirYaw = Math.atan2(targetX - state.x, targetZ - state.z);
         }
 
-        const midX = (state.x + targetX) * 0.5;
-        const midZ = (state.z + targetZ) * 0.5;
+        const midX = (prevFlashX + targetX) * 0.5;
+        const midZ = (prevFlashZ + targetZ) * 0.5;
         state.facingYaw = dashDirYaw;
         state.x = targetX;
         state.z = targetZ;
 
-        const crit = rollKatanaCritDamage(isFinale ? 96 : 46, isFinale ? 0.9 : 0.78, isFinale ? 1.88 : 1.72);
-        const poiseDmg = isFinale ? 92 : 46;
+        // 瞬閃路徑綻放緋金雷電弧線
+        playerEffects.spawnUltEffect({
+          kind: 'katana_thunder',
+          x: prevFlashX,
+          y: state.y + 0.9,
+          z: prevFlashZ,
+          targetX,
+          targetY: state.y + 0.95,
+          targetZ,
+          scale: isLastStep ? 1.25 : 0.9,
+          colorHex: idx % 2 === 0 ? 0xe11d48 : 0xfacc15,
+        });
+
+        const crit = rollKatanaCritDamage(isLastStep ? 92 : 48, isLastStep ? 0.9 : 0.8, isLastStep ? 1.88 : 1.72);
+        const poiseDmg = isLastStep ? 76 : 52;
         emitRadialPulse(
           targetX,
           targetZ,
-          isFinale ? 6.4 : 4.7,
+          isLastStep ? 6.2 : 5.0,
           crit.damage,
-          isFinale ? 1.75 : 0.45,
+          isLastStep ? 1.2 : 0.45,
           (hx, hz) => {
-            spawnSkillBurst(hx, state.currentGroundY + 0.9, hz, 0xfb7185, isFinale ? 14 : 6, 6.4, 0.3);
+            spawnSkillBurst(hx, state.currentGroundY + 0.9, hz, 0xfb7185, isLastStep ? 12 : 6, 6.4, 0.3);
           },
           3,
           state.currentGroundY,
           undefined,
           poiseDmg,
-          2.15,
+          2.2,
           crit.isCrit,
           true,
-          isFinale
+          false
         );
 
-        // 場上綻放多道交錯緋紅次元斬閃光線條
         const basePitch = (idx % 2 === 0 ? 0.42 : -0.42) + (Math.random() - 0.5) * 0.28;
         const baseRoll = (idx % 2 === 0 ? 1 : -1) * (0.58 + Math.random() * 0.42);
         playerEffects.spawnWeaponSlash({
@@ -3027,11 +3665,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           x: midX,
           y: state.y + 0.96,
           z: midZ,
-          length: isFinale ? 10.6 : 6.8,
+          length: isLastStep ? 10.6 : 7.0,
           yaw: dashDirYaw + (Math.random() - 0.5) * 0.65,
           pitch: basePitch,
           roll: baseRoll,
-          maxLife: isFinale ? 0.44 : 0.32,
+          maxLife: isLastStep ? 0.44 : 0.32,
           colorHex: 0xe11d48,
         });
         playerEffects.spawnWeaponSlash({
@@ -3039,96 +3677,113 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           x: targetX,
           y: state.y + 1.06,
           z: targetZ,
-          length: isFinale ? 9.4 : 5.8,
+          length: isLastStep ? 9.4 : 6.0,
           yaw: dashDirYaw + Math.PI * 0.48 + (Math.random() - 0.5) * 0.55,
           pitch: -basePitch,
           roll: -baseRoll,
-          maxLife: isFinale ? 0.46 : 0.3,
+          maxLife: isLastStep ? 0.46 : 0.3,
           colorHex: 0xf43f5e,
         });
-        if (isFinale) {
-          const fanCenterX = state.ultKatanaOriginX + Math.sin(state.ultKatanaBaseYaw) * 4.6;
-          const fanCenterZ = state.ultKatanaOriginZ + Math.cos(state.ultKatanaBaseYaw) * 4.6;
-          playerEffects.spawnWeaponSlash({
-            kind: 'katana_flash',
-            x: targetX,
-            y: state.y + 1.18,
-            z: targetZ,
-            length: 11.2,
-            yaw: state.ultKatanaBaseYaw + 0.72,
-            pitch: 0.14,
-            roll: 0.28,
-            maxLife: 0.48,
-            colorHex: 0xfb7185,
-          });
-          playerEffects.spawnWeaponSlash({
-            kind: 'katana_flash',
-            x: fanCenterX,
-            y: state.y + 1.08,
-            z: fanCenterZ,
-            length: 10.4,
-            yaw: state.ultKatanaBaseYaw - 0.72,
-            pitch: -0.18,
-            roll: -0.32,
-            maxLife: 0.46,
-            colorHex: 0xffe4e6,
-          });
-          emitRadialPulse(
-            fanCenterX,
-            fanCenterZ,
-            5.8,
-            Math.round(crit.damage * 0.55),
-            1.4,
-            undefined,
-            3,
-            state.currentGroundY,
-            undefined,
-            64,
-            2.15,
-            crit.isCrit,
-            true,
-            true
-          );
-          playerEffects.spawnWeaponSlash({
-            kind: 'impact_ring',
-            x: targetX,
-            z: targetZ,
-            colorHex: 0xe11d48,
-            startScale: 0.75,
-            endScale: 6.4,
-            life: 0.4,
-            y: state.currentGroundY + 0.08,
-          });
-          playerEffects.spawnWeaponSlash({
-            kind: 'impact_ring',
-            x: targetX,
-            z: targetZ,
-            colorHex: 0xffe4e6,
-            startScale: 0.45,
-            endScale: 5.0,
-            life: 0.34,
-            y: state.currentGroundY + 0.085,
-          });
-          spawnSkillBurst(targetX, state.y + 1.0, targetZ, 0xffe4e6, 26, 9.8, 0.42);
-        } else {
-          playerEffects.spawnWeaponSlash({
-            kind: 'impact_ring',
-            x: targetX,
-            z: targetZ,
-            colorHex: 0xe11d48,
-            startScale: 0.45,
-            endScale: 4.1,
-            life: 0.22,
-            y: state.currentGroundY + 0.08,
-          });
-        }
+        playerEffects.spawnWeaponSlash({
+          kind: 'impact_ring',
+          x: targetX,
+          z: targetZ,
+          colorHex: idx % 2 === 0 ? 0xe11d48 : 0xfacc15,
+          startScale: 0.45,
+          endScale: isLastStep ? 5.8 : 4.2,
+          life: 0.24,
+          y: state.currentGroundY + (idx % 2 === 0 ? 0.065 : 0.088),
+        });
         soundManager.playKatanaUltFlash(idx);
       }
 
-      if (!state.ultKatanaFinaleDone && ultElapsed >= 0.84) {
+      if (!state.ultKatanaFinaleDone && ultElapsed >= 0.86) {
         state.ultKatanaFinaleDone = true;
+        setActiveComboLabel('🌙 終結斬 · 居合月蝕天雷破！');
+        state.ultBeatShake = Math.max(state.ultBeatShake, 0.48);
+
+        const fx = state.x;
+        const fz = state.z;
+        const crit = rollKatanaCritDamage(145, 1.0, 1.95);
+        emitRadialPulse(
+          fx,
+          fz,
+          7.4,
+          crit.damage,
+          1.95,
+          (hx, hz) => {
+            spawnSkillBurst(hx, state.currentGroundY + 1.0, hz, 0xfef08a, 14, 8.2, 0.38);
+          },
+          3,
+          state.currentGroundY,
+          undefined,
+          118,
+          2.35,
+          true,
+          true,
+          true
+        );
+
+        // 3 道縱貫天際的緋金天雷劈落 + 大型 X 型次元閃斬
+        for (let t = 0; t < 3; t++) {
+          const ang = (t / 3) * Math.PI * 2;
+          playerEffects.spawnUltEffect({
+            kind: 'katana_thunder',
+            x: fx + Math.cos(ang) * (t === 0 ? 0 : 1.8),
+            y: state.currentGroundY,
+            z: fz + Math.sin(ang) * (t === 0 ? 0 : 1.8),
+            isVertical: true,
+            scale: t === 0 ? 1.55 : 1.15,
+            colorHex: t === 0 ? 0xfacc15 : 0xe11d48,
+          });
+        }
+        playerEffects.spawnWeaponSlash({
+          kind: 'katana_flash',
+          x: fx,
+          y: state.y + 1.16,
+          z: fz,
+          length: 12.4,
+          yaw: state.ultKatanaBaseYaw + 0.72,
+          pitch: 0.16,
+          roll: 0.28,
+          maxLife: 0.5,
+          colorHex: 0xe11d48,
+        });
+        playerEffects.spawnWeaponSlash({
+          kind: 'katana_flash',
+          x: fx,
+          y: state.y + 1.1,
+          z: fz,
+          length: 11.6,
+          yaw: state.ultKatanaBaseYaw - 0.72,
+          pitch: -0.18,
+          roll: -0.32,
+          maxLife: 0.48,
+          colorHex: 0xfacc15,
+        });
+        playerEffects.spawnWeaponSlash({
+          kind: 'impact_ring',
+          x: fx,
+          z: fz,
+          colorHex: 0xe11d48,
+          startScale: 0.85,
+          endScale: 7.4,
+          life: 0.44,
+          y: state.currentGroundY + 0.062,
+        });
+        playerEffects.spawnWeaponSlash({
+          kind: 'impact_ring',
+          x: fx,
+          z: fz,
+          colorHex: 0xfef08a,
+          startScale: 0.5,
+          endScale: 5.8,
+          life: 0.36,
+          y: state.currentGroundY + 0.09,
+        });
+        spawnSkillBurst(fx, state.y + 1.0, fz, 0xffe4e6, 26, 9.8, 0.42);
+        soundManager.playBossSlam();
         soundManager.playKatanaDraw();
-        spawnSkillBurst(state.x, state.y + 0.78, state.z, 0xfb7185, 14, 5.2, 0.32);
       }
       if (state.ultKatanaTimer <= 0) {
         state.waistYaw = 0;
@@ -3147,6 +3802,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.comboResetTimer = Math.max(0, state.comboResetTimer - dt);
         if (state.comboResetTimer <= 0) {
           state.lightComboStep = 0;
+          state.heavyChainStep = 1;
           state.scytheAltCount = 0;
           state.lastActionWasHeavy = false;
         }
@@ -3225,7 +3881,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       }
     } else if (
       state.actionMode === 'heavy' &&
-      (state.heavyKind === 'tb_c4' || state.heavyKind === 'tb_c5')
+      (state.heavyKind === 'tb_c4' ||
+        state.heavyKind === 'tb_c5' ||
+        state.heavyKind === 'tb_c2_finisher')
     ) {
       if (hasLockDir) {
         state.facingYaw = lerpAngle(state.facingYaw, lockYaw, 1 - Math.exp(-12 * dt));
@@ -3238,14 +3896,19 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         const targetYaw = Math.atan2(input.x, input.z);
         state.facingYaw = lerpAngle(state.facingYaw, targetYaw, 1 - Math.exp(-7 * dt));
       }
-      const rushSpeed = state.heavyKind === 'tb_c5' ? 13.0 : 11.4;
+      const rushSpeed =
+        state.heavyKind === 'tb_c5' ? 13.0 : state.heavyKind === 'tb_c2_finisher' ? 9.4 : 11.4;
       const isFlipEnd = state.heavyKind === 'tb_c5' && state.attackTimer / state.attackDuration > 0.76;
       const dirSign = isFlipEnd ? -1 : 1;
       state.x += Math.sin(state.facingYaw) * rushSpeed * dirSign * dt;
       state.z += Math.cos(state.facingYaw) * rushSpeed * dirSign * dt;
       speedRatio = 1.25;
     } else if (state.ultKatanaTimer > 0) {
-      speedRatio = state.ultKatanaTimer <= 0.8 && state.ultKatanaTimer >= 0.2 ? 1.55 : 0;
+      speedRatio = state.ultKatanaTimer <= 1.07 && state.ultKatanaTimer >= 0.35 ? 1.55 : 0;
+    } else if (state.ultTwinTimer > 0) {
+      speedRatio = 1.45;
+    } else if (state.ultGreatswordTimer > 0 || state.ultScytheTimer > 0) {
+      speedRatio = 0.6;
     } else if (input.lenSq > 0.001) {
       const baseSpeed =
         currentWeapon === 'twinblades' ? 6.1 * 1.15 : currentWeapon === 'katana' ? 6.1 * 1.1 : 6.1;
@@ -3619,64 +4282,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             state.inHitWindow = t < 0.58;
             slashProgress = Math.min(1.06, 1 + over);
           }
-        } else if (step === 3) {
-          if (curve.phase === 'windup') {
-            const e = curve.windupE;
-            targetPivotPosX = THREE.MathUtils.lerp(idleTwinRPosX, -0.56, e);
-            targetPivotPosY = THREE.MathUtils.lerp(idleTwinRPosY, 0.84, e);
-            targetPivotPosZ = THREE.MathUtils.lerp(idleTwinRPosZ, 0.2, e);
-            freeLeftTargetX = THREE.MathUtils.lerp(0.42, 0.56, e);
-            freeLeftTargetY = THREE.MathUtils.lerp(0.64, 0.84, e);
-            freeLeftTargetZ = THREE.MathUtils.lerp(0.28, 0.2, e);
-            wpX = THREE.MathUtils.lerp(idleWpX, -0.15, e);
-            wpY = THREE.MathUtils.lerp(idleWpY, -0.6, e);
-            wpZ = THREE.MathUtils.lerp(idleWpZ, 1.12, e);
-            targetLeftRotX = THREE.MathUtils.lerp(0.48, -0.15, e);
-            targetLeftRotY = THREE.MathUtils.lerp(0.25, 0.6, e);
-            targetLeftRotZ = THREE.MathUtils.lerp(-0.42, -1.12, e);
-            targetWaistLean = THREE.MathUtils.lerp(0, -0.12, e);
-          } else if (curve.phase === 'snap') {
-            const e = curve.snapE;
-            if (prevT < 0.25) {
-              triggerSlashReleaseLunge();
-              triggerSnapSlashEffects(0x2dd4bf, false, true);
-              state.earPitchVel -= 6.0;
-            }
-            targetPivotPosX = THREE.MathUtils.lerp(-0.56, 0.12, e);
-            targetPivotPosY = THREE.MathUtils.lerp(0.84, 0.58, e);
-            targetPivotPosZ = THREE.MathUtils.lerp(0.2, 0.5, e);
-            wpX = THREE.MathUtils.lerp(-0.15, 1.28, e);
-            wpY = THREE.MathUtils.lerp(-0.6, 1.85, e);
-            wpZ = THREE.MathUtils.lerp(1.12, 0.52, e);
-            freeLeftTargetX = THREE.MathUtils.lerp(0.56, -0.12, e);
-            freeLeftTargetY = THREE.MathUtils.lerp(0.84, 0.62, e);
-            freeLeftTargetZ = THREE.MathUtils.lerp(0.2, 0.5, e);
-            targetLeftRotX = THREE.MathUtils.lerp(-0.15, 1.28, e);
-            targetLeftRotY = THREE.MathUtils.lerp(0.6, -1.85, e);
-            targetLeftRotZ = THREE.MathUtils.lerp(-1.12, -0.52, e);
-            targetWaistLean = THREE.MathUtils.lerp(-0.12, 0.28, e);
-            state.inHitWindow = true;
-            slashProgress = e;
-          } else {
-            const over = curve.followHoldOvershoot;
-            const e = curve.returnE;
-            targetPivotPosX = THREE.MathUtils.lerp(0.12, idleTwinRPosX, e);
-            targetPivotPosY = THREE.MathUtils.lerp(0.58, idleTwinRPosY, e);
-            targetPivotPosZ = THREE.MathUtils.lerp(0.5, idleTwinRPosZ, e);
-            wpX = THREE.MathUtils.lerp(1.28 + over * 0.55, idleWpX, e);
-            wpY = THREE.MathUtils.lerp(1.85 + over * 0.9, idleWpY, e);
-            wpZ = THREE.MathUtils.lerp(0.52, idleWpZ, e);
-            freeLeftTargetX = THREE.MathUtils.lerp(-0.12, 0.42, e);
-            freeLeftTargetY = THREE.MathUtils.lerp(0.62, 0.64, e);
-            freeLeftTargetZ = THREE.MathUtils.lerp(0.5, 0.28, e);
-            targetLeftRotX = THREE.MathUtils.lerp(1.28 + over * 0.55, 0.48, e);
-            targetLeftRotY = THREE.MathUtils.lerp(-1.85 - over * 0.9, 0.25, e);
-            targetLeftRotZ = THREE.MathUtils.lerp(-0.52, -0.42, e);
-            targetWaistLean = THREE.MathUtils.lerp(0.28, 0, e);
-            state.inHitWindow = t < 0.58;
-            slashProgress = Math.min(1.06, 1 + over);
-          }
         } else {
+          // 雙刀 L3 終結：疾風十字 360° 旋斬
           if (curve.phase === 'windup') {
             const e = curve.windupE;
             targetWaistYaw = THREE.MathUtils.lerp(0, -0.55, e);
@@ -3758,13 +4365,26 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           staffCastAnchor.getWorldPosition(_vec3A);
           _vec3A.y = state.y + 0.96;
           const aimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
-          playerEffects.spawnProjectile({
-            kind: 'magic_orb',
-            startPos: _vec3A,
-            dirX: Math.sin(aimYaw),
-            dirZ: Math.cos(aimYaw),
-            damage: step === 4 ? 36 : 28,
-          });
+          if (step === 4) {
+            for (let s = -1; s <= 1; s += 2) {
+              const orbYaw = aimYaw + s * 0.18;
+              playerEffects.spawnProjectile({
+                kind: 'magic_orb',
+                startPos: _vec3A,
+                dirX: Math.sin(orbYaw),
+                dirZ: Math.cos(orbYaw),
+                damage: 24,
+              });
+            }
+          } else {
+            playerEffects.spawnProjectile({
+              kind: 'magic_orb',
+              startPos: _vec3A,
+              dirX: Math.sin(aimYaw),
+              dirZ: Math.cos(aimYaw),
+              damage: 28,
+            });
+          }
           if (state.moonlightResonance) {
             playerEffects.spawnProjectile({
               kind: 'twin_wave',
@@ -3807,6 +4427,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           bowMuzzleAnchor.getWorldPosition(_vec3A);
           _vec3A.y = state.y + 0.92;
           const baseAimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
+          if (step >= 3 && input.x * fwdX + input.z * fwdZ < -0.25) {
+            // 拉距風箏微退步
+            state.lungeVx = -fwdX * 3.6;
+            state.lungeVz = -fwdZ * 3.6;
+          }
           if (step === 2 || step === 4) {
             const spread = step === 4 ? 0.12 : 0.08;
             for (let s = -1; s <= 1; s += 2) {
@@ -4052,44 +4677,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               state.inHitWindow = t < 0.58;
               slashProgress = Math.min(1.06, 1 + over);
             }
-          } else if (step === 3) {
-            if (curve.phase === 'windup') {
-              const e = curve.windupE;
-              wpX = THREE.MathUtils.lerp(idleWpX, -0.22, e);
-              wpY = THREE.MathUtils.lerp(idleWpY, -0.4, e);
-              wpZ = THREE.MathUtils.lerp(idleWpZ, 1.28, e);
-              targetWaistYaw = THREE.MathUtils.lerp(0, -0.52, e);
-              targetWaistLean = THREE.MathUtils.lerp(0, 0.16, e);
-              useLeftGrip = false;
-            } else if (curve.phase === 'snap') {
-              const e = curve.snapE;
-              if (prevT < 0.25) {
-                triggerSlashReleaseLunge();
-                triggerSnapSlashEffects(0xe11d48, false, true);
-                state.earPitchVel -= 4.8;
-              }
-              wpX = THREE.MathUtils.lerp(-0.22, 0.34, e);
-              wpY = THREE.MathUtils.lerp(-0.4, 2.7, e);
-              wpZ = THREE.MathUtils.lerp(1.28, 1.16, e);
-              targetWaistYaw = THREE.MathUtils.lerp(-0.52, 0.62, e);
-              targetWaistLean = 0.28;
-              useLeftGrip = false;
-              state.inHitWindow = true;
-              slashProgress = e;
-            } else {
-              const over = curve.followHoldOvershoot;
-              const e = curve.returnE;
-              wpX = THREE.MathUtils.lerp(0.34, idleWpX, e);
-              wpY = THREE.MathUtils.lerp(2.7 + over * 1.4, idleWpY, e);
-              wpZ = THREE.MathUtils.lerp(1.16, idleWpZ, e);
-              targetWaistYaw = THREE.MathUtils.lerp(0.62 + over * 0.65, 0, e);
-              targetWaistLean = THREE.MathUtils.lerp(0.28, 0, e);
-              useLeftGrip = e > 0.35;
-              state.inHitWindow = t < 0.58;
-              slashProgress = Math.min(1.06, 1 + over);
-            }
           } else {
-            // L4 · 居合迅影穿身斬（0~25% 壓身收刀 -> 25~45% 無敵穿身極速一閃 -> 45~100% 殘心收勢）
+            // L3 · 居合迅影穿身斬（0~25% 壓身收刀 -> 25~45% 無敵穿身極速一閃 -> 45~100% 殘心收勢）
             if (curve.phase === 'windup') {
               const e = curve.windupE;
               useLeftGrip = false;
@@ -4396,8 +4985,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         spirits.onResonancePulse(_vec3A, targets, state.hasLockedTarget ? state.lockedTarget : null);
       }
 
-      // 輸入預讀緩衝可取消點：判定窗口結束（約進度 75%）無縫銜接下一段連招
-      const cancelPoint = isBow ? 0.72 : 0.75;
+      // 輸入預讀緩衝可取消點：判定窗口結束（約進度 72%~75%）無縫銜接下一段連招
+      const cancelPoint = isBow || isTwin || isKatana ? 0.72 : 0.75;
       if (state.queuedAction && t >= cancelPoint) {
         const queued = state.queuedAction;
         state.queuedAction = null;
@@ -4407,7 +4996,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             startHeavyAction(next.kind, next.chainStep);
           }
         } else if (queued === 'light') {
-          startLightStep((step % 4) + 1);
+          const maxSteps = getWeaponLightMaxSteps(currentWeapon);
+          startLightStep((step % maxSteps) + 1);
         }
       } else if (t >= 1) {
         state.actionMode = 'idle';
@@ -4464,15 +5054,49 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             state.earPitchVel -= 7.5;
 
             if (hk === 'gs_c1') {
-              playerEffects.spawnWeaponSlash({
-                kind: 'c1_guard_break',
-                x: state.x + fwdX * 1.15,
-                y: state.y + 0.92,
-                z: state.z + fwdZ * 1.15,
-                groundY: resolvedGroundY,
-                yaw: state.facingYaw,
-                colorHex: 0x38bdf8,
-              });
+              if (state.heavyChainStep === 2) {
+                emitRadialPulse(
+                  state.x + fwdX * 1.1,
+                  state.z + fwdZ * 1.1,
+                  3.6,
+                  72,
+                  1.5,
+                  (hx, hz) => {
+                    spawnSkillBurst(hx, resolvedGroundY + 0.8, hz, 0x38bdf8, 10, 6.2, 0.34);
+                  },
+                  3,
+                  resolvedGroundY,
+                  undefined,
+                  94,
+                  2.0,
+                  state.currentIsCrit,
+                  false,
+                  false,
+                  0,
+                  1.35
+                );
+                playerEffects.spawnWeaponSlash({
+                  kind: 'impact_ring',
+                  x: state.x + fwdX * 1.1,
+                  z: state.z + fwdZ * 1.1,
+                  colorHex: 0x38bdf8,
+                  startScale: 0.5,
+                  endScale: 3.9,
+                  life: 0.34,
+                  y: resolvedGroundY + 0.08,
+                });
+                soundManager.playBossSlam();
+              } else {
+                playerEffects.spawnWeaponSlash({
+                  kind: 'c1_guard_break',
+                  x: state.x + fwdX * 1.15,
+                  y: state.y + 0.92,
+                  z: state.z + fwdZ * 1.15,
+                  groundY: resolvedGroundY,
+                  yaw: state.facingYaw,
+                  colorHex: 0x38bdf8,
+                });
+              }
             } else if (isC2Launcher) {
               playerEffects.spawnWeaponSlash({
                 kind: 'c2_rising_dragon',
@@ -4622,7 +5246,15 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       else if (hk.startsWith('tb_')) {
         useLeftGrip = false;
         const hitCount =
-          hk === 'tb_c1' ? 2 : hk === 'tb_c2' ? 3 : hk === 'tb_c3' ? 4 : hk === 'tb_c4' ? 6 : 8;
+          hk === 'tb_c1' || hk === 'tb_c1_finisher'
+            ? 2
+            : hk === 'tb_c2'
+              ? 3
+              : hk === 'tb_c3' || hk === 'tb_c2_finisher'
+                ? 4
+                : hk === 'tb_c4'
+                  ? 6
+                  : 8;
         const spinEnd = hk === 'tb_c5' ? 0.76 : 0.92;
         const inFlurry = t < spinEnd;
 
@@ -4654,8 +5286,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           slashVfx2.visible = true;
           slashVfx.rotation.y = -t * Math.PI * 10;
           slashVfx2.rotation.y = t * Math.PI * 10;
-          slashVfx.scale.setScalar(hk === 'tb_c4' || hk === 'tb_c5' ? 1.15 : 0.95);
-          slashVfx2.scale.setScalar(hk === 'tb_c4' || hk === 'tb_c5' ? 1.1 : 0.95);
+          slashVfx.scale.setScalar(
+            hk === 'tb_c4' || hk === 'tb_c5' || hk === 'tb_c2_finisher' ? 1.15 : 0.95
+          );
+          slashVfx2.scale.setScalar(
+            hk === 'tb_c4' || hk === 'tb_c5' || hk === 'tb_c2_finisher' ? 1.1 : 0.95
+          );
 
           const interval = spinEnd / hitCount;
           while (state.stepBurstIndex < hitCount && t >= state.stepBurstIndex * interval + 0.03) {
@@ -4692,6 +5328,65 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                   colorHex: 0x2dd4bf,
                 });
               }
+            } else if (hk === 'tb_c1_finisher') {
+              emitRadialPulse(
+                state.x + fwdX * 0.75,
+                state.z + fwdZ * 0.75,
+                2.95,
+                isFinale ? 40 : 28,
+                isFinale ? 1.4 : 0.6,
+                undefined,
+                3,
+                resolvedGroundY,
+                undefined,
+                isFinale ? 68 : 42,
+                1.9
+              );
+              if (isFinale) {
+                _vec3A.set(state.x + fwdX * 0.85, state.y + 0.9, state.z + fwdZ * 0.85);
+                const aimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
+                for (let s = -1; s <= 1; s += 2) {
+                  const wYaw = aimYaw + s * 0.22;
+                  playerEffects.spawnProjectile({
+                    kind: 'twin_wave',
+                    startPos: _vec3A,
+                    dirX: Math.sin(wYaw),
+                    dirZ: Math.cos(wYaw),
+                    damage: 34,
+                    speed: 22,
+                    life: 0.44,
+                    scale: 0.74,
+                    colorHex: 0x2dd4bf,
+                    poiseDamage: 46,
+                    shieldBreakMult: 1.9,
+                    isHeavyOrUlt: true,
+                  });
+                }
+                playerEffects.spawnWeaponSlash({
+                  kind: 'katana_flash',
+                  x: state.x + fwdX * 1.4,
+                  y: state.y + 0.94,
+                  z: state.z + fwdZ * 1.4,
+                  length: 4.4,
+                  yaw: aimYaw + 0.35,
+                  pitch: 0.28,
+                  roll: 0.45,
+                  maxLife: 0.26,
+                  colorHex: 0x2dd4bf,
+                });
+                playerEffects.spawnWeaponSlash({
+                  kind: 'katana_flash',
+                  x: state.x + fwdX * 1.4,
+                  y: state.y + 0.94,
+                  z: state.z + fwdZ * 1.4,
+                  length: 4.4,
+                  yaw: aimYaw - 0.35,
+                  pitch: -0.28,
+                  roll: -0.45,
+                  maxLife: 0.26,
+                  colorHex: 0x5eead4,
+                });
+              }
             } else if (hk === 'tb_c2') {
               emitRadialPulse(
                 state.x + fwdX * 0.55,
@@ -4719,6 +5414,55 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                   groundY: resolvedGroundY,
                   yaw: state.facingYaw,
                   colorHex: 0x2dd4bf,
+                });
+              }
+            } else if (hk === 'tb_c2_finisher') {
+              if (hitIdx === 1) {
+                playerEffects.spawnWeaponSlash({
+                  kind: 'afterimage',
+                  x: state.x,
+                  y: state.y,
+                  z: state.z,
+                  yaw: state.facingYaw,
+                  colorHex: 0x2dd4bf,
+                });
+              }
+              emitRadialPulse(
+                state.x,
+                state.z,
+                isFinale ? 3.4 : 2.7,
+                isFinale ? 42 : 24,
+                isFinale ? 1.5 : 0.55,
+                undefined,
+                3,
+                resolvedGroundY,
+                undefined,
+                isFinale ? 74 : 32,
+                1.75,
+                false,
+                false,
+                false,
+                isFinale ? 5.2 : 3.2
+              );
+              if (isFinale) {
+                playerEffects.spawnWeaponSlash({
+                  kind: 'c2_rising_dragon',
+                  x: state.x + fwdX * 0.8,
+                  y: state.y + 0.9,
+                  z: state.z + fwdZ * 0.8,
+                  groundY: resolvedGroundY,
+                  yaw: state.facingYaw,
+                  colorHex: 0x2dd4bf,
+                });
+                playerEffects.spawnWeaponSlash({
+                  kind: 'impact_ring',
+                  x: state.x,
+                  z: state.z,
+                  colorHex: 0x2dd4bf,
+                  startScale: 0.5,
+                  endScale: 3.6,
+                  life: 0.28,
+                  y: resolvedGroundY + 0.08,
                 });
               }
             } else if (hk === 'tb_c3') {
@@ -4918,6 +5662,15 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               yaw: baseAimYaw,
               colorHex: 0xa855f7,
             });
+            playerEffects.spawnWeaponSlash({
+              kind: 'arcane_sigil',
+              x: state.x,
+              y: state.y + 0.9,
+              z: state.z,
+              groundY: resolvedGroundY,
+              colorHex: 0xa855f7,
+              radius: 2.2,
+            });
           } else if (hk === 'ms_c3') {
             const pt = findNearestForwardPoint(4.8, targets);
             playerEffects.spawnZoneEffect({
@@ -4934,6 +5687,15 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               z: pt.z,
               groundY: resolvedGroundY,
               colorHex: 0xa855f7,
+              radius: 3.4,
+            });
+            playerEffects.spawnWeaponSlash({
+              kind: 'arcane_sigil',
+              x: pt.x,
+              y: resolvedGroundY + 0.9,
+              z: pt.z,
+              groundY: resolvedGroundY,
+              colorHex: 0xc084fc,
               radius: 3.4,
             });
           } else if (hk === 'ms_c4') {
@@ -5011,6 +5773,15 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                 groundY: resolvedGroundY,
                 yaw: state.facingYaw,
                 colorHex: 0xf43f5e,
+              });
+              playerEffects.spawnWeaponSlash({
+                kind: 'vortex_pull',
+                x: state.x + fwdX * 1.35,
+                y: state.y + 0.9,
+                z: state.z + fwdZ * 1.35,
+                groundY: resolvedGroundY,
+                colorHex: 0xf43f5e,
+                radius: 4.2,
               });
               playerEffects.spawnWeaponSlash({
                 kind: 'impact_ring',
@@ -5119,13 +5890,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                   colorHex: 0xf43f5e,
                 });
               } else if (hk === 'bs_c3') {
-                // C3 前段狂風連斬預擊
+                // C3 前段狂風連斬預擊（向心收攏）
                 emitRadialPulse(
                   state.x,
                   state.z,
-                  4.1,
+                  4.3,
                   28,
-                  0.4,
+                  -0.65,
                   (hx, hz) => healRabbit(6, hx, hz),
                   3,
                   resolvedGroundY,
@@ -5213,7 +5984,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       // ⑤ 緋紅太刀：納刀居合與次元切裂重擊動作 (C1 ~ C5)
       // -----------------------------------------------------------------
       else if (hk.startsWith('kt_')) {
-        if (hk === 'kt_c1' || hk === 'kt_c2') {
+        if (hk === 'kt_c1' || hk === 'kt_c2' || hk === 'kt_c1_flash') {
+          const isFlash2 = hk === 'kt_c1_flash';
           if (curve.phase === 'windup') {
             // 壓低身形左手護鞘納刀蓄勢 (0 ~ 25%)
             const e = curve.windupE;
@@ -5224,18 +5996,18 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             targetPivotPosX = THREE.MathUtils.lerp(weaponPivotBasePos.x, 0.22, e);
             targetPivotPosY = THREE.MathUtils.lerp(weaponPivotBasePos.y, 0.34, e);
             targetPivotPosZ = THREE.MathUtils.lerp(weaponPivotBasePos.z, 0.06, e);
-            wpX = THREE.MathUtils.lerp(idleWpX, -0.4, e);
-            wpY = THREE.MathUtils.lerp(idleWpY, -0.65, e);
-            wpZ = THREE.MathUtils.lerp(idleWpZ, 1.42, e);
-            targetWaistYaw = THREE.MathUtils.lerp(0, -0.58, e);
+            wpX = THREE.MathUtils.lerp(idleWpX, isFlash2 ? 0.28 : -0.4, e);
+            wpY = THREE.MathUtils.lerp(idleWpY, isFlash2 ? 2.55 : -0.65, e);
+            wpZ = THREE.MathUtils.lerp(idleWpZ, isFlash2 ? 1.2 : 1.42, e);
+            targetWaistYaw = THREE.MathUtils.lerp(0, isFlash2 ? 0.58 : -0.58, e);
             targetWaistLean = THREE.MathUtils.lerp(0, 0.28, e);
           } else if (curve.phase === 'snap') {
             const e = curve.snapE;
             if (prevT < 0.25) {
               triggerSlashReleaseLunge();
-              triggerSnapSlashEffects(0xe11d48, hk === 'kt_c1', false, 0.02);
-              slashVfx.scale.setScalar(1.28);
-              soundManager.playKatanaSlash(hk === 'kt_c1' ? 3 : 2);
+              triggerSnapSlashEffects(0xe11d48, hk === 'kt_c1' || isFlash2, isFlash2, 0.02);
+              slashVfx.scale.setScalar(isFlash2 ? 1.45 : 1.28);
+              soundManager.playKatanaSlash(hk === 'kt_c1' || isFlash2 ? 3 : 2);
               if (hk === 'kt_c1') {
                 playerEffects.spawnWeaponSlash({
                   kind: 'c1_guard_break',
@@ -5257,6 +6029,45 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                   roll: 0.28,
                   maxLife: 0.28,
                   colorHex: 0xe11d48,
+                });
+              } else if (isFlash2) {
+                playerEffects.spawnWeaponSlash({
+                  kind: 'c1_guard_break',
+                  x: state.x + fwdX * 1.35,
+                  y: state.y + 0.92,
+                  z: state.z + fwdZ * 1.35,
+                  groundY: resolvedGroundY,
+                  yaw: state.facingYaw,
+                  colorHex: 0xfb7185,
+                });
+                playerEffects.spawnWeaponSlash({
+                  kind: 'katana_flash',
+                  x: state.x + fwdX * 1.8,
+                  y: state.y + 0.98,
+                  z: state.z + fwdZ * 1.8,
+                  length: 5.4,
+                  yaw: state.facingYaw - 0.12,
+                  pitch: -0.22,
+                  roll: -0.38,
+                  maxLife: 0.32,
+                  colorHex: 0xe11d48,
+                });
+                _vec3A.set(state.x + fwdX * 1.05, state.y + 0.92, state.z + fwdZ * 1.05);
+                const aimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
+                playerEffects.spawnProjectile({
+                  kind: 'crescent_wave',
+                  startPos: _vec3A,
+                  dirX: Math.sin(aimYaw),
+                  dirZ: Math.cos(aimYaw),
+                  damage: state.currentDamage,
+                  speed: 27,
+                  life: 0.56,
+                  scale: 1.05,
+                  colorHex: 0xe11d48,
+                  poiseDamage: state.currentPoiseDamage,
+                  shieldBreakMult: state.currentShieldBreakMult,
+                  stunDuration: 1.1,
+                  isHeavyOrUlt: true,
                 });
               } else {
                 playerEffects.spawnWeaponSlash({
@@ -5291,12 +6102,22 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             targetPivotPosX = THREE.MathUtils.lerp(0.22, -0.38, e);
             targetPivotPosY = THREE.MathUtils.lerp(0.34, 0.66, e);
             targetPivotPosZ = THREE.MathUtils.lerp(0.06, 0.44, e);
-            wpX = THREE.MathUtils.lerp(-0.4, 0.28, e);
-            wpY = THREE.MathUtils.lerp(-0.65, 2.7, e);
-            wpZ = THREE.MathUtils.lerp(1.42, 1.2, e);
-            targetWaistYaw = THREE.MathUtils.lerp(-0.58, 0.68, e);
+            wpX = isFlash2
+              ? THREE.MathUtils.lerp(0.28, -0.42, e)
+              : THREE.MathUtils.lerp(-0.4, 0.28, e);
+            wpY = isFlash2
+              ? THREE.MathUtils.lerp(2.55, -0.45, e)
+              : THREE.MathUtils.lerp(-0.65, 2.7, e);
+            wpZ = isFlash2
+              ? THREE.MathUtils.lerp(1.2, 1.38, e)
+              : THREE.MathUtils.lerp(1.42, 1.2, e);
+            targetWaistYaw = isFlash2
+              ? THREE.MathUtils.lerp(0.58, -0.68, e)
+              : THREE.MathUtils.lerp(-0.58, 0.68, e);
             targetWaistLean = 0.26;
-            slashVfx.rotation.y = THREE.MathUtils.lerp(-2.75, -0.25, e);
+            slashVfx.rotation.y = isFlash2
+              ? THREE.MathUtils.lerp(-0.25, -2.75, e)
+              : THREE.MathUtils.lerp(-2.75, -0.25, e);
             state.inHitWindow = true;
           } else {
             const over = curve.followHoldOvershoot;
@@ -5304,10 +6125,14 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             targetPivotPosX = THREE.MathUtils.lerp(-0.38, weaponPivotBasePos.x, e);
             targetPivotPosY = THREE.MathUtils.lerp(0.66, weaponPivotBasePos.y, e);
             targetPivotPosZ = THREE.MathUtils.lerp(0.44, weaponPivotBasePos.z, e);
-            wpX = THREE.MathUtils.lerp(0.28, idleWpX, e);
-            wpY = THREE.MathUtils.lerp(2.7 + over * 1.4, idleWpY, e);
-            wpZ = THREE.MathUtils.lerp(1.2, idleWpZ, e);
-            targetWaistYaw = THREE.MathUtils.lerp(0.68 + over * 0.65, 0, e);
+            wpX = THREE.MathUtils.lerp(isFlash2 ? -0.42 : 0.28, idleWpX, e);
+            wpY = THREE.MathUtils.lerp((isFlash2 ? -0.45 - over * 1.4 : 2.7 + over * 1.4), idleWpY, e);
+            wpZ = THREE.MathUtils.lerp(isFlash2 ? 1.38 : 1.2, idleWpZ, e);
+            targetWaistYaw = THREE.MathUtils.lerp(
+              isFlash2 ? -0.68 - over * 0.65 : 0.68 + over * 0.65,
+              0,
+              e
+            );
             targetWaistLean = THREE.MathUtils.lerp(0.26, 0, e);
             slashVfx.rotation.y = THREE.MathUtils.lerp(-0.25, -0.1, over * 10);
             useLeftGrip = e > 0.4;
@@ -5582,16 +6407,17 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           const baseAimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
 
           if (hk === 'sb_c1') {
-            for (let s = -1; s <= 1; s++) {
-              const yaw = baseAimYaw + s * 0.24;
+            for (let s = -2; s <= 2; s++) {
+              const yaw = baseAimYaw + s * 0.17;
               playerEffects.spawnProjectile({
                 kind: 'starlight_arrow',
                 startPos: _vec3A,
                 dirX: Math.sin(yaw),
                 dirZ: Math.cos(yaw),
-                damage: 28,
-                poiseDamage: 56,
+                damage: 24,
+                poiseDamage: 46,
                 shieldBreakMult: 1.75,
+                colorHex: 0xfef08a,
               });
             }
             playerEffects.spawnWeaponSlash({
@@ -5609,14 +6435,16 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               startPos: _vec3A,
               dirX: Math.sin(baseAimYaw),
               dirZ: Math.cos(baseAimYaw),
-              damage: 72,
-              speed: 38,
+              damage: 82,
+              speed: 44,
               piercing: true,
-              range: 18,
-              scale: 1.45,
-              radius: 0.62,
-              poiseDamage: 52,
+              range: 20,
+              scale: 1.55,
+              radius: 0.66,
+              poiseDamage: 64,
+              shieldBreakMult: 1.85,
               knockup: 8.4,
+              colorHex: 0x38bdf8,
             });
             playerEffects.spawnWeaponSlash({
               kind: 'c2_rising_dragon',
@@ -5625,7 +6453,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               z: _vec3A.z,
               groundY: resolvedGroundY,
               yaw: baseAimYaw,
-              colorHex: 0xfacc15,
+              colorHex: 0x38bdf8,
             });
           } else if (hk === 'sb_c3') {
             playerEffects.spawnProjectile({
@@ -5723,13 +6551,20 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       weaponPivot.rotation.set(wpX, wpY, wpZ);
       swordGroup.rotation.set(0, swordTwistY, 0);
 
-      // 強攻輸入預讀緩衝可取消點（於判定窗口結束約 75% 處無縫銜接；支援大劍連鎖重擊與鐮刀交替）
+      // 強攻輸入預讀緩衝可取消點：確保雙刀多段爆裂／後空翻完整釋放後再銜接，同時支援全武器連續重攻變招
+      const chainable = isChainableHeavy(hk, state.heavyChainStep);
       const cancelPoint =
         hk === 'ms_c4'
           ? 0.88
-          : hk.startsWith('gs_') && state.heavyChainStep < (hk === 'gs_c5' ? 4 : 3)
-            ? 0.68
-            : 0.75;
+          : hk === 'tb_c5'
+            ? 0.9
+            : hk === 'tb_c4'
+              ? 0.84
+              : hk === 'tb_c3' || hk === 'tb_c2_finisher'
+                ? 0.78
+                : chainable
+                  ? 0.66
+                  : 0.8;
       if (state.queuedAction && t >= cancelPoint) {
         const queued = state.queuedAction;
         state.queuedAction = null;
@@ -5812,10 +6647,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         leftHandBlendRate = 28;
       }
 
-      // 無雙奧義【居合連續閃斬】專屬 0.2s 收刀蓄勢與瞬閃姿態覆寫
+      // 六把武器「月蝕降臨」無雙奧義專屬姿態覆寫
       if (state.ultKatanaTimer > 0 && isKatana) {
-        const ultElapsed = 1.0 - state.ultKatanaTimer;
-        if (ultElapsed < 0.2) {
+        const ultElapsed = 1.25 - state.ultKatanaTimer;
+        if (ultElapsed < 0.18) {
           useLeftGrip = false;
           freeLeftTargetX = 0.28;
           freeLeftTargetY = 0.32;
@@ -5824,10 +6659,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           weaponPivot.rotation.set(-0.42, -0.68, 1.44);
           targetWaistYaw = -0.58;
           targetWaistLean = 0.32;
-        } else if (ultElapsed < 0.78) {
+        } else if (ultElapsed < 0.88) {
           useLeftGrip = false;
           forceImmediateWaistSpin = true;
-          targetWaistYaw = ultElapsed * Math.PI * 8.5;
+          targetWaistYaw = ultElapsed * Math.PI * 9.0;
           targetWaistLean = 0.32;
           weaponPivot.position.set(-0.34, 0.68, 0.4);
           weaponPivot.rotation.set(0.22, 2.4, 1.38);
@@ -5841,6 +6676,61 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           targetWaistYaw = 0;
           targetWaistLean = 0.12;
         }
+      } else if (state.ultTwinTimer > 0 && isTwin) {
+        const twinElapsed = 1.15 - state.ultTwinTimer;
+        useLeftGrip = false;
+        forceImmediateWaistSpin = true;
+        targetWaistYaw = twinElapsed * Math.PI * 10.5;
+        targetWaistLean = 0.28;
+        freeLeftTargetX = 0.46;
+        freeLeftTargetY = 0.72;
+        freeLeftTargetZ = 0.42;
+        targetLeftRotX = 0.1;
+        targetLeftRotY = -0.8;
+        targetLeftRotZ = 1.15;
+        weaponPivot.position.set(-0.44, 0.72, 0.42);
+        weaponPivot.rotation.set(0.15, 0.85, -1.15);
+      } else if (state.ultGreatswordTimer > 0) {
+        const gsElapsed = 1.45 - state.ultGreatswordTimer;
+        useLeftGrip = true;
+        if (gsElapsed < 0.34 || gsElapsed > 0.74) {
+          targetWaistLean = gsElapsed > 1.02 ? 0.38 : -0.18;
+          weaponPivot.position.set(0.0, 1.25, 0.26);
+          weaponPivot.rotation.set(gsElapsed > 1.02 ? 1.35 : -0.78, 0, 0);
+        } else {
+          forceImmediateWaistSpin = true;
+          targetWaistYaw = (gsElapsed - 0.34) * Math.PI * 5.2;
+          targetWaistLean = 0.24;
+          weaponPivot.position.set(-0.28, 0.76, 0.5);
+          weaponPivot.rotation.set(0.1, 0, Math.PI * 0.48);
+        }
+      } else if (state.ultScytheTimer > 0 && isScythe) {
+        const scytheElapsed = 1.35 - state.ultScytheTimer;
+        useLeftGrip = true;
+        forceImmediateWaistSpin = true;
+        targetWaistYaw = scytheElapsed * Math.PI * 7.8;
+        targetWaistLean = 0.26;
+        weaponPivot.position.set(-0.25, 0.82, 0.48);
+        weaponPivot.rotation.set(0.18, 0, Math.PI * 0.46);
+      } else if (state.ultStaffTimer > 0 && isStaff) {
+        useLeftGrip = false;
+        freeLeftTargetX = 0.42;
+        freeLeftTargetY = 0.88;
+        freeLeftTargetZ = 0.26;
+        targetLeftRotX = -0.75;
+        targetWaistLean = -0.14;
+        weaponPivot.position.set(-0.42, 1.18, 0.22);
+        weaponPivot.rotation.set(-0.35, 0, 0.14);
+      } else if (state.ultBowTimer > 0 && isBow) {
+        useLeftGrip = false;
+        targetWaistYaw = -0.58;
+        freeLeftTargetX = 0.16;
+        freeLeftTargetY = 0.84;
+        freeLeftTargetZ = 0.48;
+        targetLeftRotX = -0.25;
+        targetLeftRotY = 0.55;
+        weaponPivot.position.set(-0.14, 0.78, 0.16);
+        weaponPivot.rotation.set(-0.18, 0.22, -0.06);
       }
     }
 
@@ -6111,6 +7001,32 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     disposeRabbitModel();
   }
 
+  const eclipseStateCache: PlayerEclipseState = {
+    active: false,
+    weapon: 'greatsword',
+    progress: 0,
+    remaining: 0,
+    duration: 0,
+  };
+
+  function getEclipseState(): Readonly<PlayerEclipseState> {
+    const active = state.ultEclipseTimer > 0 && state.ultEclipseDuration > 0;
+    eclipseStateCache.active = active;
+    eclipseStateCache.weapon = state.ultEclipseWeapon;
+    eclipseStateCache.remaining = active ? state.ultEclipseTimer : 0;
+    eclipseStateCache.duration = active ? state.ultEclipseDuration : 0;
+    eclipseStateCache.progress = active
+      ? Math.min(1, Math.max(0, 1 - state.ultEclipseTimer / state.ultEclipseDuration))
+      : 0;
+    return eclipseStateCache;
+  }
+
+  function consumeUltBeatShake(): number {
+    const val = state.ultBeatShake;
+    state.ultBeatShake = 0;
+    return val;
+  }
+
   return {
     mesh: root,
     triggerLightAttack,
@@ -6191,6 +7107,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       });
     },
     setPosition: (x: number, y: number, z: number, facingYaw = Math.PI) => {
+      clearUltimateState();
+      resetComboTransientState(false);
       state.x = x;
       state.y = y;
       state.z = z;
@@ -6218,6 +7136,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     getDodgeCooldownRatio: () => state.dodgeCooldown / state.dodgeMaxCooldown,
     getPotionCooldownRatio: () => state.potionCooldown / state.potionMaxCooldown,
     getSkillCooldownRatio: () => 0,
+    getEclipseState,
+    consumeUltBeatShake,
     dispose,
   };
 }

@@ -311,6 +311,11 @@ canvas {
   box-shadow: 0 0 8px rgba(250, 204, 21, 0.72);
 }
 
+.player-ult-fill.active {
+  background: linear-gradient(90deg, #be123c, #fb7185, #fde047);
+  box-shadow: 0 0 10px rgba(244, 63, 94, 0.85);
+}
+
 .player-ult-text {
   font-variant-numeric: tabular-nums;
   font-size: 9.5px;
@@ -324,6 +329,10 @@ canvas {
 
 .player-ult-text.ready {
   color: #fde047;
+}
+
+.player-ult-text.active {
+  color: #fda4af;
 }
 
 .hud-micro-stats {
@@ -355,19 +364,81 @@ canvas {
   z-index: 20;
   pointer-events: none;
   display: none;
-  padding: 2px 10px;
-  border-radius: 6px;
-  background: rgba(9, 13, 23, 0.34);
-  color: rgba(226, 232, 240, 0.84);
+  padding: 4px 11px;
+  border-radius: 7px;
+  background: rgba(9, 13, 23, 0.56);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.42);
+  color: rgba(226, 232, 240, 0.9);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: 0.03em;
   white-space: nowrap;
+  max-width: min(320px, 46vw);
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92);
 }
 
 #stage-status-hud.visible {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.stage-outpost-row {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.stage-outpost-row.visible {
+  display: flex;
+}
+
+.stage-outpost-name {
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(203, 213, 225, 0.9);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 165px;
+}
+
+.stage-outpost-name.capturing {
+  color: #fde68a;
+}
+
+.stage-outpost-track {
+  flex: 1 1 56px;
+  min-width: 52px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  overflow: hidden;
+}
+
+.stage-outpost-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #ef4444, #f59e0b);
+  transition: width 80ms linear;
+}
+
+.stage-outpost-fill.capturing {
+  background: linear-gradient(90deg, #f59e0b, #38bdf8);
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.65);
+}
+
+.stage-outpost-pct {
+  font-size: 10px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #e2e8f0;
+  min-width: 26px;
+  text-align: right;
 }
 
 /* Top-Center Minimal Boss Rush HUD (Hidden in Normal Main Stages) */
@@ -993,6 +1064,37 @@ body.phase-combat.mode-boss-rush #boss-alert-banner {
     inset 0 0 12px rgba(255, 255, 255, 0.28);
 }
 
+#btn-ultimate.ult-active {
+  border: 2px solid #fde047;
+  background: radial-gradient(
+    circle at 35% 28%,
+    rgba(225, 29, 72, 0.96),
+    rgba(109, 20, 62, 0.96) 58%,
+    rgba(30, 10, 44, 0.98) 100%
+  );
+  color: #fef08a;
+  transform: scale(1.06);
+  box-shadow:
+    0 0 0 2px rgba(251, 113, 133, 0.65),
+    0 0 24px rgba(225, 29, 72, 0.84),
+    0 0 14px rgba(250, 204, 21, 0.72),
+    inset 0 1px 8px rgba(254, 240, 138, 0.56);
+}
+
+#btn-ultimate.ult-active .ult-ornament {
+  color: #fde047;
+  opacity: 1;
+}
+
+#btn-ultimate.ult-active .ult-icon {
+  color: #ffe4e6;
+  opacity: 1;
+}
+
+#btn-ultimate.ult-active .action-label {
+  color: #fef08a;
+}
+
 /* 外環 4（12 點鐘正上方）：跳躍 (48px 暗金細框 + 羽翼徽記) */
 #btn-jump {
   right: 8px;
@@ -1242,6 +1344,30 @@ body.phase-combat.mode-boss-rush #boss-alert-banner {
 }
 
 #bullet-time-vignette.active {
+  opacity: 1;
+}
+
+/* Moonblight / Eclipse Descent Ultimate Edge Frame (non-blocking, GPU opacity-only) */
+#eclipse-ult-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 13;
+  opacity: 0;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(24, 6, 36, 0) 52%,
+    rgba(56, 11, 52, 0.34) 78%,
+    rgba(159, 18, 57, 0.44) 92%,
+    rgba(16, 4, 24, 0.72) 100%
+  );
+  box-shadow:
+    inset 0 0 0 1.5px rgba(226, 184, 102, 0.42),
+    inset 0 0 54px rgba(190, 18, 60, 0.46);
+  transition: opacity 0.18s ease-out;
+}
+
+#eclipse-ult-vignette.active {
   opacity: 1;
 }
 

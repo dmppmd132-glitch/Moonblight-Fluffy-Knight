@@ -37,6 +37,7 @@
     <div id="damage-popup-layer"></div>
     <div id="damage-vignette"></div>
     <div id="bullet-time-vignette"></div>
+    <div id="eclipse-ult-vignette"></div>
 
     <!-- Compact Top-Left Player Status Bars -->
     <div class="hud-top-left">
@@ -66,7 +67,14 @@
 
     <!-- Non-Boss Top-Center Lightweight Stage Progress -->
     <div id="stage-status-hud" aria-live="polite">
-      <span id="stage-status-text">迷霧月光遺跡 · 據點 0/2</span>
+      <span id="stage-status-text">迷霧月光遺跡 · 據點 0/3</span>
+      <div class="stage-outpost-row" id="stage-outpost-row">
+        <span class="stage-outpost-name" id="stage-outpost-name">目標：前哨哨站 · 月門守望</span>
+        <div class="stage-outpost-track">
+          <div class="stage-outpost-fill" id="stage-outpost-fill"></div>
+        </div>
+        <span class="stage-outpost-pct" id="stage-outpost-pct">0%</span>
+      </div>
     </div>
 
     <!-- Top-Center Minimal Boss Rush HUD (Only Visible in Boss Rush Mode) -->
