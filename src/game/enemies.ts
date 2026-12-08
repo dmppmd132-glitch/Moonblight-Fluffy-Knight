@@ -4,6 +4,7 @@ import { soundManager } from './sound';
 import type { SwordHitbox } from './player';
 import { isMythicWalkablePoint } from './world';
 import { spawnBreakPopup, spawnDamagePopup } from './combatPopups';
+import { createEnemyHud, type EnemyHudProjectionItem } from './enemyHud';
 
 export interface EnemyObstacle {
   x: number;
@@ -100,9 +101,6 @@ export interface EnemyEntity {
   bladePivotL: THREE.Group | null;
   bladePivotR: THREE.Group | null;
   extraMats: THREE.Material[];
-  hpWrap: HTMLDivElement | null;
-  hpFill: HTMLDivElement | null;
-  poiseFill: HTMLDivElement | null;
   hpBarSprite: THREE.Sprite;
   hp: number;
   maxHp: number;
@@ -276,7 +274,6 @@ const ENEMY_BLADEMASTER_LENGTH = 10.6;
 const ENEMY_BLADEMASTER_LANE_WIDTH = 2.05;
 const ENEMY_BLADEMASTER_COOLDOWN = 2.85;
 
-const _projVec = new THREE.Vector3();
 const _tmpSlamPos = new THREE.Vector3();
 
 function lerpAngle(a: number, b: number, t: number): number {
@@ -400,8 +397,9 @@ export function createEnemyManager(
   let elapsed = 0;
   const attackHitMap = new Map<number, Set<EnemyEntity>>();
 
-  const enemyHudLayer =
-    typeof document !== 'undefined' ? document.getElementById('enemy-hud-layer') : null;
+  const enemyHud = createEnemyHud();
+  const hudProjectionPool: EnemyHudProjectionItem[] = [];
+  const hudProjectionBatch: EnemyHudProjectionItem[] = [];
 
   let currentShardBonusMultiplier = 1.0;
 
@@ -1195,16 +1193,11 @@ export function createEnemyManager(
 
   function syncHpUi(en: EnemyEntity): void {
     const ratio = Math.max(0, Math.min(1, en.hp / en.maxHp));
-    const poiseRatio = en.isElite
-      ? Math.max(0, Math.min(1, en.poise / Math.max(1, en.maxPoise)))
-      : undefined;
-    if (en.hpFill) {
-      en.hpFill.style.width = `${(ratio * 100).toFixed(1)}%`;
-    }
-    if (en.poiseFill && poiseRatio !== undefined) {
-      en.poiseFill.style.width = `${(poiseRatio * 100).toFixed(1)}%`;
-      en.poiseFill.classList.toggle('broken', en.staggerTimer > 0);
-    }
+    const poiseRatio =
+      en.maxPoise > 0
+        ? Math.max(0, Math.min(1, en.poise / Math.max(1, en.maxPoise)))
+        : undefined;
+    enemyHud.syncEnemyHud(en.id, ratio, poiseRatio, en.staggerTimer > 0);
     const barData = hpBarCanvases.get(en);
     if (barData) {
       drawWorldHpBar(barData.ctx, barData.canvas, ratio, poiseRatio);
@@ -1225,7 +1218,7 @@ export function createEnemyManager(
         en.dashHitDealt = false;
         en.telegraphTimer = 0;
         clearEnemyTelegraphs(en);
-        if (en.hpWrap) en.hpWrap.style.opacity = '0';
+        enemyHud.setEnemyHudHidden(en.id, true);
         en.hpBarSprite.visible = false;
         spawnBurst(pos.x, pos.y + 0.6, pos.z, getBaseAuraColor(en), 10, 4.5, 0.35);
         return;
@@ -1649,30 +1642,17 @@ export function createEnemyManager(
     const hpBarSprite = new THREE.Sprite(hpSpriteMat);
     hpBarSprite.position.set(0, 1.05 * baseScale + 1.03 * baseScale, 0);
     hpBarSprite.scale.set(isElite ? 1.55 : 1.25, hasPoiseBar ? 0.25 : 0.18, 1);
-    hpBarSprite.visible = activeCamera === null;
+    hpBarSprite.visible = activeCamera === null || !enemyHud.hasLayer();
     root.add(hpBarSprite);
 
     scene.add(root);
 
-    let hpWrap: HTMLDivElement | null = null;
-    let hpFill: HTMLDivElement | null = null;
-    let poiseFill: HTMLDivElement | null = null;
-    if (enemyHudLayer) {
-      hpWrap = document.createElement('div');
-      hpWrap.className = isElite ? 'enemy-hp-wrap is-elite' : 'enemy-hp-wrap';
-      if (isElite) {
-        const eliteTagLabel = isBlademaster ? '⚔️ 月影劍衛' : '👑 小隊長';
-        hpWrap.innerHTML = `<div class="enemy-elite-tag">${eliteTagLabel}</div><div class="enemy-hp-track"><div class="enemy-hp-fill"></div></div><div class="enemy-poise-track"><div class="enemy-poise-fill"></div></div>`;
-      } else if (hasPoiseBar) {
-        hpWrap.innerHTML = `<div class="enemy-hp-track"><div class="enemy-hp-fill"></div></div><div class="enemy-poise-track"><div class="enemy-poise-fill"></div></div>`;
-      } else {
-        hpWrap.innerHTML = `<div class="enemy-hp-track"><div class="enemy-hp-fill"></div></div>`;
-      }
-      hpWrap.style.opacity = activeCamera ? '1' : '0';
-      enemyHudLayer.appendChild(hpWrap);
-      hpFill = hpWrap.querySelector('.enemy-hp-fill') as HTMLDivElement;
-      poiseFill = hpWrap.querySelector('.enemy-poise-fill') as HTMLDivElement | null;
-    }
+    enemyHud.registerEnemyHud(id, {
+      isElite,
+      isBlademaster,
+      hasPoiseBar,
+      visibleInitially: activeCamera !== null,
+    });
 
     const entity: EnemyEntity = {
       id,
@@ -1696,9 +1676,6 @@ export function createEnemyManager(
       bladePivotL,
       bladePivotR,
       extraMats,
-      hpWrap,
-      hpFill,
-      poiseFill,
       hpBarSprite,
       hp: maxHpForEntity,
       maxHp: maxHpForEntity,
@@ -2051,9 +2028,7 @@ export function createEnemyManager(
       clearEnemyTelegraphs(en);
       en.bodyPivot.rotation.set(0, 0, 0);
       en.bodyPivot.position.z = 0;
-      if (en.hpWrap) {
-        en.hpWrap.style.opacity = '0';
-      }
+      enemyHud.setEnemyHudHidden(en.id, true);
       en.hpBarSprite.visible = false;
 
       spawnBurst(
@@ -2229,6 +2204,7 @@ export function createEnemyManager(
 
     const screenW = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const screenH = typeof window !== 'undefined' ? window.innerHeight : 720;
+    hudProjectionBatch.length = 0;
 
     // 2. 更新每隻怪物的死亡消散、重生、巡邏／追擊 AI 與血條 UI
     for (let i = 0; i < enemies.length; i++) {
@@ -2245,10 +2221,7 @@ export function createEnemyManager(
         en.vz *= airDrag;
         en.bodyPivot.rotation.x += 7.5 * dt;
         en.bodyPivot.rotation.z += 5.2 * dt;
-        if (en.hpWrap) {
-          en.hpWrap.style.opacity = '0';
-          en.hpWrap.style.display = 'none';
-        }
+        enemyHud.setEnemyHudHidden(en.id, true);
         en.hpBarSprite.visible = false;
 
         if (en.root.position.y < en.lastSafeY - 5.5) {
@@ -2261,9 +2234,8 @@ export function createEnemyManager(
           en.vx = 0;
           en.vz = 0;
           clearEnemyTelegraphs(en);
-          if (en.noRespawn && en.hpWrap && en.hpWrap.parentNode) {
-            en.hpWrap.parentNode.removeChild(en.hpWrap);
-            en.hpWrap = null;
+          if (en.noRespawn) {
+            enemyHud.removeEnemyHud(en.id);
           }
           en.bodyPivot.scale.setScalar(en.baseScale);
           en.bodyPivot.rotation.set(0, 0, 0);
@@ -2310,14 +2282,10 @@ export function createEnemyManager(
           en.root.visible = false;
           en.respawnTimer = en.noRespawn ? -1 : 3.5;
           clearEnemyTelegraphs(en);
-          if (en.hpWrap) {
-            if (en.noRespawn && en.hpWrap.parentNode) {
-              en.hpWrap.parentNode.removeChild(en.hpWrap);
-              en.hpWrap = null;
-            } else {
-              en.hpWrap.style.opacity = '0';
-              en.hpWrap.style.display = 'none';
-            }
+          if (en.noRespawn) {
+            enemyHud.removeEnemyHud(en.id);
+          } else {
+            enemyHud.setEnemyHudHidden(en.id, true);
           }
           en.bodyPivot.scale.setScalar(en.baseScale);
           en.bodyPivot.rotation.set(0, 0, 0);
@@ -2366,9 +2334,7 @@ export function createEnemyManager(
           en.poise = en.maxPoise;
           en.staggerTimer = 0;
           syncHpUi(en);
-          if (en.hpWrap) {
-            en.hpWrap.style.display = '';
-          }
+          enemyHud.setEnemyHudHidden(en.id, false);
           en.vx = 0;
           en.vz = 0;
           en.fallingOff = false;
@@ -3162,31 +3128,33 @@ export function createEnemyManager(
 
       resolveCollisions(en);
 
-      // 血條 UI 更新：若有提供 camera 且存在 #enemy-hud-layer 則用螢幕投影；否則啟用 3D 頭頂血條
-      if (en.hpWrap && activeCamera) {
+      // 血條 UI 更新：若有提供 camera 且存在 #enemy-hud-layer 則收集投影座標；否則啟用 3D 頭頂血條
+      if (activeCamera && enemyHud.hasLayer()) {
         en.hpBarSprite.visible = false;
-        _projVec.set(
-          en.root.position.x,
-          en.root.position.y + en.bodyPivot.position.y + 1.05 * en.baseScale,
-          en.root.position.z
-        );
-        _projVec.project(activeCamera);
-
-        if (_projVec.z > 1 || _projVec.z < -1) {
-          en.hpWrap.style.opacity = '0';
+        const idx = hudProjectionBatch.length;
+        let item = hudProjectionPool[idx];
+        if (!item) {
+          item = { id: en.id, x: 0, y: 0, z: 0, visible: true };
+          hudProjectionPool.push(item);
         } else {
-          const sx = (_projVec.x + 1) * 0.5 * screenW;
-          const sy = (-_projVec.y + 1) * 0.5 * screenH;
-          en.hpWrap.style.opacity = '1';
-          en.hpWrap.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+          item.id = en.id;
+          item.visible = true;
         }
+        item.x = en.root.position.x;
+        item.y = en.root.position.y + en.bodyPivot.position.y + 1.05 * en.baseScale;
+        item.z = en.root.position.z;
+        hudProjectionBatch.push(item);
       } else {
-        if (en.hpWrap) {
-          en.hpWrap.style.opacity = '0';
-        }
         en.hpBarSprite.visible = true;
         en.hpBarSprite.position.y = en.bodyPivot.position.y + 1.05 * en.baseScale;
       }
+    }
+
+    if (enemyHud.hasLayer()) {
+      enemyHud.updateEnemyHuds(hudProjectionBatch, activeCamera, {
+        width: screenW,
+        height: screenH,
+      });
     }
 
     const projHit = updateEnemyProjectiles(dt, playerPos, playerInvulnerable);
@@ -3295,10 +3263,8 @@ export function createEnemyManager(
       if (barData) {
         barData.tex.dispose();
       }
-      if (en.hpWrap && en.hpWrap.parentNode) {
-        en.hpWrap.parentNode.removeChild(en.hpWrap);
-      }
     }
+    enemyHud.clear();
     hpBarCanvases.clear();
     enemies.length = 0;
 

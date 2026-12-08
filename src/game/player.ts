@@ -15,6 +15,7 @@ import {
   type WeaponAwakeningEffect,
 } from './forgeAndSpirits';
 import { resolveTrailColors, type CloakId } from './skinConfigs';
+import { createPlayerEffects, type BeamZoneHandle } from './playerEffects';
 import { soundManager } from './sound';
 import { createSpiritCompanions } from './spirits';
 
@@ -204,228 +205,6 @@ type HeavyKind =
   | 'kt_c4'
   | 'kt_c5';
 
-interface ActiveProjectile {
-  kind:
-    | 'magic_orb'
-    | 'starlight_arrow'
-    | 'piercing_arrow'
-    | 'crescent_wave'
-    | 'twin_wave'
-    | 'signal_arrow';
-  mesh: THREE.Group;
-  pos: THREE.Vector3;
-  prevPos: THREE.Vector3;
-  vx: number;
-  vy: number;
-  vz: number;
-  speed: number;
-  life: number;
-  maxLife: number;
-  damage: number;
-  radius: number;
-  piercing: boolean;
-  homing: boolean;
-  consumed: boolean;
-  attackId: number;
-  trailTimer: number;
-  trailColor: number;
-  hitbox: SwordHitbox;
-}
-
-interface StarfallZone {
-  mesh: THREE.Group;
-  pillarMat: THREE.MeshBasicMaterial;
-  coreMat: THREE.MeshBasicMaterial;
-  ringMat: THREE.MeshBasicMaterial;
-  x: number;
-  groundY: number;
-  z: number;
-  elapsed: number;
-  duration: number;
-  pulseIndex: number;
-  bonusDamage: number;
-}
-
-interface BlackHoleZone {
-  mesh: THREE.Group;
-  coreMat: THREE.MeshBasicMaterial;
-  diskMat: THREE.MeshBasicMaterial;
-  outerRingMat: THREE.MeshBasicMaterial;
-  x: number;
-  groundY: number;
-  z: number;
-  elapsed: number;
-  pullDuration: number;
-  pullTickTimer: number;
-  detonated: boolean;
-  bonusDamage: number;
-}
-
-interface BeamZone {
-  kind: 'aurora_beam' | 'orbital_cannon';
-  mesh: THREE.Group;
-  outerMat: THREE.MeshBasicMaterial;
-  coreMat: THREE.MeshBasicMaterial;
-  origin: THREE.Vector3;
-  dirX: number;
-  dirZ: number;
-  length: number;
-  radius: number;
-  elapsed: number;
-  duration: number;
-  tickTimer: number;
-  damagePerTick: number;
-  hitbox: SwordHitbox;
-}
-
-interface FallingArrow {
-  mesh: THREE.Group;
-  x: number;
-  y: number;
-  z: number;
-  vy: number;
-}
-
-interface ArrowRainZone {
-  ringGroup: THREE.Group;
-  outerMat: THREE.MeshBasicMaterial;
-  fillMat: THREE.MeshBasicMaterial;
-  centerX: number;
-  groundY: number;
-  centerZ: number;
-  radius: number;
-  elapsed: number;
-  delay: number;
-  duration: number;
-  spawnedCount: number;
-  totalArrows: number;
-  arrows: FallingArrow[];
-}
-
-interface SkillParticle {
-  mesh: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>;
-  active: boolean;
-  vx: number;
-  vy: number;
-  vz: number;
-  life: number;
-  maxLife: number;
-}
-
-interface ImpactRing {
-  mesh: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
-  active: boolean;
-  life: number;
-  maxLife: number;
-  startScale: number;
-  endScale: number;
-}
-
-interface UltMeteorZone {
-  group: THREE.Group;
-  swordGroup: THREE.Group;
-  ringMesh: THREE.Mesh;
-  ringMat: THREE.MeshBasicMaterial;
-  pillarMesh: THREE.Mesh;
-  pillarMat: THREE.MeshBasicMaterial;
-  geometries: THREE.BufferGeometry[];
-  materials: THREE.Material[];
-  tx: number;
-  groundY: number;
-  tz: number;
-  elapsed: number;
-  slamTime: number;
-  duration: number;
-  impactDone: boolean;
-}
-
-interface UltSlashArc {
-  active: boolean;
-  mesh: THREE.Mesh<THREE.ExtrudeGeometry, THREE.MeshBasicMaterial>;
-  life: number;
-  maxLife: number;
-  startScale: number;
-  endScale: number;
-}
-
-interface UltAfterimage {
-  active: boolean;
-  mesh: THREE.Group;
-  mat: THREE.MeshBasicMaterial;
-  life: number;
-  maxLife: number;
-}
-
-interface UltCoronaZone {
-  group: THREE.Group;
-  outerMat: THREE.MeshBasicMaterial;
-  coreMat: THREE.MeshBasicMaterial;
-  ringMat1: THREE.MeshBasicMaterial;
-  ringMat2: THREE.MeshBasicMaterial;
-  ringMesh1: THREE.Mesh;
-  ringMesh2: THREE.Mesh;
-  orbNodes: THREE.Group[];
-  geometries: THREE.BufferGeometry[];
-  materials: THREE.Material[];
-  x: number;
-  groundY: number;
-  z: number;
-  elapsed: number;
-  duration: number;
-  secondBurstDone: boolean;
-}
-
-interface UltScytheZone {
-  group: THREE.Group;
-  ring1: THREE.Mesh;
-  ring2: THREE.Mesh;
-  groundRing: THREE.Mesh;
-  mat1: THREE.MeshBasicMaterial;
-  mat2: THREE.MeshBasicMaterial;
-  groundMat: THREE.MeshBasicMaterial;
-  geometries: THREE.BufferGeometry[];
-  materials: THREE.Material[];
-  elapsed: number;
-  duration: number;
-}
-
-interface UltStarlightArrowRainZone {
-  ringGroup: THREE.Group;
-  outerMat: THREE.MeshBasicMaterial;
-  fillMat: THREE.MeshBasicMaterial;
-  geometries: THREE.BufferGeometry[];
-  materials: THREE.Material[];
-  centerX: number;
-  groundY: number;
-  centerZ: number;
-  radius: number;
-  elapsed: number;
-  duration: number;
-  spawnedCount: number;
-  totalArrows: number;
-  pulseIndex: number;
-  arrows: Array<{
-    mesh: THREE.Group;
-    x: number;
-    y: number;
-    z: number;
-    vy: number;
-  }>;
-}
-
-interface UltKatanaSlash {
-  active: boolean;
-  group: THREE.Group;
-  outerMesh: THREE.Mesh;
-  coreMesh: THREE.Mesh;
-  outerMat: THREE.MeshBasicMaterial;
-  coreMat: THREE.MeshBasicMaterial;
-  life: number;
-  maxLife: number;
-  startScaleX: number;
-  endScaleX: number;
-}
-
 // 模組層級重用向量（確保遊戲迴圈零 GC）
 const _vec3A = new THREE.Vector3();
 const _vec3B = new THREE.Vector3();
@@ -449,35 +228,6 @@ function wrapAngleDiff(from: number, to: number): number {
   let diff = (to - from + Math.PI) % twoPi;
   if (diff < 0) diff += twoPi;
   return diff - Math.PI;
-}
-
-function createCrescentWaveGeometry(innerR: number, outerR: number): THREE.ExtrudeGeometry {
-  const shape = new THREE.Shape();
-  const segs = 22;
-  const halfAngle = Math.PI * 0.44;
-  for (let i = 0; i <= segs; i++) {
-    const a = THREE.MathUtils.lerp(-halfAngle, halfAngle, i / segs);
-    const x = Math.sin(a) * outerR;
-    const y = Math.cos(a) * outerR - innerR * 0.35;
-    if (i === 0) shape.moveTo(x, y);
-    else shape.lineTo(x, y);
-  }
-  for (let i = segs; i >= 0; i--) {
-    const a = THREE.MathUtils.lerp(-halfAngle, halfAngle, i / segs);
-    const edgeT = Math.abs(i / segs - 0.5) * 2;
-    const r = THREE.MathUtils.lerp(innerR, outerR * 0.96, edgeT * edgeT);
-    const x = Math.sin(a) * r;
-    const y = Math.cos(a) * r - innerR * 0.35;
-    shape.lineTo(x, y);
-  }
-  shape.closePath();
-
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: 0.14,
-    bevelEnabled: false,
-  });
-  geo.translate(0, 0, -0.07);
-  return geo;
 }
 
 /**
@@ -585,326 +335,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   const twinLeftElbowHint = new THREE.Vector3(0.48, 0.56, 0.12);
   leftHand.rotation.order = 'YXZ';
 
-  // =========================================================================
-  // 飛行道具、法杖漂浮月光法球、光束與黑洞共用幾何資源
-  // =========================================================================
-  const sharedGeos = {
-    orbCore: new THREE.SphereGeometry(0.18, 12, 10),
-    orbRing: new THREE.TorusGeometry(0.28, 0.032, 6, 20),
-    floatOrbCore: new THREE.SphereGeometry(0.11, 10, 8),
-    floatOrbHalo: new THREE.TorusGeometry(0.17, 0.022, 6, 16),
-    arrowShaft: new THREE.CylinderGeometry(0.022, 0.022, 0.92, 8),
-    arrowTip: new THREE.ConeGeometry(0.072, 0.24, 6),
-    arrowFin: new THREE.BoxGeometry(0.14, 0.014, 0.18),
-    crescentWave: createCrescentWaveGeometry(0.95, 1.85),
-    crescentCore: createCrescentWaveGeometry(1.18, 1.72),
-    pillarOuter: new THREE.CylinderGeometry(2.35, 2.75, 13.5, 24, 1, true),
-    pillarCore: new THREE.CylinderGeometry(0.95, 1.2, 13.5, 16),
-    pillarRing: new THREE.RingGeometry(2.85, 3.38, 36),
-    beamOuter: new THREE.CylinderGeometry(0.55, 0.55, 1, 16, 1, true),
-    beamCore: new THREE.CylinderGeometry(0.22, 0.22, 1, 12),
-    blackHoleCore: new THREE.SphereGeometry(0.72, 18, 14),
-    blackHoleDisk: new THREE.RingGeometry(0.9, 3.35, 36),
-    blackHoleOuter: new THREE.RingGeometry(3.4, 3.75, 42),
-    rainRing: new THREE.RingGeometry(3.75, 4.02, 42),
-    rainFill: new THREE.CircleGeometry(3.96, 42),
-    spark: new THREE.OctahedronGeometry(0.085, 0),
-    impactRing: new THREE.RingGeometry(0.42, 0.75, 28),
-    phantomHead: new THREE.SphereGeometry(0.24, 10, 8),
-    phantomBody: new THREE.CylinderGeometry(0.18, 0.24, 0.52, 10),
-    ultArrowBeamShaft: new THREE.CylinderGeometry(0.045, 0.045, 2.2, 8),
-    katanaFlashOuter: new THREE.BoxGeometry(0.11, 0.045, 1),
-    katanaFlashCore: new THREE.BoxGeometry(0.04, 0.068, 1),
-    glideRibbon: new THREE.PlaneGeometry(0.11, 0.72),
-  };
-
-  const sharedMats = {
-    orbCore: new THREE.MeshBasicMaterial({
-      color: 0xf3e8ff,
-      transparent: true,
-      opacity: 0.95,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-    orbRing: new THREE.MeshBasicMaterial({
-      color: 0xa855f7,
-      transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-    arrowShaft: new THREE.MeshBasicMaterial({
-      color: 0xfacc15,
-      transparent: true,
-      opacity: 0.95,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-    arrowTip: new THREE.MeshBasicMaterial({
-      color: 0xfef9c3,
-      transparent: true,
-      opacity: 0.98,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-    crescentOuter: new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.88,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-    crescentCore: new THREE.MeshBasicMaterial({
-      color: 0xe0f2fe,
-      transparent: true,
-      opacity: 0.96,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-    twinWaveOuter: new THREE.MeshBasicMaterial({
-      color: 0x2dd4bf,
-      transparent: true,
-      opacity: 0.88,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-    twinWaveCore: new THREE.MeshBasicMaterial({
-      color: 0xccfbf1,
-      transparent: true,
-      opacity: 0.96,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-    crimsonWaveOuter: new THREE.MeshBasicMaterial({
-      color: 0xe11d48,
-      transparent: true,
-      opacity: 0.9,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-    crimsonWaveCore: new THREE.MeshBasicMaterial({
-      color: 0xffe4e6,
-      transparent: true,
-      opacity: 0.98,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-    glideRibbonOuter: new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.48,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-    glideRibbonAccent: new THREE.MeshBasicMaterial({
-      color: 0x7dd3fc,
-      transparent: true,
-      opacity: 0.56,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-  };
-
-  // 滑翔肩披風雙側氣流光帶（僅於空中滑翔顯示，固定於肩高上方不觸地穿模）
-  const glideRibbonGroup = new THREE.Group();
-  glideRibbonGroup.visible = false;
-  bodyPivot.add(glideRibbonGroup);
-  const glideRibbons: THREE.Mesh[] = [];
-  for (const side of [-1, 1]) {
-    const ribbon = new THREE.Mesh(
-      sharedGeos.glideRibbon,
-      side < 0 ? sharedMats.glideRibbonOuter : sharedMats.glideRibbonAccent
-    );
-    ribbon.position.set(side * 0.21, 0.54, -0.56);
-    ribbon.rotation.set(Math.PI * 0.44, side * 0.14, 0);
-    glideRibbonGroup.add(ribbon);
-    glideRibbons.push(ribbon);
-  }
-
-  // 法杖周身 4 顆漂浮「月光法球」展示群組
-  const floatingOrbGroup = new THREE.Group();
-  floatingOrbGroup.position.set(0, 1.02, 0);
-  root.add(floatingOrbGroup);
-  const floatingOrbNodes: THREE.Group[] = [];
-  for (let i = 0; i < 4; i++) {
-    const node = new THREE.Group();
-    const core = new THREE.Mesh(sharedGeos.floatOrbCore, sharedMats.orbCore);
-    const halo = new THREE.Mesh(sharedGeos.floatOrbHalo, sharedMats.orbRing);
-    halo.rotation.x = Math.PI * 0.35;
-    node.add(core);
-    node.add(halo);
-    node.visible = false;
-    floatingOrbGroup.add(node);
-    floatingOrbNodes.push(node);
-  }
-
   let currentWeapon: WeaponId = 'greatsword';
   let nextAttackId = 1;
 
-  const SKILL_PARTICLE_POOL_SIZE = 64;
-  const IMPACT_RING_POOL_SIZE = 16;
-
-  const projectiles: ActiveProjectile[] = [];
-  const starfallZones: StarfallZone[] = [];
-  const blackHoleZones: BlackHoleZone[] = [];
-  const beamZones: BeamZone[] = [];
-  const arrowRainZones: ArrowRainZone[] = [];
-  const skillParticles: SkillParticle[] = [];
-  for (let i = 0; i < SKILL_PARTICLE_POOL_SIZE; i++) {
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.95,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(sharedGeos.spark, mat);
-    mesh.visible = false;
-    scene.add(mesh);
-    skillParticles.push({
-      mesh,
-      active: false,
-      vx: 0,
-      vy: 0,
-      vz: 0,
-      life: 0,
-      maxLife: 0.3,
-    });
-  }
-  let skillParticlePoolCursor = 0;
-
-  const impactRings: ImpactRing[] = [];
-  for (let i = 0; i < IMPACT_RING_POOL_SIZE; i++) {
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.88,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
-    const mesh = new THREE.Mesh(sharedGeos.impactRing, mat);
-    mesh.rotation.x = -Math.PI * 0.5;
-    mesh.visible = false;
-    scene.add(mesh);
-    impactRings.push({
-      mesh,
-      active: false,
-      life: 0,
-      maxLife: 0.3,
-      startScale: 1,
-      endScale: 2,
-    });
-  }
-  let impactRingPoolCursor = 0;
-  const ultMeteorZones: UltMeteorZone[] = [];
-  const ULT_SLASH_ARC_POOL_SIZE = 14;
-  const ultSlashArcs: UltSlashArc[] = [];
-  for (let i = 0; i < ULT_SLASH_ARC_POOL_SIZE; i++) {
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.92,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(sharedGeos.crescentWave, mat);
-    mesh.visible = false;
-    scene.add(mesh);
-    ultSlashArcs.push({
-      active: false,
-      mesh,
-      life: 0,
-      maxLife: 0.24,
-      startScale: 1.35,
-      endScale: 2.65,
-    });
-  }
-  let ultSlashArcPoolCursor = 0;
-
-  const ULT_AFTERIMAGE_POOL_SIZE = 12;
-  const ultAfterimages: UltAfterimage[] = [];
-  for (let i = 0; i < ULT_AFTERIMAGE_POOL_SIZE; i++) {
-    const group = new THREE.Group();
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.56,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const body = new THREE.Mesh(sharedGeos.phantomBody, mat);
-    body.position.y = 0.48;
-    const head = new THREE.Mesh(sharedGeos.phantomHead, mat);
-    head.position.y = 0.94;
-    group.add(body);
-    group.add(head);
-    group.visible = false;
-    scene.add(group);
-    ultAfterimages.push({
-      active: false,
-      mesh: group,
-      mat,
-      life: 0,
-      maxLife: 0.34,
-    });
-  }
-  let ultAfterimagePoolCursor = 0;
-
-  const ultCoronaZones: UltCoronaZone[] = [];
-  const ultScytheZones: UltScytheZone[] = [];
-  const ultStarlightRainZones: UltStarlightArrowRainZone[] = [];
-  const arrowMeshPool: THREE.Group[] = [];
-  const KATANA_FLASH_POOL_SIZE = 24;
-  const ultKatanaSlashes: UltKatanaSlash[] = [];
-  for (let i = 0; i < KATANA_FLASH_POOL_SIZE; i++) {
-    const group = new THREE.Group();
-    const outerMat = new THREE.MeshBasicMaterial({
-      color: 0xe11d48,
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: 0xffe4e6,
-      transparent: true,
-      opacity: 0.98,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const outerMesh = new THREE.Mesh(sharedGeos.katanaFlashOuter, outerMat);
-    const coreMesh = new THREE.Mesh(sharedGeos.katanaFlashCore, coreMat);
-    group.add(outerMesh);
-    group.add(coreMesh);
-    group.visible = false;
-    scene.add(group);
-    ultKatanaSlashes.push({
-      active: false,
-      group,
-      outerMesh,
-      coreMesh,
-      outerMat,
-      coreMat,
-      life: 0,
-      maxLife: 0.34,
-      startScaleX: 1.6,
-      endScaleX: 0.14,
-    });
-  }
-  let ultKatanaSlashPoolCursor = 0;
   const ultKatanaTargets: THREE.Vector3[] = [];
   const frameAoEPulses: SwordHitbox[] = [];
   const extraHitboxesCache: SwordHitbox[] = [];
@@ -973,7 +406,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     moonOrbs: 0,
     scytheAltCount: 0,
     lastActionWasHeavy: false,
-    beamZoneRef: null as BeamZone | null,
+    beamZoneRef: null as BeamZoneHandle | null,
 
     // 魂系目標鎖定 & 軟鎖定輔助狀態（零 GC 重用向量）
     hasLockedTarget: false,
@@ -1037,7 +470,6 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
     // 披風滑翔狀態與造型／披風尾跡追蹤
     gliding: false,
-    glideTrailTimer: 0,
     skinId: 'moonlight_knight' as SkinId,
     cloakId: 'moonlight_short_cape' as CloakId,
 
@@ -1046,6 +478,60 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     lastInputZ: 0,
     lastInputLenSq: 0,
   };
+
+  // 披風滑翔尾跡、通用粒子與五把武器 3D 特效／投射物物件池由 playerEffects 模組統一管理
+  const playerEffects = createPlayerEffects(scene, bodyPivot, root, {
+    allocAttackId: () => allocAttackId(),
+    scaleDamage: (baseDamage: number) => scaleDamage(baseDamage),
+    rollExtraHitCrit: (alreadyCrit?: boolean) => rollExtraHitCrit(alreadyCrit),
+    getCombatModifiers: () => ({
+      poiseBreakMultBonus: state.awakeningBonuses.poiseBreakMultBonus,
+      resonanceRadiusMult: state.spiritSkillParams.resonanceRadiusMult,
+      spiritPoiseBreakMult: state.spiritSkillParams.spiritPoiseBreakMult,
+    }),
+    emitRadialPulse: (
+      x,
+      z,
+      reach,
+      damage,
+      knockbackScale,
+      onHit,
+      comboStep,
+      y,
+      slowDuration,
+      poiseOverride,
+      shieldBreakMult,
+      isCrit,
+      isUlt,
+      isUltFinale
+    ) =>
+      emitRadialPulse(
+        x,
+        z,
+        reach,
+        damage,
+        knockbackScale,
+        onHit,
+        comboStep,
+        y,
+        slowDuration,
+        poiseOverride,
+        shieldBreakMult,
+        isCrit,
+        isUlt,
+        isUltFinale
+      ),
+    onBeamRemoved: (beam) => {
+      if (state.beamZoneRef === beam) {
+        state.beamZoneRef = null;
+      }
+    },
+  });
+
+  {
+    const { trailColor, accentColor } = resolveTrailColors(state.skinId, state.cloakId);
+    playerEffects.setTrailColors(trailColor, accentColor);
+  }
 
   root.position.set(state.x, state.y, state.z);
   root.rotation.y = state.facingYaw;
@@ -1220,738 +706,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
   }
 
-  function spawnKatanaFlashLine(
-    cx: number,
-    cy: number,
-    cz: number,
-    length: number,
-    yaw: number,
-    pitch: number,
-    roll: number,
-    maxLife = 0.34,
-    outerColorHex = 0xe11d48
-  ): void {
-    let slot: UltKatanaSlash | null = null;
-    for (let i = 0; i < KATANA_FLASH_POOL_SIZE; i++) {
-      const idx = (ultKatanaSlashPoolCursor + i) % KATANA_FLASH_POOL_SIZE;
-      if (!ultKatanaSlashes[idx].active) {
-        slot = ultKatanaSlashes[idx];
-        ultKatanaSlashPoolCursor = (idx + 1) % KATANA_FLASH_POOL_SIZE;
-        break;
-      }
-    }
-    if (!slot) {
-      slot = ultKatanaSlashes[ultKatanaSlashPoolCursor];
-      ultKatanaSlashPoolCursor = (ultKatanaSlashPoolCursor + 1) % KATANA_FLASH_POOL_SIZE;
-    }
-
-    slot.active = true;
-    slot.life = maxLife;
-    slot.maxLife = maxLife;
-    slot.startScaleX = 1.65;
-    slot.endScaleX = 0.14;
-    slot.outerMat.color.setHex(outerColorHex);
-    slot.outerMat.opacity = 0.94;
-    slot.coreMat.opacity = 0.98;
-    slot.outerMesh.scale.set(1, 1, length);
-    slot.coreMesh.scale.set(1, 1, length * 1.05);
-    slot.group.position.set(cx, cy, cz);
-    slot.group.rotation.order = 'YXZ';
-    slot.group.rotation.set(pitch, yaw, roll);
-    slot.group.scale.set(1.65, 1.65, 1);
-    slot.group.visible = true;
-  }
-
-  function spawnSkillBurst(
-    x: number,
-    y: number,
-    z: number,
-    colorHex: number,
-    count: number,
-    speed: number,
-    life: number
-  ): void {
-    for (let i = 0; i < count; i++) {
-      let sp: SkillParticle | null = null;
-      for (let j = 0; j < skillParticles.length; j++) {
-        const idx = (skillParticlePoolCursor + j) % skillParticles.length;
-        if (!skillParticles[idx].active) {
-          skillParticlePoolCursor = (idx + 1) % skillParticles.length;
-          sp = skillParticles[idx];
-          break;
-        }
-      }
-      if (!sp) {
-        sp = skillParticles[skillParticlePoolCursor];
-        skillParticlePoolCursor = (skillParticlePoolCursor + 1) % skillParticles.length;
-      }
-
-      sp.active = true;
-      sp.mesh.visible = true;
-      sp.mesh.position.set(x, y, z);
-      sp.mesh.scale.setScalar(1);
-      sp.mesh.material.color.setHex(colorHex);
-      sp.mesh.material.opacity = 0.95;
-
-      const a = Math.random() * Math.PI * 2;
-      const horiz = speed * (0.45 + Math.random() * 0.75);
-      sp.vx = Math.cos(a) * horiz;
-      sp.vy = speed * (0.35 + Math.random() * 0.85);
-      sp.vz = Math.sin(a) * horiz;
-      sp.life = life;
-      sp.maxLife = life;
-    }
-  }
-
-  function spawnImpactRing(
-    x: number,
-    z: number,
-    colorHex: number,
-    startScale: number,
-    endScale: number,
-    life: number,
-    y = state.currentGroundY + 0.08
-  ): void {
-    let ir: ImpactRing | null = null;
-    for (let i = 0; i < impactRings.length; i++) {
-      const idx = (impactRingPoolCursor + i) % impactRings.length;
-      if (!impactRings[idx].active) {
-        impactRingPoolCursor = (idx + 1) % impactRings.length;
-        ir = impactRings[idx];
-        break;
-      }
-    }
-    if (!ir) {
-      ir = impactRings[impactRingPoolCursor];
-      impactRingPoolCursor = (impactRingPoolCursor + 1) % impactRings.length;
-    }
-
-    ir.active = true;
-    ir.mesh.visible = true;
-    ir.mesh.position.set(x, y, z);
-    ir.mesh.scale.setScalar(startScale);
-    ir.mesh.material.color.setHex(colorHex);
-    ir.mesh.material.opacity = 0.88;
-    ir.life = life;
-    ir.maxLife = life;
-    ir.startScale = startScale;
-    ir.endScale = endScale;
-  }
-
-  function spawnMagicOrb(
-    startPos: THREE.Vector3,
-    dirX: number,
-    dirZ: number,
-    damage: number,
-    speed = 13.5
-  ): void {
-    const group = new THREE.Group();
-    const core = new THREE.Mesh(sharedGeos.orbCore, sharedMats.orbCore);
-    const ring = new THREE.Mesh(sharedGeos.orbRing, sharedMats.orbRing);
-    group.add(core);
-    group.add(ring);
-    group.position.copy(startPos);
-    scene.add(group);
-
-    const attackId = allocAttackId();
-    const orbCrit = rollExtraHitCrit(false);
-    const scaledDamage = scaleDamage(Math.round(damage * orbCrit.damageMult));
-    const poiseBonusMult = 1 + state.awakeningBonuses.poiseBreakMultBonus;
-    const proj: ActiveProjectile = {
-      kind: 'magic_orb',
-      mesh: group,
-      pos: startPos.clone(),
-      prevPos: startPos.clone(),
-      vx: dirX * speed,
-      vy: 0,
-      vz: dirZ * speed,
-      speed,
-      life: 1.8,
-      maxLife: 1.8,
-      damage: scaledDamage,
-      radius: 0.48,
-      piercing: false,
-      homing: true,
-      consumed: false,
-      attackId,
-      trailTimer: 0,
-      trailColor: 0xa855f7,
-      hitbox: {
-        active: true,
-        comboStep: 1,
-        attackId,
-        damage: scaledDamage,
-        origin: new THREE.Vector3().copy(startPos),
-        forward: new THREE.Vector3(dirX, 0, dirZ),
-        bladeBase: new THREE.Vector3().copy(startPos),
-        bladeTip: new THREE.Vector3().copy(startPos),
-        reach: 0,
-        radius: 0.48,
-        isRadial: true,
-        knockbackScale: 0.5,
-        poiseDamage: Math.round(18 * poiseBonusMult),
-        shieldBreakMult:
-          state.awakeningBonuses.poiseBreakMultBonus > 0
-            ? poiseBonusMult
-            : undefined,
-        isCrit: orbCrit.isCrit,
-      },
-    };
-    proj.hitbox.onHit = (hitX, hitZ) => {
-      if (proj.consumed) return;
-      proj.consumed = true;
-      proj.hitbox.active = false;
-      spawnSkillBurst(hitX, proj.pos.y, hitZ, 0xa855f7, 12, 5.2, 0.32);
-      spawnImpactRing(hitX, hitZ, 0xc084fc, 0.35, 1.45, 0.22, Math.max(0.05, proj.pos.y - 0.9));
-    };
-    projectiles.push(proj);
-  }
-
-  function buildArrowMesh(scale = 1): THREE.Group {
-    const g = new THREE.Group();
-    const shaft = new THREE.Mesh(sharedGeos.arrowShaft, sharedMats.arrowShaft);
-    shaft.rotation.x = Math.PI * 0.5;
-    g.add(shaft);
-
-    const tip = new THREE.Mesh(sharedGeos.arrowTip, sharedMats.arrowTip);
-    tip.rotation.x = Math.PI * 0.5;
-    tip.position.z = 0.52;
-    g.add(tip);
-
-    const finH = new THREE.Mesh(sharedGeos.arrowFin, sharedMats.arrowTip);
-    finH.position.z = -0.36;
-    g.add(finH);
-
-    const finV = new THREE.Mesh(sharedGeos.arrowFin, sharedMats.arrowTip);
-    finV.rotation.z = Math.PI * 0.5;
-    finV.position.z = -0.36;
-    g.add(finV);
-    g.scale.setScalar(scale);
-    return g;
-  }
-
-  function acquireArrowMesh(scale = 1): THREE.Group {
-    const recycled = arrowMeshPool.pop();
-    if (recycled) {
-      recycled.rotation.set(0, 0, 0);
-      recycled.scale.setScalar(scale);
-      recycled.visible = true;
-      return recycled;
-    }
-    return buildArrowMesh(scale);
-  }
-
-  function releaseArrowMesh(mesh: THREE.Group): void {
-    scene.remove(mesh);
-    if (mesh.children.length === 4 && arrowMeshPool.length < 32) {
-      mesh.visible = false;
-      arrowMeshPool.push(mesh);
-    }
-  }
-
-  function spawnStarlightArrow(
-    startPos: THREE.Vector3,
-    dirX: number,
-    dirZ: number,
-    opts?: {
-      damage?: number;
-      speed?: number;
-      piercing?: boolean;
-      homing?: boolean;
-      range?: number;
-      scale?: number;
-      radius?: number;
-    }
-  ): void {
-    const scale = opts?.scale ?? 1.0;
-    const group = acquireArrowMesh(scale);
-    group.position.copy(startPos);
-    group.rotation.y = Math.atan2(dirX, dirZ);
-    scene.add(group);
-
-    const speed = opts?.speed ?? 32.0;
-    const range = opts?.range ?? 14.5;
-    const maxLife = range / speed;
-    const attackId = allocAttackId();
-    const arrowCrit = rollExtraHitCrit(false);
-    const rawDamage = opts?.damage ?? 26;
-    const damage = scaleDamage(Math.round(rawDamage * arrowCrit.damageMult));
-    const piercing = opts?.piercing ?? false;
-    const homing = opts?.homing ?? false;
-    const radius = opts?.radius ?? 0.4;
-    const poiseBonusMult = 1 + state.awakeningBonuses.poiseBreakMultBonus;
-
-    const proj: ActiveProjectile = {
-      kind: piercing ? 'piercing_arrow' : 'starlight_arrow',
-      mesh: group,
-      pos: startPos.clone(),
-      prevPos: startPos.clone(),
-      vx: dirX * speed,
-      vy: 0,
-      vz: dirZ * speed,
-      speed,
-      life: maxLife,
-      maxLife,
-      damage,
-      radius,
-      piercing,
-      homing,
-      consumed: false,
-      attackId,
-      trailTimer: 0,
-      trailColor: piercing ? 0xfef08a : 0xfacc15,
-      hitbox: {
-        active: true,
-        comboStep: piercing ? 3 : 1,
-        attackId,
-        damage,
-        origin: new THREE.Vector3().copy(startPos),
-        forward: new THREE.Vector3(dirX, 0, dirZ),
-        bladeBase: new THREE.Vector3().copy(startPos),
-        bladeTip: new THREE.Vector3().copy(startPos),
-        reach: 0,
-        radius,
-        isRadial: true,
-        knockbackScale: piercing ? 1.15 : 0.4,
-        poiseDamage: Math.round((piercing ? 34 : 18) * poiseBonusMult),
-        shieldBreakMult:
-          state.awakeningBonuses.poiseBreakMultBonus > 0
-            ? poiseBonusMult
-            : undefined,
-        isCrit: arrowCrit.isCrit,
-      },
-    };
-    proj.hitbox.onHit = (hitX, hitZ) => {
-      spawnSkillBurst(hitX, proj.pos.y, hitZ, 0xfacc15, piercing ? 14 : 10, 5.5, 0.28);
-      if (!piercing && !proj.consumed) {
-        proj.consumed = true;
-        proj.hitbox.active = false;
-      }
-    };
-    projectiles.push(proj);
-  }
-
-  function spawnSignalArrow(startPos: THREE.Vector3): void {
-    const group = acquireArrowMesh(1.25);
-    group.position.copy(startPos);
-    group.rotation.x = -Math.PI * 0.5;
-    scene.add(group);
-
-    const attackId = allocAttackId();
-    projectiles.push({
-      kind: 'signal_arrow',
-      mesh: group,
-      pos: startPos.clone(),
-      prevPos: startPos.clone(),
-      vx: 0,
-      vy: 30.0,
-      vz: 0,
-      speed: 30.0,
-      life: 0.26,
-      maxLife: 0.26,
-      damage: 0,
-      radius: 0,
-      piercing: false,
-      homing: false,
-      consumed: false,
-      attackId,
-      trailTimer: 0,
-      trailColor: 0xfacc15,
-      hitbox: {
-        active: false,
-        comboStep: 0,
-        attackId,
-        damage: 0,
-        origin: new THREE.Vector3(),
-        forward: new THREE.Vector3(0, 1, 0),
-        bladeBase: new THREE.Vector3(),
-        bladeTip: new THREE.Vector3(),
-        reach: 0,
-        radius: 0,
-      },
-    });
-  }
-
-  function spawnCrescentWave(
-    startPos: THREE.Vector3,
-    dirX: number,
-    dirZ: number,
-    opts?: {
-      kind?: 'crescent_wave' | 'twin_wave';
-      damage?: number;
-      speed?: number;
-      life?: number;
-      scale?: number;
-      colorHex?: number;
-      poiseDamage?: number;
-      shieldBreakMult?: number;
-      isHeavyOrUlt?: boolean;
-      isResonanceWave?: boolean;
-    }
-  ): void {
-    const kind = opts?.kind ?? 'crescent_wave';
-    const isTwinWave = kind === 'twin_wave';
-    const isCrimsonWave = opts?.colorHex === 0xe11d48 || opts?.colorHex === 0xf43f5e;
-    const group = new THREE.Group();
-    const outerMesh = new THREE.Mesh(
-      sharedGeos.crescentWave,
-      isCrimsonWave
-        ? sharedMats.crimsonWaveOuter
-        : isTwinWave
-          ? sharedMats.twinWaveOuter
-          : sharedMats.crescentOuter
-    );
-    outerMesh.rotation.x = Math.PI * 0.5;
-    group.add(outerMesh);
-
-    const coreMesh = new THREE.Mesh(
-      sharedGeos.crescentCore,
-      isCrimsonWave
-        ? sharedMats.crimsonWaveCore
-        : isTwinWave
-          ? sharedMats.twinWaveCore
-          : sharedMats.crescentCore
-    );
-    coreMesh.rotation.x = Math.PI * 0.5;
-    coreMesh.scale.setScalar(1.02);
-    group.add(coreMesh);
-
-    const baseScaleRaw = opts?.scale ?? 1.0;
-    const isResonanceWave = opts?.isResonanceWave ?? (opts?.colorHex === 0x7dd3fc);
-    const baseScale = isResonanceWave
-      ? baseScaleRaw * (1 + (state.spiritSkillParams.resonanceRadiusMult - 1) * 0.8)
-      : baseScaleRaw;
-    const waveY = startPos.y;
-    group.position.set(startPos.x, waveY, startPos.z);
-    group.rotation.y = Math.atan2(dirX, dirZ);
-    group.scale.setScalar(baseScale);
-    scene.add(group);
-
-    const speed = opts?.speed ?? 18.0;
-    const maxLife = opts?.life ?? 0.9;
-    const attackId = allocAttackId();
-    const waveCrit = rollExtraHitCrit(false);
-    const rawDamage = opts?.damage ?? 85;
-    const damage = scaleDamage(Math.round(rawDamage * waveCrit.damageMult));
-    const rightX = dirZ;
-    const rightZ = -dirX;
-    const halfW = 1.4 * baseScale;
-    const trailColor = opts?.colorHex ?? (isTwinWave ? 0x2dd4bf : 0x38bdf8);
-    const basePoise = opts?.poiseDamage ?? (isTwinWave ? 20 : 48);
-    const resPoiseMult = isResonanceWave ? state.spiritSkillParams.spiritPoiseBreakMult : 1.0;
-    const poiseBonusMult = (1 + state.awakeningBonuses.poiseBreakMultBonus) * resPoiseMult;
-    const mergedShieldBreak =
-      (opts?.shieldBreakMult ?? 1.0) +
-      state.awakeningBonuses.poiseBreakMultBonus +
-      (resPoiseMult > 1 ? resPoiseMult - 1 : 0);
-
-    const proj: ActiveProjectile = {
-      kind,
-      mesh: group,
-      pos: new THREE.Vector3(startPos.x, waveY, startPos.z),
-      prevPos: new THREE.Vector3(startPos.x, waveY, startPos.z),
-      vx: dirX * speed,
-      vy: 0,
-      vz: dirZ * speed,
-      speed,
-      life: maxLife,
-      maxLife,
-      damage,
-      radius: 0.72 * baseScale,
-      piercing: true,
-      homing: false,
-      consumed: false,
-      attackId,
-      trailTimer: 0,
-      trailColor,
-      hitbox: {
-        active: true,
-        comboStep: 3,
-        attackId,
-        damage,
-        origin: new THREE.Vector3(startPos.x, waveY, startPos.z),
-        forward: new THREE.Vector3(dirX, 0, dirZ),
-        bladeBase: new THREE.Vector3(startPos.x - rightX * halfW, waveY, startPos.z - rightZ * halfW),
-        bladeTip: new THREE.Vector3(startPos.x + rightX * halfW, waveY, startPos.z + rightZ * halfW),
-        reach: 0,
-        radius: 0.72 * baseScale,
-        isRadial: true,
-        knockbackScale: isTwinWave ? 0.8 : 1.45,
-        poiseDamage: Math.round(basePoise * poiseBonusMult),
-        shieldBreakMult: mergedShieldBreak > 1.0 ? mergedShieldBreak : undefined,
-        isHeavyOrUlt: opts?.isHeavyOrUlt ?? !isTwinWave,
-        isCrit: waveCrit.isCrit,
-        isResonanceWave,
-        onHit: (hitX, hitZ) => {
-          spawnSkillBurst(hitX, waveY + 0.08, hitZ, trailColor, 10, 6.0, 0.32);
-        },
-      },
-    };
-    projectiles.push(proj);
-  }
-
-  function spawnStarfallZone(x: number, z: number, bonusDamage = 0): void {
-    const groundY = state.currentGroundY;
-    const group = new THREE.Group();
-    group.position.set(x, groundY, z);
-
-    const pillarMat = new THREE.MeshBasicMaterial({
-      color: 0xa855f7,
-      transparent: true,
-      opacity: 0.56,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const pillar = new THREE.Mesh(sharedGeos.pillarOuter, pillarMat);
-    pillar.position.y = 6.75;
-    group.add(pillar);
-
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: 0xf3e8ff,
-      transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const core = new THREE.Mesh(sharedGeos.pillarCore, coreMat);
-    core.position.y = 6.75;
-    group.add(core);
-
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xd8b4fe,
-      transparent: true,
-      opacity: 0.9,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const ring = new THREE.Mesh(sharedGeos.pillarRing, ringMat);
-    ring.rotation.x = -Math.PI * 0.5;
-    ring.position.y = 0.05;
-    group.add(ring);
-
-    scene.add(group);
-    spawnImpactRing(x, z, 0xa855f7, 0.7, 3.8, 0.42, groundY + 0.05);
-    spawnSkillBurst(x, groundY + 1.0, z, 0xc084fc, 20, 7.5, 0.5);
-
-    starfallZones.push({
-      mesh: group,
-      pillarMat,
-      coreMat,
-      ringMat,
-      x,
-      groundY,
-      z,
-      elapsed: 0,
-      duration: 1.05,
-      pulseIndex: 0,
-      bonusDamage,
-    });
-  }
-
-  function spawnBlackHoleZone(x: number, z: number, bonusDamage = 0): void {
-    const groundY = state.currentGroundY;
-    const group = new THREE.Group();
-    group.position.set(x, groundY, z);
-
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: 0x1e1b4b,
-      transparent: true,
-      opacity: 0.92,
-      depthWrite: false,
-    });
-    const core = new THREE.Mesh(sharedGeos.blackHoleCore, coreMat);
-    core.position.y = 1.05;
-    group.add(core);
-
-    const diskMat = new THREE.MeshBasicMaterial({
-      color: 0x9333ea,
-      transparent: true,
-      opacity: 0.78,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const disk = new THREE.Mesh(sharedGeos.blackHoleDisk, diskMat);
-    disk.rotation.x = -Math.PI * 0.5;
-    disk.position.y = 0.08;
-    group.add(disk);
-
-    const outerRingMat = new THREE.MeshBasicMaterial({
-      color: 0xc084fc,
-      transparent: true,
-      opacity: 0.9,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const outerRing = new THREE.Mesh(sharedGeos.blackHoleOuter, outerRingMat);
-    outerRing.rotation.x = -Math.PI * 0.5;
-    outerRing.position.y = 0.09;
-    group.add(outerRing);
-
-    scene.add(group);
-    spawnImpactRing(x, z, 0x9333ea, 4.2, 0.6, 0.45, groundY + 0.05);
-    spawnSkillBurst(x, groundY + 1.0, z, 0xa855f7, 22, 7.0, 0.48);
-
-    blackHoleZones.push({
-      mesh: group,
-      coreMat,
-      diskMat,
-      outerRingMat,
-      x,
-      groundY,
-      z,
-      elapsed: 0,
-      pullDuration: 0.92,
-      pullTickTimer: 0,
-      detonated: false,
-      bonusDamage,
-    });
-  }
-
-  function spawnBeamZone(
-    kind: 'aurora_beam' | 'orbital_cannon',
-    startX: number,
-    startY: number,
-    startZ: number,
-    dirX: number,
-    dirZ: number,
-    duration: number,
-    damagePerTick: number
-  ): BeamZone {
-    const isOrbital = kind === 'orbital_cannon';
-    const length = isOrbital ? 16.0 : 14.0;
-    const radius = isOrbital ? 1.15 : 0.85;
-    const group = new THREE.Group();
-    group.position.set(startX, startY, startZ);
-    group.rotation.y = Math.atan2(dirX, dirZ);
-
-    const outerMat = new THREE.MeshBasicMaterial({
-      color: isOrbital ? 0xfacc15 : 0xa855f7,
-      transparent: true,
-      opacity: 0.68,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const outerCyl = new THREE.Mesh(sharedGeos.beamOuter, outerMat);
-    outerCyl.rotation.x = Math.PI * 0.5;
-    outerCyl.scale.set(radius * 1.4, length, radius * 1.4);
-    outerCyl.position.z = length * 0.5;
-    group.add(outerCyl);
-
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: isOrbital ? 0xfef9c3 : 0xe0f2fe,
-      transparent: true,
-      opacity: 0.94,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const coreCyl = new THREE.Mesh(sharedGeos.beamCore, coreMat);
-    coreCyl.rotation.x = Math.PI * 0.5;
-    coreCyl.scale.set(radius * 1.25, length, radius * 1.25);
-    coreCyl.position.z = length * 0.5;
-    group.add(coreCyl);
-
-    scene.add(group);
-
-    const origin = new THREE.Vector3(startX, startY, startZ);
-    const tip = new THREE.Vector3(startX + dirX * length, startY, startZ + dirZ * length);
-    const beamCrit = rollExtraHitCrit(false);
-    const scaledDamagePerTick = scaleDamage(Math.round(damagePerTick * beamCrit.damageMult));
-    const poiseBonusMult = 1 + state.awakeningBonuses.poiseBreakMultBonus;
-    const beam: BeamZone = {
-      kind,
-      mesh: group,
-      outerMat,
-      coreMat,
-      origin,
-      dirX,
-      dirZ,
-      length,
-      radius,
-      elapsed: 0,
-      duration,
-      tickTimer: 0,
-      damagePerTick: scaledDamagePerTick,
-      hitbox: {
-        active: true,
-        comboStep: 3,
-        attackId: allocAttackId(),
-        damage: scaledDamagePerTick,
-        origin: origin.clone(),
-        forward: new THREE.Vector3(dirX, 0, dirZ),
-        bladeBase: origin.clone(),
-        bladeTip: tip,
-        reach: 0,
-        radius,
-        isRadial: true,
-        knockbackScale: isOrbital ? 1.4 : 0.6,
-        poiseDamage: Math.round((isOrbital ? 52 : 34) * poiseBonusMult),
-        shieldBreakMult:
-          state.awakeningBonuses.poiseBreakMultBonus > 0
-            ? poiseBonusMult
-            : undefined,
-        isHeavyOrUlt: true,
-        isCrit: beamCrit.isCrit,
-        onHit: (hitX, hitZ) => {
-          spawnSkillBurst(hitX, startY, hitZ, isOrbital ? 0xfacc15 : 0xc084fc, 8, 5.2, 0.25);
-        },
-      },
-    };
-    beamZones.push(beam);
-    return beam;
-  }
-
-  function spawnArrowRainZone(centerX: number, centerZ: number): void {
-    const groundY = state.currentGroundY;
-    const ringGroup = new THREE.Group();
-    ringGroup.position.set(centerX, groundY + 0.04, centerZ);
-
-    const outerMat = new THREE.MeshBasicMaterial({
-      color: 0xfacc15,
-      transparent: true,
-      opacity: 0.85,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const outer = new THREE.Mesh(sharedGeos.rainRing, outerMat);
-    outer.rotation.x = -Math.PI * 0.5;
-    ringGroup.add(outer);
-
-    const fillMat = new THREE.MeshBasicMaterial({
-      color: 0xfef08a,
-      transparent: true,
-      opacity: 0.16,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const fill = new THREE.Mesh(sharedGeos.rainFill, fillMat);
-    fill.rotation.x = -Math.PI * 0.5;
-    ringGroup.add(fill);
-
-    scene.add(ringGroup);
-
-    arrowRainZones.push({
-      ringGroup,
-      outerMat,
-      fillMat,
-      centerX,
-      groundY,
-      centerZ,
-      radius: 4.0,
-      elapsed: 0,
-      delay: 0.16,
-      duration: 1.2,
-      spawnedCount: 0,
-      totalArrows: 14,
-      arrows: [],
-    });
-  }
+  const spawnSkillBurst = playerEffects.spawnBurstParticles;
 
   function emitRadialPulse(
     x: number,
@@ -3116,7 +1871,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         if (state.gliding) {
           state.vy = Math.max(state.vy, 1.25);
           state.squash = 1.12;
-          state.glideTrailTimer = 0;
+          playerEffects.resetGlideTrailTimer();
           const { trailColor } = resolveTrailColors(state.skinId, state.cloakId);
           spawnSkillBurst(state.x, state.y + 0.85, state.z, trailColor, 8, 3.6, 0.28);
           soundManager.playJump();
@@ -3194,15 +1949,32 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
     // 閃現兩道對應造型／披風色系的月光殘影與月環爆發
     const { trailColor, accentColor } = resolveTrailColors(state.skinId, state.cloakId);
-    spawnUltAfterimage(state.x, state.y, state.z, state.facingYaw, trailColor);
-    spawnUltAfterimage(
-      state.x + state.dodgeDirX * 0.65,
-      state.y,
-      state.z + state.dodgeDirZ * 0.65,
-      state.facingYaw,
-      accentColor
-    );
-    spawnImpactRing(state.x, state.z, trailColor, 0.4, 3.2, 0.34, state.currentGroundY + 0.07);
+    playerEffects.spawnWeaponSlash({
+      kind: 'afterimage',
+      x: state.x,
+      y: state.y,
+      z: state.z,
+      yaw: state.facingYaw,
+      colorHex: trailColor,
+    });
+    playerEffects.spawnWeaponSlash({
+      kind: 'afterimage',
+      x: state.x + state.dodgeDirX * 0.65,
+      y: state.y,
+      z: state.z + state.dodgeDirZ * 0.65,
+      yaw: state.facingYaw,
+      colorHex: accentColor,
+    });
+    playerEffects.spawnWeaponSlash({
+      kind: 'impact_ring',
+      x: state.x,
+      z: state.z,
+      colorHex: trailColor,
+      startScale: 0.4,
+      endScale: 3.2,
+      life: 0.34,
+      y: state.currentGroundY + 0.07,
+    });
     spawnSkillBurst(state.x, state.y + 0.9, state.z, accentColor, 16, 6.4, 0.36);
 
     // 自動朝攻擊來源（或鎖定目標／當前朝向）揮出一道高削韌月光反擊劍氣
@@ -3223,8 +1995,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     const cDirX = Math.sin(counterYaw);
     const cDirZ = Math.cos(counterYaw);
     _vec3A.set(state.x + cDirX * 0.9, state.y + 0.9, state.z + cDirZ * 0.9);
-    spawnCrescentWave(_vec3A, cDirX, cDirZ, {
+    playerEffects.spawnProjectile({
       kind: 'crescent_wave',
+      startPos: _vec3A,
+      dirX: cDirX,
+      dirZ: cDirZ,
       damage: 72,
       speed: 25,
       life: 0.56,
@@ -3341,435 +2116,6 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     state.invulnTimer = Math.max(state.invulnTimer, duration);
   }
 
-  function spawnUltAfterimage(
-    x: number,
-    y: number,
-    z: number,
-    yaw: number,
-    colorHex = 0x38bdf8
-  ): void {
-    let slot: UltAfterimage | null = null;
-    for (let i = 0; i < ULT_AFTERIMAGE_POOL_SIZE; i++) {
-      const idx = (ultAfterimagePoolCursor + i) % ULT_AFTERIMAGE_POOL_SIZE;
-      if (!ultAfterimages[idx].active) {
-        slot = ultAfterimages[idx];
-        ultAfterimagePoolCursor = (idx + 1) % ULT_AFTERIMAGE_POOL_SIZE;
-        break;
-      }
-    }
-    if (!slot) {
-      slot = ultAfterimages[ultAfterimagePoolCursor];
-      ultAfterimagePoolCursor = (ultAfterimagePoolCursor + 1) % ULT_AFTERIMAGE_POOL_SIZE;
-    }
-    slot.active = true;
-    slot.life = 0.34;
-    slot.maxLife = 0.34;
-    slot.mat.color.setHex(colorHex);
-    slot.mat.opacity = 0.56;
-    slot.mesh.position.set(x, y, z);
-    slot.mesh.rotation.y = yaw;
-    slot.mesh.visible = true;
-  }
-
-  function spawnUltTwinSlashArcs(): void {
-    const fwdX = Math.sin(state.facingYaw);
-    const fwdZ = Math.cos(state.facingYaw);
-    for (let k = 0; k < 2; k++) {
-      let slot: UltSlashArc | null = null;
-      for (let i = 0; i < ULT_SLASH_ARC_POOL_SIZE; i++) {
-        const idx = (ultSlashArcPoolCursor + i) % ULT_SLASH_ARC_POOL_SIZE;
-        if (!ultSlashArcs[idx].active) {
-          slot = ultSlashArcs[idx];
-          ultSlashArcPoolCursor = (idx + 1) % ULT_SLASH_ARC_POOL_SIZE;
-          break;
-        }
-      }
-      if (!slot) {
-        slot = ultSlashArcs[ultSlashArcPoolCursor];
-        ultSlashArcPoolCursor = (ultSlashArcPoolCursor + 1) % ULT_SLASH_ARC_POOL_SIZE;
-      }
-      slot.active = true;
-      slot.life = 0.24;
-      slot.maxLife = 0.24;
-      slot.startScale = 1.35;
-      slot.endScale = 2.65;
-      slot.mesh.material.color.setHex(k === 0 ? 0x38bdf8 : 0x2dd4bf);
-      slot.mesh.material.opacity = 0.92;
-      slot.mesh.position.set(
-        state.x + fwdX * 0.6,
-        state.y + 0.85 + (k === 0 ? 0.12 : -0.08),
-        state.z + fwdZ * 0.6
-      );
-      slot.mesh.rotation.set(
-        Math.PI * 0.5 + (Math.random() - 0.5) * 0.8,
-        Math.random() * Math.PI * 2,
-        (k === 0 ? 1 : -1) * (0.45 + Math.random() * 0.45)
-      );
-      slot.mesh.scale.setScalar(1.35);
-      slot.mesh.visible = true;
-    }
-  }
-
-  function spawnUltMeteorZone(tx: number, tz: number): void {
-    const groundY = state.currentGroundY;
-    const geometries: THREE.BufferGeometry[] = [];
-    const materials: THREE.Material[] = [];
-
-    const group = new THREE.Group();
-    const swordGroup = new THREE.Group();
-
-    const bladeGeo = new THREE.BoxGeometry(0.92, 4.6, 0.26);
-    const bladeMat = new THREE.MeshBasicMaterial({
-      color: 0x6b21a8,
-      transparent: true,
-      opacity: 0.94,
-    });
-    const blade = new THREE.Mesh(bladeGeo, bladeMat);
-    blade.position.y = 2.5;
-    swordGroup.add(blade);
-    geometries.push(bladeGeo);
-    materials.push(bladeMat);
-
-    const tipGeo = new THREE.ConeGeometry(0.65, 1.35, 4);
-    const tipMat = new THREE.MeshBasicMaterial({
-      color: 0xfacc15,
-      transparent: true,
-      opacity: 0.96,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const tip = new THREE.Mesh(tipGeo, tipMat);
-    tip.rotation.x = Math.PI;
-    tip.rotation.y = Math.PI * 0.25;
-    tip.position.y = -0.38;
-    swordGroup.add(tip);
-    geometries.push(tipGeo);
-    materials.push(tipMat);
-
-    const fullerGeo = new THREE.BoxGeometry(0.24, 4.4, 0.34);
-    const fullerMat = new THREE.MeshBasicMaterial({
-      color: 0xfde047,
-      transparent: true,
-      opacity: 0.95,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const fuller = new THREE.Mesh(fullerGeo, fullerMat);
-    fuller.position.y = 2.55;
-    swordGroup.add(fuller);
-    geometries.push(fullerGeo);
-    materials.push(fullerMat);
-
-    const guardGeo = new THREE.BoxGeometry(2.6, 0.36, 0.56);
-    const guard = new THREE.Mesh(guardGeo, fullerMat);
-    guard.position.y = 4.75;
-    swordGroup.add(guard);
-    geometries.push(guardGeo);
-
-    swordGroup.position.set(tx, groundY + 13.5, tz);
-    swordGroup.rotation.y = state.facingYaw;
-    group.add(swordGroup);
-
-    const ringGeo = new THREE.RingGeometry(5.6, 6.45, 48);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xc084fc,
-      transparent: true,
-      opacity: 0.82,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const ringMesh = new THREE.Mesh(ringGeo, ringMat);
-    ringMesh.rotation.x = -Math.PI * 0.5;
-    ringMesh.position.set(tx, groundY + 0.08, tz);
-    group.add(ringMesh);
-    geometries.push(ringGeo);
-    materials.push(ringMat);
-
-    const pillarGeo = new THREE.CylinderGeometry(2.8, 4.8, 12.0, 24, 1, true);
-    const pillarMat = new THREE.MeshBasicMaterial({
-      color: 0xa855f7,
-      transparent: true,
-      opacity: 0,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const pillarMesh = new THREE.Mesh(pillarGeo, pillarMat);
-    pillarMesh.position.set(tx, groundY + 6.0, tz);
-    pillarMesh.visible = false;
-    group.add(pillarMesh);
-    geometries.push(pillarGeo);
-    materials.push(pillarMat);
-
-    scene.add(group);
-    ultMeteorZones.push({
-      group,
-      swordGroup,
-      ringMesh,
-      ringMat,
-      pillarMesh,
-      pillarMat,
-      geometries,
-      materials,
-      tx,
-      groundY,
-      tz,
-      elapsed: 0,
-      slamTime: 0.22,
-      duration: 0.95,
-      impactDone: false,
-    });
-  }
-
-  function spawnUltCoronaZone(cx: number, cz: number): void {
-    const groundY = state.currentGroundY;
-    const geometries: THREE.BufferGeometry[] = [];
-    const materials: THREE.Material[] = [];
-    const group = new THREE.Group();
-    group.position.set(cx, groundY, cz);
-
-    const outerGeo = new THREE.CylinderGeometry(3.2, 4.6, 14.0, 28, 1, true);
-    const outerMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.72,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const outer = new THREE.Mesh(outerGeo, outerMat);
-    outer.position.y = 7.0;
-    group.add(outer);
-    geometries.push(outerGeo);
-    materials.push(outerMat);
-
-    const coreGeo = new THREE.CylinderGeometry(1.35, 2.0, 14.0, 18);
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: 0xfef9c3,
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const core = new THREE.Mesh(coreGeo, coreMat);
-    core.position.y = 7.0;
-    group.add(core);
-    geometries.push(coreGeo);
-    materials.push(coreMat);
-
-    const ringGeo1 = new THREE.RingGeometry(0.8, 1.35, 42);
-    const ringMat1 = new THREE.MeshBasicMaterial({
-      color: 0xfacc15,
-      transparent: true,
-      opacity: 0.92,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const ringMesh1 = new THREE.Mesh(ringGeo1, ringMat1);
-    ringMesh1.rotation.x = -Math.PI * 0.5;
-    ringMesh1.position.y = 0.08;
-    group.add(ringMesh1);
-    geometries.push(ringGeo1);
-    materials.push(ringMat1);
-
-    const ringGeo2 = new THREE.RingGeometry(0.6, 1.15, 42);
-    const ringMat2 = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.88,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const ringMesh2 = new THREE.Mesh(ringGeo2, ringMat2);
-    ringMesh2.rotation.x = -Math.PI * 0.5;
-    ringMesh2.position.y = 0.09;
-    group.add(ringMesh2);
-    geometries.push(ringGeo2);
-    materials.push(ringMat2);
-
-    const orbNodes: THREE.Group[] = [];
-    for (let i = 0; i < 4; i++) {
-      const orb = new THREE.Group();
-      const c = new THREE.Mesh(sharedGeos.orbCore, coreMat);
-      const r = new THREE.Mesh(sharedGeos.orbRing, ringMat2);
-      orb.add(c);
-      orb.add(r);
-      orb.position.y = 1.1;
-      group.add(orb);
-      orbNodes.push(orb);
-    }
-
-    scene.add(group);
-    ultCoronaZones.push({
-      group,
-      outerMat,
-      coreMat,
-      ringMat1,
-      ringMat2,
-      ringMesh1,
-      ringMesh2,
-      orbNodes,
-      geometries,
-      materials,
-      x: cx,
-      groundY,
-      z: cz,
-      elapsed: 0,
-      duration: 0.92,
-      secondBurstDone: false,
-    });
-  }
-
-  function spawnUltScytheZone(cx: number, cz: number): void {
-    const groundY = state.currentGroundY;
-    const geometries: THREE.BufferGeometry[] = [];
-    const materials: THREE.Material[] = [];
-    const group = new THREE.Group();
-    group.position.set(cx, groundY, cz);
-
-    const geo1 = new THREE.TorusGeometry(4.4, 0.24, 8, 48, Math.PI * 1.65);
-    const mat1 = new THREE.MeshBasicMaterial({
-      color: 0xf43f5e,
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const ring1 = new THREE.Mesh(geo1, mat1);
-    ring1.rotation.x = Math.PI * 0.5;
-    ring1.position.y = 0.95;
-    group.add(ring1);
-    geometries.push(geo1);
-    materials.push(mat1);
-
-    const geo2 = new THREE.TorusGeometry(5.5, 0.18, 8, 48, Math.PI * 1.5);
-    const mat2 = new THREE.MeshBasicMaterial({
-      color: 0xfda4af,
-      transparent: true,
-      opacity: 0.88,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const ring2 = new THREE.Mesh(geo2, mat2);
-    ring2.rotation.x = Math.PI * 0.5;
-    ring2.position.y = 1.12;
-    group.add(ring2);
-    geometries.push(geo2);
-    materials.push(mat2);
-
-    const groundGeo = new THREE.RingGeometry(4.8, 6.0, 48);
-    const groundMat = new THREE.MeshBasicMaterial({
-      color: 0xe11d48,
-      transparent: true,
-      opacity: 0.82,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const groundRing = new THREE.Mesh(groundGeo, groundMat);
-    groundRing.rotation.x = -Math.PI * 0.5;
-    groundRing.position.y = 0.08;
-    group.add(groundRing);
-    geometries.push(groundGeo);
-    materials.push(groundMat);
-
-    scene.add(group);
-    ultScytheZones.push({
-      group,
-      ring1,
-      ring2,
-      groundRing,
-      mat1,
-      mat2,
-      groundMat,
-      geometries,
-      materials,
-      elapsed: 0,
-      duration: 0.65,
-    });
-  }
-
-  function spawnUltStarlightRainZone(cx: number, cz: number): void {
-    const groundY = state.currentGroundY;
-    const radius = 8.0;
-    const geometries: THREE.BufferGeometry[] = [];
-    const materials: THREE.Material[] = [];
-
-    const ringGroup = new THREE.Group();
-    ringGroup.position.set(cx, groundY + 0.08, cz);
-
-    const outerGeo = new THREE.RingGeometry(radius - 0.35, radius, 54);
-    const outerMat = new THREE.MeshBasicMaterial({
-      color: 0xfacc15,
-      transparent: true,
-      opacity: 0.88,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const outer = new THREE.Mesh(outerGeo, outerMat);
-    outer.rotation.x = -Math.PI * 0.5;
-    ringGroup.add(outer);
-    geometries.push(outerGeo);
-    materials.push(outerMat);
-
-    const fillGeo = new THREE.CircleGeometry(radius - 0.1, 48);
-    const fillMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.14,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const fill = new THREE.Mesh(fillGeo, fillMat);
-    fill.rotation.x = -Math.PI * 0.5;
-    fill.position.y = 0.005;
-    ringGroup.add(fill);
-    geometries.push(fillGeo);
-    materials.push(fillMat);
-
-    scene.add(ringGroup);
-    ultStarlightRainZones.push({
-      ringGroup,
-      outerMat,
-      fillMat,
-      geometries,
-      materials,
-      centerX: cx,
-      groundY,
-      centerZ: cz,
-      radius,
-      elapsed: 0,
-      duration: 1.5,
-      spawnedCount: 0,
-      totalArrows: 24,
-      pulseIndex: 0,
-      arrows: [],
-    });
-  }
-
   function triggerUltimate(targets?: readonly THREE.Vector3[]): void {
     if (state.hp <= 0) return;
     soundManager.unlock();
@@ -3786,7 +2132,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     if (currentWeapon === 'greatsword') {
       setActiveComboLabel('⚡ 無雙奧義 · 月蝕天墜');
       const pt = findNearestForwardPoint(5.2, targets);
-      spawnUltMeteorZone(pt.x, pt.z);
+      playerEffects.spawnUltEffect({
+        kind: 'meteor',
+        x: pt.x,
+        z: pt.z,
+        groundY: state.currentGroundY,
+        facingYaw: state.facingYaw,
+      });
       spawnSkillBurst(state.x, state.y + 1.0, state.z, 0xa855f7, 16, 6.2, 0.42);
       soundManager.playSkillBurst();
       return;
@@ -3805,12 +2157,35 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     if (currentWeapon === 'moon_staff') {
       setActiveComboLabel('⚡ 無雙奧義 · 星辰日冕大爆炸');
       state.moonOrbs = 4;
-      spawnUltCoronaZone(state.x, state.z);
+      playerEffects.spawnUltEffect({
+        kind: 'corona',
+        x: state.x,
+        z: state.z,
+        groundY: state.currentGroundY,
+      });
       emitRadialPulse(state.x, state.z, 7.5, 195, 1.35, (hx, hz) => {
         spawnSkillBurst(hx, state.currentGroundY + 0.9, hz, 0xfef08a, 8, 5.8, 0.34);
       }, 3, state.currentGroundY, 4.0, undefined, undefined, false, true, false);
-      spawnImpactRing(state.x, state.z, 0xfacc15, 0.8, 7.5, 0.44, state.currentGroundY + 0.08);
-      spawnImpactRing(state.x, state.z, 0x38bdf8, 0.6, 6.4, 0.38, state.currentGroundY + 0.085);
+      playerEffects.spawnWeaponSlash({
+        kind: 'impact_ring',
+        x: state.x,
+        z: state.z,
+        colorHex: 0xfacc15,
+        startScale: 0.8,
+        endScale: 7.5,
+        life: 0.44,
+        y: state.currentGroundY + 0.08,
+      });
+      playerEffects.spawnWeaponSlash({
+        kind: 'impact_ring',
+        x: state.x,
+        z: state.z,
+        colorHex: 0x38bdf8,
+        startScale: 0.6,
+        endScale: 6.4,
+        life: 0.38,
+        y: state.currentGroundY + 0.085,
+      });
       soundManager.playMagicCast();
       soundManager.playSkillBurst();
       return;
@@ -3823,7 +2198,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.ultScytheHealTotal = 0;
       const healPerEnemy = Math.ceil(state.maxHp * 0.08);
       const maxHeal = Math.ceil(state.maxHp * 0.4);
-      spawnUltScytheZone(state.x, state.z);
+      playerEffects.spawnUltEffect({
+        kind: 'scythe_ring',
+        x: state.x,
+        z: state.z,
+        groundY: state.currentGroundY,
+      });
       emitRadialPulse(state.x, state.z, 6.0, 125, 1.25, (hx, hz) => {
         spawnSkillBurst(hx, state.currentGroundY + 0.9, hz, 0xf43f5e, 10, 6.2, 0.36);
         if (state.ultScytheHealTotal < maxHeal && state.hp > 0) {
@@ -3895,7 +2275,16 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       }
 
       // 收刀蓄力腳下緋紅衝擊環（+0.08 錯開地面，搭配 polygonOffset 防閃爍）
-      spawnImpactRing(state.x, state.z, 0xe11d48, 0.45, 5.4, 0.34, state.currentGroundY + 0.08);
+      playerEffects.spawnWeaponSlash({
+        kind: 'impact_ring',
+        x: state.x,
+        z: state.z,
+        colorHex: 0xe11d48,
+        startScale: 0.45,
+        endScale: 5.4,
+        life: 0.34,
+        y: state.currentGroundY + 0.08,
+      });
       spawnSkillBurst(state.x, state.y + 0.72, state.z, 0xfb7185, 18, 5.8, 0.36);
       soundManager.playKatanaDraw();
       return;
@@ -3910,10 +2299,18 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
     const muzzle = new THREE.Vector3(state.x, state.y + 1.15, state.z);
     for (let s = -1; s <= 1; s++) {
-      spawnSignalArrow(new THREE.Vector3(muzzle.x + s * 0.25, muzzle.y, muzzle.z));
+      playerEffects.spawnProjectile({
+        kind: 'signal_arrow',
+        startPos: new THREE.Vector3(muzzle.x + s * 0.25, muzzle.y, muzzle.z),
+      });
     }
     const pt = findNearestForwardPoint(5.2, targets);
-    spawnUltStarlightRainZone(pt.x, pt.z);
+    playerEffects.spawnUltEffect({
+      kind: 'starlight_rain',
+      x: pt.x,
+      z: pt.z,
+      groundY: state.currentGroundY,
+    });
     soundManager.playBowShoot(1.0);
     soundManager.playSkillBurst();
   }
@@ -3970,515 +2367,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     return { x: px, z: pz };
   }
 
-  function updateProjectilesAndZones(dt: number, targets?: readonly THREE.Vector3[]): void {
-    // 1. 飛行道具（魔彈、光箭、貫穿矢、月牙波、雙刀氣刃、信號箭）
-    for (let i = projectiles.length - 1; i >= 0; i--) {
-      const p = projectiles[i];
-      if (p.consumed || p.life <= 0) {
-        if (
-          p.kind === 'starlight_arrow' ||
-          p.kind === 'piercing_arrow' ||
-          p.kind === 'signal_arrow'
-        ) {
-          releaseArrowMesh(p.mesh);
-        } else {
-          scene.remove(p.mesh);
-        }
-        projectiles.splice(i, 1);
-        continue;
-      }
-
-      p.life -= dt;
-      if (p.life <= 0) {
-        if (p.kind === 'signal_arrow') {
-          spawnSkillBurst(p.pos.x, p.pos.y, p.pos.z, 0xfacc15, 16, 6.2, 0.36);
-        }
-        if (
-          p.kind === 'starlight_arrow' ||
-          p.kind === 'piercing_arrow' ||
-          p.kind === 'signal_arrow'
-        ) {
-          releaseArrowMesh(p.mesh);
-        } else {
-          scene.remove(p.mesh);
-        }
-        projectiles.splice(i, 1);
-        continue;
-      }
-
-      p.prevPos.copy(p.pos);
-
-      if (p.homing) {
-        let nearest: THREE.Vector3 | null = null;
-        if (state.hasLockedTarget) {
-          const ldx = state.lockedTarget.x - p.pos.x;
-          const ldz = state.lockedTarget.z - p.pos.z;
-          if (ldx * ldx + ldz * ldz <= 24 * 24) {
-            nearest = state.lockedTarget;
-          }
-        }
-        if (!nearest && targets && targets.length > 0) {
-          let nearestDistSq = 18 * 18;
-          for (let k = 0; k < targets.length; k++) {
-            const tgt = targets[k];
-            const dx = tgt.x - p.pos.x;
-            const dz = tgt.z - p.pos.z;
-            const dSq = dx * dx + dz * dz;
-            if (dSq < nearestDistSq) {
-              nearestDistSq = dSq;
-              nearest = tgt;
-            }
-          }
-        }
-        if (nearest) {
-          const curYaw = Math.atan2(p.vx, p.vz);
-          const desiredYaw = Math.atan2(nearest.x - p.pos.x, nearest.z - p.pos.z);
-          const nextYaw = lerpAngle(curYaw, desiredYaw, Math.min(1, 6.2 * dt));
-          p.vx = Math.sin(nextYaw) * p.speed;
-          p.vz = Math.cos(nextYaw) * p.speed;
-          if (p.kind === 'starlight_arrow') {
-            p.mesh.rotation.y = nextYaw;
-          }
-        }
-      }
-
-      p.pos.x += p.vx * dt;
-      p.pos.y += p.vy * dt;
-      p.pos.z += p.vz * dt;
-      p.mesh.position.copy(p.pos);
-
-      if (p.kind === 'magic_orb') {
-        p.mesh.rotation.y += dt * 7.5;
-        p.mesh.rotation.x += dt * 4.2;
-      } else if (p.kind === 'crescent_wave' || p.kind === 'twin_wave') {
-        const lifeRatio = p.life / p.maxLife;
-        const scaleBoost = 1.0 + (1 - lifeRatio) * 0.32;
-        p.mesh.scale.set(scaleBoost, 1, scaleBoost);
-      }
-
-      p.trailTimer -= dt;
-      if (p.trailTimer <= 0) {
-        p.trailTimer = p.kind === 'starlight_arrow' || p.kind === 'piercing_arrow' ? 0.03 : 0.045;
-        spawnSkillBurst(p.pos.x, p.pos.y, p.pos.z, p.trailColor, 1, 1.4, 0.16);
-      }
-
-      if (p.kind === 'crescent_wave' || p.kind === 'twin_wave') {
-        const len = Math.hypot(p.vx, p.vz) || 1;
-        const dirX = p.vx / len;
-        const dirZ = p.vz / len;
-        const rightX = dirZ;
-        const rightZ = -dirX;
-        const halfW = p.kind === 'twin_wave' ? 0.85 : 1.4;
-        p.hitbox.origin.copy(p.pos);
-        p.hitbox.forward.set(dirX, 0, dirZ);
-        p.hitbox.bladeBase.set(p.pos.x - rightX * halfW, p.pos.y, p.pos.z - rightZ * halfW);
-        p.hitbox.bladeTip.set(p.pos.x + rightX * halfW, p.pos.y, p.pos.z + rightZ * halfW);
-      } else if (p.kind !== 'signal_arrow') {
-        p.hitbox.origin.copy(p.pos);
-        p.hitbox.bladeBase.copy(p.prevPos);
-        p.hitbox.bladeTip.copy(p.pos);
-      }
-    }
-
-    // 2. 【星隕審判光柱】
-    for (let i = starfallZones.length - 1; i >= 0; i--) {
-      const z = starfallZones[i];
-      z.elapsed += dt;
-      const t = Math.min(1, z.elapsed / z.duration);
-
-      const pulseTimes = [0.05, 0.3, 0.56, 0.82];
-      while (z.pulseIndex < pulseTimes.length && t >= pulseTimes[z.pulseIndex]) {
-        z.pulseIndex += 1;
-        emitRadialPulse(z.x, z.z, 3.55, 34 + z.bonusDamage, 0.7, undefined, 3, z.groundY);
-        spawnImpactRing(z.x, z.z, 0xc084fc, 0.55, 3.5, 0.28, z.groundY + 0.05);
-        spawnSkillBurst(z.x, z.groundY + 1.1, z.z, 0xe9d5ff, 10, 6.2, 0.34);
-      }
-
-      const fade = t < 0.12 ? t / 0.12 : Math.max(0, 1 - (t - 0.12) / 0.88);
-      const pulse = 0.88 + Math.sin(z.elapsed * 22) * 0.12;
-      z.mesh.rotation.y += dt * 2.6;
-      z.mesh.scale.set(pulse, 1, pulse);
-      z.pillarMat.opacity = 0.58 * fade;
-      z.coreMat.opacity = 0.88 * fade;
-      z.ringMat.opacity = 0.9 * fade;
-
-      if (z.elapsed >= z.duration) {
-        scene.remove(z.mesh);
-        z.pillarMat.dispose();
-        z.coreMat.dispose();
-        z.ringMat.dispose();
-        starfallZones.splice(i, 1);
-      }
-    }
-
-    // 3. 【虛空引力黑洞】吸引聚集後大引爆
-    for (let i = blackHoleZones.length - 1; i >= 0; i--) {
-      const bh = blackHoleZones[i];
-      bh.elapsed += dt;
-      bh.mesh.rotation.y += dt * 5.2;
-
-      if (!bh.detonated) {
-        bh.pullTickTimer -= dt;
-        const shrink = 1.0 - Math.sin(bh.elapsed * 18) * 0.12;
-        bh.mesh.scale.setScalar(shrink);
-
-        if (bh.pullTickTimer <= 0) {
-          bh.pullTickTimer = 0.2;
-          // 負數 knockbackScale 將半徑 5.2 內怪物強力吸向黑洞中心
-          emitRadialPulse(bh.x, bh.z, 5.2, 16, -1.15, (hx, hz) => {
-            spawnSkillBurst(hx, bh.groundY + 0.9, hz, 0xc084fc, 4, 3.2, 0.2);
-          }, 3, bh.groundY);
-          spawnImpactRing(bh.x, bh.z, 0x9333ea, 4.4, 0.7, 0.22, bh.groundY + 0.05);
-        }
-
-        if (bh.elapsed >= bh.pullDuration) {
-          bh.detonated = true;
-          emitRadialPulse(bh.x, bh.z, 4.8, 96 + bh.bonusDamage, 1.9, (hx, hz) => {
-            spawnSkillBurst(hx, bh.groundY + 1.0, hz, 0xe9d5ff, 12, 7.2, 0.36);
-          }, 3, bh.groundY);
-          spawnImpactRing(bh.x, bh.z, 0xc084fc, 0.5, 5.0, 0.38, bh.groundY + 0.05);
-          spawnSkillBurst(bh.x, bh.groundY + 1.0, bh.z, 0xf3e8ff, 28, 9.5, 0.45);
-          soundManager.playBossSlam();
-        }
-      } else {
-        const postT = (bh.elapsed - bh.pullDuration) / 0.25;
-        const fade = Math.max(0, 1 - postT);
-        bh.mesh.scale.setScalar(1.0 + postT * 1.4);
-        bh.coreMat.opacity = 0.9 * fade;
-        bh.diskMat.opacity = 0.8 * fade;
-        bh.outerRingMat.opacity = 0.9 * fade;
-
-        if (postT >= 1) {
-          scene.remove(bh.mesh);
-          bh.coreMat.dispose();
-          bh.diskMat.dispose();
-          bh.outerRingMat.dispose();
-          blackHoleZones.splice(i, 1);
-        }
-      }
-    }
-
-    // 4. 【月光極光射線 / 日蝕軌道光砲】連續貫穿光束
-    for (let i = beamZones.length - 1; i >= 0; i--) {
-      const bm = beamZones[i];
-      bm.elapsed += dt;
-      bm.tickTimer -= dt;
-
-      if (bm.tickTimer <= 0) {
-        bm.tickTimer = 0.14;
-        bm.hitbox.attackId = allocAttackId();
-      }
-
-      const pulse = 0.88 + Math.sin(bm.elapsed * 32) * 0.14;
-      bm.mesh.scale.set(pulse, pulse, 1);
-
-      const fade =
-        bm.elapsed < 0.08
-          ? bm.elapsed / 0.08
-          : bm.elapsed > bm.duration - 0.12
-            ? Math.max(0, (bm.duration - bm.elapsed) / 0.12)
-            : 1;
-      bm.outerMat.opacity = 0.68 * fade;
-      bm.coreMat.opacity = 0.95 * fade;
-
-      if (bm.elapsed >= bm.duration) {
-        scene.remove(bm.mesh);
-        bm.outerMat.dispose();
-        bm.coreMat.dispose();
-        if (state.beamZoneRef === bm) {
-          state.beamZoneRef = null;
-        }
-        beamZones.splice(i, 1);
-      }
-    }
-
-    // 5. 【流星箭雨】
-    for (let i = arrowRainZones.length - 1; i >= 0; i--) {
-      const zone = arrowRainZones[i];
-      zone.elapsed += dt;
-
-      if (zone.elapsed >= zone.delay) {
-        const rainElapsed = zone.elapsed - zone.delay;
-        const interval = zone.duration / zone.totalArrows;
-        while (
-          zone.spawnedCount < zone.totalArrows &&
-          rainElapsed >= zone.spawnedCount * interval
-        ) {
-          zone.spawnedCount += 1;
-          const angle = Math.random() * Math.PI * 2;
-          const rad = Math.sqrt(Math.random()) * (zone.radius * 0.88);
-          const ax = zone.centerX + Math.cos(angle) * rad;
-          const az = zone.centerZ + Math.sin(angle) * rad;
-
-          const arrowMesh = acquireArrowMesh(1.14);
-          arrowMesh.position.set(ax, zone.groundY + 10.5, az);
-          arrowMesh.rotation.x = Math.PI * 0.5;
-          scene.add(arrowMesh);
-
-          zone.arrows.push({
-            mesh: arrowMesh,
-            x: ax,
-            y: zone.groundY + 10.5,
-            z: az,
-            vy: -38.0,
-          });
-        }
-      }
-
-      for (let j = zone.arrows.length - 1; j >= 0; j--) {
-        const a = zone.arrows[j];
-        a.y += a.vy * dt;
-        a.mesh.position.y = a.y;
-        if (a.y <= zone.groundY + 0.18) {
-          releaseArrowMesh(a.mesh);
-          zone.arrows.splice(j, 1);
-          spawnSkillBurst(a.x, zone.groundY + 0.28, a.z, 0xfacc15, 8, 5.2, 0.25);
-          spawnImpactRing(a.x, a.z, 0xfef08a, 0.28, 1.85, 0.22, zone.groundY + 0.05);
-          emitRadialPulse(a.x, a.z, 2.6, 16, 0.24, undefined, 3, zone.groundY);
-          soundManager.playBowShoot(0.42);
-        }
-      }
-
-      const totalLife = zone.delay + zone.duration + 0.35;
-      const ringAlpha =
-        zone.elapsed < zone.delay + zone.duration
-          ? 0.85
-          : Math.max(0, 1 - (zone.elapsed - (zone.delay + zone.duration)) / 0.35);
-      zone.outerMat.opacity = ringAlpha * 0.86;
-      zone.fillMat.opacity = ringAlpha * (0.14 + Math.sin(zone.elapsed * 14) * 0.04);
-
-      if (zone.elapsed >= totalLife && zone.arrows.length === 0) {
-        scene.remove(zone.ringGroup);
-        zone.outerMat.dispose();
-        zone.fillMat.dispose();
-        arrowRainZones.splice(i, 1);
-      }
-    }
-
-    // 6. 戰技粒子與地面衝擊環（物件池複用）
-    for (let i = 0; i < skillParticles.length; i++) {
-      const sp = skillParticles[i];
-      if (!sp.active) continue;
-      sp.life -= dt;
-      if (sp.life <= 0) {
-        sp.active = false;
-        sp.mesh.visible = false;
-        continue;
-      }
-      sp.vy -= 12 * dt;
-      sp.mesh.position.x += sp.vx * dt;
-      sp.mesh.position.y = Math.max(state.currentGroundY + 0.04, sp.mesh.position.y + sp.vy * dt);
-      sp.mesh.position.z += sp.vz * dt;
-      const r = sp.life / sp.maxLife;
-      sp.mesh.scale.setScalar(r);
-      sp.mesh.material.opacity = r;
-    }
-
-    for (let i = 0; i < impactRings.length; i++) {
-      const ir = impactRings[i];
-      if (!ir.active) continue;
-      ir.life -= dt;
-      if (ir.life <= 0) {
-        ir.active = false;
-        ir.mesh.visible = false;
-        continue;
-      }
-      const p = 1 - ir.life / ir.maxLife;
-      ir.mesh.scale.setScalar(THREE.MathUtils.lerp(ir.startScale, ir.endScale, p));
-      ir.mesh.material.opacity = (1 - p) * 0.86;
-    }
-
-    // 7. 無雙大招 3D 特效更新與自動釋放記憶體
-    for (let i = ultMeteorZones.length - 1; i >= 0; i--) {
-      const m = ultMeteorZones[i];
-      m.elapsed += dt;
-      if (!m.impactDone) {
-        const dropT = Math.min(1, m.elapsed / m.slamTime);
-        m.swordGroup.position.y = THREE.MathUtils.lerp(m.groundY + 13.5, m.groundY + 0.4, dropT * dropT);
-        m.ringMat.opacity = 0.5 + Math.sin(m.elapsed * 28) * 0.3;
-        if (m.elapsed >= m.slamTime) {
-          m.impactDone = true;
-          m.swordGroup.position.y = m.groundY + 0.4;
-          m.pillarMesh.visible = true;
-          emitRadialPulse(m.tx, m.tz, 6.5, 220, 2.3, (hx, hz) => {
-            spawnSkillBurst(hx, m.groundY + 0.9, hz, 0xfacc15, 10, 6.6, 0.36);
-          }, 3, m.groundY, undefined, undefined, undefined, false, true, true);
-          spawnImpactRing(m.tx, m.tz, 0xa855f7, 0.8, 6.5, 0.44, m.groundY + 0.08);
-          spawnImpactRing(m.tx, m.tz, 0xfacc15, 0.5, 5.4, 0.38, m.groundY + 0.085);
-          spawnSkillBurst(m.tx, m.groundY + 0.9, m.tz, 0xfacc15, 26, 10.2, 0.46);
-          spawnSkillBurst(m.tx, m.groundY + 0.9, m.tz, 0xa855f7, 22, 9.0, 0.44);
-          soundManager.playBossSlam();
-        }
-      } else {
-        const postT = Math.min(1, (m.elapsed - m.slamTime) / Math.max(0.01, m.duration - m.slamTime));
-        const fade = 1 - postT;
-        m.pillarMat.opacity = 0.65 * fade;
-        m.pillarMesh.scale.set(1 + postT * 0.85, 1, 1 + postT * 0.85);
-        m.ringMat.opacity = 0.78 * fade;
-        for (let k = 0; k < m.materials.length; k++) {
-          const mat = m.materials[k];
-          if (mat !== m.pillarMat && mat !== m.ringMat) {
-            mat.opacity = 0.95 * fade;
-          }
-        }
-      }
-      if (m.elapsed >= m.duration) {
-        scene.remove(m.group);
-        for (let g = 0; g < m.geometries.length; g++) m.geometries[g].dispose();
-        for (let mt = 0; mt < m.materials.length; mt++) m.materials[mt].dispose();
-        ultMeteorZones.splice(i, 1);
-      }
-    }
-
-    for (let i = 0; i < ultSlashArcs.length; i++) {
-      const a = ultSlashArcs[i];
-      if (!a.active) continue;
-      a.life -= dt;
-      if (a.life <= 0) {
-        a.active = false;
-        a.mesh.visible = false;
-        continue;
-      }
-      const p = 1 - a.life / a.maxLife;
-      a.mesh.scale.setScalar(THREE.MathUtils.lerp(a.startScale, a.endScale, p));
-      a.mesh.material.opacity = (1 - p) * 0.92;
-    }
-
-    for (let i = 0; i < ultAfterimages.length; i++) {
-      const af = ultAfterimages[i];
-      if (!af.active) continue;
-      af.life -= dt;
-      if (af.life <= 0) {
-        af.active = false;
-        af.mesh.visible = false;
-        continue;
-      }
-      af.mat.opacity = (af.life / af.maxLife) * 0.56;
-    }
-
-    for (let i = ultCoronaZones.length - 1; i >= 0; i--) {
-      const c = ultCoronaZones[i];
-      c.elapsed += dt;
-      const t = Math.min(1, c.elapsed / c.duration);
-      const fade = t < 0.15 ? t / 0.15 : Math.max(0, 1 - (t - 0.15) / 0.85);
-      if (!c.secondBurstDone && c.elapsed >= 0.18) {
-        c.secondBurstDone = true;
-        emitRadialPulse(c.x, c.z, 7.5, 85, 1.0, undefined, 3, c.groundY, 4.0, undefined, undefined, false, true, true);
-        spawnSkillBurst(c.x, c.groundY + 1.2, c.z, 0xfef08a, 24, 9.6, 0.44);
-      }
-      c.group.rotation.y += dt * 3.8;
-      c.outerMat.opacity = 0.72 * fade;
-      c.coreMat.opacity = 0.92 * fade;
-      c.ringMat1.opacity = 0.9 * fade;
-      c.ringMat2.opacity = 0.86 * fade;
-      c.ringMesh1.scale.setScalar(1 + t * 5.2);
-      c.ringMesh2.scale.setScalar(1 + t * 4.4);
-      const orbR = 0.9 + t * 6.4;
-      for (let k = 0; k < c.orbNodes.length; k++) {
-        const ang = (k / 4) * Math.PI * 2 + c.elapsed * 5.0;
-        c.orbNodes[k].position.set(Math.cos(ang) * orbR, 1.1 + t * 1.4, Math.sin(ang) * orbR);
-      }
-      if (c.elapsed >= c.duration) {
-        scene.remove(c.group);
-        for (let g = 0; g < c.geometries.length; g++) c.geometries[g].dispose();
-        for (let mt = 0; mt < c.materials.length; mt++) c.materials[mt].dispose();
-        ultCoronaZones.splice(i, 1);
-      }
-    }
-
-    for (let i = ultScytheZones.length - 1; i >= 0; i--) {
-      const sc = ultScytheZones[i];
-      sc.elapsed += dt;
-      const t = Math.min(1, sc.elapsed / sc.duration);
-      const fade = 1 - t;
-      sc.ring1.rotation.z += dt * 16.0;
-      sc.ring2.rotation.z -= dt * 19.0;
-      sc.ring1.scale.setScalar(0.75 + t * 0.55);
-      sc.ring2.scale.setScalar(0.7 + t * 0.45);
-      sc.groundRing.scale.setScalar(0.72 + t * 0.38);
-      sc.mat1.opacity = 0.92 * fade;
-      sc.mat2.opacity = 0.88 * fade;
-      sc.groundMat.opacity = 0.82 * fade;
-      if (sc.elapsed >= sc.duration) {
-        scene.remove(sc.group);
-        for (let g = 0; g < sc.geometries.length; g++) sc.geometries[g].dispose();
-        for (let mt = 0; mt < sc.materials.length; mt++) sc.materials[mt].dispose();
-        ultScytheZones.splice(i, 1);
-      }
-    }
-
-    for (let i = ultStarlightRainZones.length - 1; i >= 0; i--) {
-      const rz = ultStarlightRainZones[i];
-      rz.elapsed += dt;
-
-      if (rz.elapsed <= rz.duration) {
-        const interval = rz.duration / rz.totalArrows;
-        while (rz.spawnedCount < rz.totalArrows && rz.elapsed >= rz.spawnedCount * interval) {
-          rz.spawnedCount += 1;
-          const ang = Math.random() * Math.PI * 2;
-          const rad = Math.sqrt(Math.random()) * (rz.radius * 0.92);
-          const ax = rz.centerX + Math.cos(ang) * rad;
-          const az = rz.centerZ + Math.sin(ang) * rad;
-          const arrowMesh = buildArrowMesh(1.32);
-          const beamShaft = new THREE.Mesh(sharedGeos.ultArrowBeamShaft, sharedMats.arrowShaft);
-          beamShaft.position.y = -0.5;
-          arrowMesh.add(beamShaft);
-          arrowMesh.position.set(ax, rz.groundY + 13.0, az);
-          arrowMesh.rotation.x = Math.PI * 0.5;
-          scene.add(arrowMesh);
-          rz.arrows.push({ mesh: arrowMesh, x: ax, y: rz.groundY + 13.0, z: az, vy: -42.0 });
-        }
-
-        const pulseTimes = [0.15, 0.4, 0.65, 0.9, 1.15, 1.4];
-        while (rz.pulseIndex < pulseTimes.length && rz.elapsed >= pulseTimes[rz.pulseIndex]) {
-          rz.pulseIndex += 1;
-          emitRadialPulse(rz.centerX, rz.centerZ, rz.radius, 38, 0.25, undefined, 3, rz.groundY, undefined, undefined, undefined, false, true, rz.pulseIndex === pulseTimes.length);
-          soundManager.playBowShoot(0.55);
-        }
-      }
-
-      for (let j = rz.arrows.length - 1; j >= 0; j--) {
-        const a = rz.arrows[j];
-        a.y += a.vy * dt;
-        a.mesh.position.y = a.y;
-        if (a.y <= rz.groundY + 0.18) {
-          scene.remove(a.mesh);
-          rz.arrows.splice(j, 1);
-          spawnSkillBurst(a.x, rz.groundY + 0.3, a.z, 0xfacc15, 6, 5.0, 0.24);
-          spawnImpactRing(a.x, a.z, 0x38bdf8, 0.3, 1.9, 0.2, rz.groundY + 0.08);
-        }
-      }
-
-      const ringFade =
-        rz.elapsed < rz.duration ? 1 : Math.max(0, 1 - (rz.elapsed - rz.duration) / 0.35);
-      rz.outerMat.opacity = 0.88 * ringFade;
-      rz.fillMat.opacity = (0.14 + Math.sin(rz.elapsed * 16) * 0.04) * ringFade;
-
-      if (rz.elapsed >= rz.duration + 0.35 && rz.arrows.length === 0) {
-        scene.remove(rz.ringGroup);
-        for (let g = 0; g < rz.geometries.length; g++) rz.geometries[g].dispose();
-        for (let mt = 0; mt < rz.materials.length; mt++) rz.materials[mt].dispose();
-        ultStarlightRainZones.splice(i, 1);
-      }
-    }
-
-    for (let i = 0; i < ultKatanaSlashes.length; i++) {
-      const ks = ultKatanaSlashes[i];
-      if (!ks.active) continue;
-      ks.life -= dt;
-      if (ks.life <= 0) {
-        ks.active = false;
-        ks.group.visible = false;
-        continue;
-      }
-      const p = 1 - ks.life / ks.maxLife;
-      const sx = THREE.MathUtils.lerp(ks.startScaleX, ks.endScaleX, p);
-      ks.group.scale.set(sx, sx, 1 + p * 0.25);
-      const fade = Math.pow(1 - p, 1.45);
-      ks.outerMat.opacity = 0.92 * fade;
-      ks.coreMat.opacity = 0.98 * fade;
-    }
-  }
+  // （武器投射物、法陣、粒與無雙大招 3D 特效更新已抽離至 playerEffects.ts）
 
   function update(
     delta: number,
@@ -4609,9 +2498,30 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         emitRadialPulse(state.x, state.z, 4.8, 42, 0.35, (hx, hz) => {
           spawnSkillBurst(hx, state.currentGroundY + 0.9, hz, 0x38bdf8, 6, 4.8, 0.24);
         }, 3, state.currentGroundY, undefined, undefined, undefined, false, true, state.ultTwinSlashCount === slashTimes.length);
-        spawnUltTwinSlashArcs();
-        spawnUltAfterimage(state.x, state.y, state.z, state.facingYaw);
-        spawnImpactRing(state.x, state.z, 0x2dd4bf, 0.6, 4.8, 0.24, state.currentGroundY + 0.08);
+        playerEffects.spawnUltEffect({
+          kind: 'twin_slash_arcs',
+          x: state.x,
+          y: state.y,
+          z: state.z,
+          facingYaw: state.facingYaw,
+        });
+        playerEffects.spawnWeaponSlash({
+          kind: 'afterimage',
+          x: state.x,
+          y: state.y,
+          z: state.z,
+          yaw: state.facingYaw,
+        });
+        playerEffects.spawnWeaponSlash({
+          kind: 'impact_ring',
+          x: state.x,
+          z: state.z,
+          colorHex: 0x2dd4bf,
+          startScale: 0.6,
+          endScale: 4.8,
+          life: 0.24,
+          y: state.currentGroundY + 0.08,
+        });
         soundManager.playTwinSlash(((state.ultTwinSlashCount - 1) % 3) + 1);
       }
       if (prevElapsed < 0.72 && state.ultTwinTimer <= 0) {
@@ -4658,7 +2568,14 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.ultKatanaFlashCount += 1;
         const isFinale = idx === flashTimes.length - 1;
 
-        spawnUltAfterimage(state.x, state.y, state.z, state.facingYaw, 0xe11d48);
+        playerEffects.spawnWeaponSlash({
+          kind: 'afterimage',
+          x: state.x,
+          y: state.y,
+          z: state.z,
+          yaw: state.facingYaw,
+          colorHex: 0xe11d48,
+        });
 
         const fanYaw = state.ultKatanaBaseYaw + fanAngles[idx];
         let targetX = state.ultKatanaOriginX + Math.sin(fanYaw) * fanRadii[idx];
@@ -4719,53 +2636,57 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         // 場上綻放多道交錯緋紅次元斬閃光線條
         const basePitch = (idx % 2 === 0 ? 0.42 : -0.42) + (Math.random() - 0.5) * 0.28;
         const baseRoll = (idx % 2 === 0 ? 1 : -1) * (0.58 + Math.random() * 0.42);
-        spawnKatanaFlashLine(
-          midX,
-          state.y + 0.96,
-          midZ,
-          isFinale ? 10.6 : 6.8,
-          dashDirYaw + (Math.random() - 0.5) * 0.65,
-          basePitch,
-          baseRoll,
-          isFinale ? 0.44 : 0.32,
-          0xe11d48
-        );
-        spawnKatanaFlashLine(
-          targetX,
-          state.y + 1.06,
-          targetZ,
-          isFinale ? 9.4 : 5.8,
-          dashDirYaw + Math.PI * 0.48 + (Math.random() - 0.5) * 0.55,
-          -basePitch,
-          -baseRoll,
-          isFinale ? 0.46 : 0.3,
-          0xf43f5e
-        );
+        playerEffects.spawnWeaponSlash({
+          kind: 'katana_flash',
+          x: midX,
+          y: state.y + 0.96,
+          z: midZ,
+          length: isFinale ? 10.6 : 6.8,
+          yaw: dashDirYaw + (Math.random() - 0.5) * 0.65,
+          pitch: basePitch,
+          roll: baseRoll,
+          maxLife: isFinale ? 0.44 : 0.32,
+          colorHex: 0xe11d48,
+        });
+        playerEffects.spawnWeaponSlash({
+          kind: 'katana_flash',
+          x: targetX,
+          y: state.y + 1.06,
+          z: targetZ,
+          length: isFinale ? 9.4 : 5.8,
+          yaw: dashDirYaw + Math.PI * 0.48 + (Math.random() - 0.5) * 0.55,
+          pitch: -basePitch,
+          roll: -baseRoll,
+          maxLife: isFinale ? 0.46 : 0.3,
+          colorHex: 0xf43f5e,
+        });
         if (isFinale) {
           const fanCenterX = state.ultKatanaOriginX + Math.sin(state.ultKatanaBaseYaw) * 4.6;
           const fanCenterZ = state.ultKatanaOriginZ + Math.cos(state.ultKatanaBaseYaw) * 4.6;
-          spawnKatanaFlashLine(
-            targetX,
-            state.y + 1.18,
-            targetZ,
-            11.2,
-            state.ultKatanaBaseYaw + 0.72,
-            0.14,
-            0.28,
-            0.48,
-            0xfb7185
-          );
-          spawnKatanaFlashLine(
-            fanCenterX,
-            state.y + 1.08,
-            fanCenterZ,
-            10.4,
-            state.ultKatanaBaseYaw - 0.72,
-            -0.18,
-            -0.32,
-            0.46,
-            0xffe4e6
-          );
+          playerEffects.spawnWeaponSlash({
+            kind: 'katana_flash',
+            x: targetX,
+            y: state.y + 1.18,
+            z: targetZ,
+            length: 11.2,
+            yaw: state.ultKatanaBaseYaw + 0.72,
+            pitch: 0.14,
+            roll: 0.28,
+            maxLife: 0.48,
+            colorHex: 0xfb7185,
+          });
+          playerEffects.spawnWeaponSlash({
+            kind: 'katana_flash',
+            x: fanCenterX,
+            y: state.y + 1.08,
+            z: fanCenterZ,
+            length: 10.4,
+            yaw: state.ultKatanaBaseYaw - 0.72,
+            pitch: -0.18,
+            roll: -0.32,
+            maxLife: 0.46,
+            colorHex: 0xffe4e6,
+          });
           emitRadialPulse(
             fanCenterX,
             fanCenterZ,
@@ -4782,11 +2703,38 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             true,
             true
           );
-          spawnImpactRing(targetX, targetZ, 0xe11d48, 0.75, 6.4, 0.4, state.currentGroundY + 0.08);
-          spawnImpactRing(targetX, targetZ, 0xffe4e6, 0.45, 5.0, 0.34, state.currentGroundY + 0.085);
+          playerEffects.spawnWeaponSlash({
+            kind: 'impact_ring',
+            x: targetX,
+            z: targetZ,
+            colorHex: 0xe11d48,
+            startScale: 0.75,
+            endScale: 6.4,
+            life: 0.4,
+            y: state.currentGroundY + 0.08,
+          });
+          playerEffects.spawnWeaponSlash({
+            kind: 'impact_ring',
+            x: targetX,
+            z: targetZ,
+            colorHex: 0xffe4e6,
+            startScale: 0.45,
+            endScale: 5.0,
+            life: 0.34,
+            y: state.currentGroundY + 0.085,
+          });
           spawnSkillBurst(targetX, state.y + 1.0, targetZ, 0xffe4e6, 26, 9.8, 0.42);
         } else {
-          spawnImpactRing(targetX, targetZ, 0xe11d48, 0.45, 4.1, 0.22, state.currentGroundY + 0.08);
+          playerEffects.spawnWeaponSlash({
+            kind: 'impact_ring',
+            x: targetX,
+            z: targetZ,
+            colorHex: 0xe11d48,
+            startScale: 0.45,
+            endScale: 4.1,
+            life: 0.22,
+            y: state.currentGroundY + 0.08,
+          });
         }
         soundManager.playKatanaUltFlash(idx);
       }
@@ -5089,54 +3037,27 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
       footL.position.set(0.2, 0.07, 0.1);
       footR.position.set(-0.2, 0.07, 0.1);
-      if (state.gliding && !state.grounded) {
+      const isGliding = state.gliding && !state.grounded;
+      playerEffects.spawnGlideTrail(
+        dt,
+        elapsed,
+        isGliding,
+        state.x,
+        state.y,
+        state.z,
+        state.facingYaw
+      );
+      if (isGliding) {
         cape.rotation.x = THREE.MathUtils.damp(cape.rotation.x, 1.14 + Math.sin(elapsed * 10) * 0.07, 14, dt);
         cape.scale.set(1.36, 1.06, 1.15);
-        glideRibbonGroup.visible = true;
-        const flutter = 0.85 + Math.sin(elapsed * 18) * 0.18;
-        sharedMats.glideRibbonOuter.opacity = 0.38 + Math.sin(elapsed * 14) * 0.12;
-        sharedMats.glideRibbonAccent.opacity = 0.44 + Math.cos(elapsed * 15) * 0.12;
-        for (let rIdx = 0; rIdx < glideRibbons.length; rIdx++) {
-          const ribbon = glideRibbons[rIdx];
-          const side = rIdx === 0 ? -1 : 1;
-          ribbon.scale.set(1, flutter, 1);
-          ribbon.rotation.z = side * Math.sin(elapsed * 14 + rIdx) * 0.12;
-        }
-        state.glideTrailTimer += dt;
-        if (state.glideTrailTimer >= 0.075) {
-          state.glideTrailTimer = 0;
-          const { trailColor, accentColor } = resolveTrailColors(state.skinId, state.cloakId);
-          const backX = state.x - Math.sin(state.facingYaw) * 0.24;
-          const backZ = state.z - Math.cos(state.facingYaw) * 0.24;
-          spawnSkillBurst(backX, state.y + 0.62, backZ, trailColor, 1, 1.4, 0.24);
-          spawnSkillBurst(backX, state.y + 0.56, backZ, accentColor, 1, 1.2, 0.2);
-        }
       } else {
-        glideRibbonGroup.visible = false;
-        state.glideTrailTimer = 0;
         cape.rotation.x = THREE.MathUtils.damp(cape.rotation.x, 0.24 + breath * 0.04, 14, dt);
         cape.scale.set(1, 1, 1);
       }
     }
 
     // 更新法杖周身 0~4 顆漂浮月光法球位置與旋轉
-    floatingOrbGroup.visible = currentWeapon === 'moon_staff' && state.moonOrbs > 0;
-    if (floatingOrbGroup.visible) {
-      floatingOrbGroup.rotation.y = elapsed * 2.4;
-      for (let i = 0; i < 4; i++) {
-        const node = floatingOrbNodes[i];
-        node.visible = i < state.moonOrbs;
-        if (node.visible) {
-          const ang = (i / Math.max(1, state.moonOrbs)) * Math.PI * 2;
-          node.position.set(
-            Math.cos(ang) * 0.85,
-            Math.sin(elapsed * 4.2 + i * 1.4) * 0.12,
-            Math.sin(ang) * 0.85
-          );
-          node.rotation.y += dt * 4.5;
-        }
-      }
-    }
+    playerEffects.updateFloatingOrbs(elapsed, dt, currentWeapon === 'moon_staff', state.moonOrbs);
 
     // =========================================================================
     // 六把武器姿態、弱攻與強攻連段動畫及招式觸發
@@ -5343,15 +3264,25 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           staffCastAnchor.getWorldPosition(_vec3A);
           _vec3A.y = state.y + 0.96;
           const aimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
-          spawnMagicOrb(_vec3A, Math.sin(aimYaw), Math.cos(aimYaw), step === 4 ? 36 : 28);
+          playerEffects.spawnProjectile({
+            kind: 'magic_orb',
+            startPos: _vec3A,
+            dirX: Math.sin(aimYaw),
+            dirZ: Math.cos(aimYaw),
+            damage: step === 4 ? 36 : 28,
+          });
           if (state.moonlightResonance) {
-            spawnCrescentWave(_vec3A, Math.sin(aimYaw), Math.cos(aimYaw), {
+            playerEffects.spawnProjectile({
               kind: 'twin_wave',
+              startPos: _vec3A,
+              dirX: Math.sin(aimYaw),
+              dirZ: Math.cos(aimYaw),
               damage: 18,
               speed: 22,
               life: 0.4,
               scale: 0.56,
               colorHex: 0x7dd3fc,
+              isResonanceWave: true,
             });
           }
           state.moonOrbs = Math.min(4, state.moonOrbs + 1);
@@ -5386,23 +3317,35 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             const spread = step === 4 ? 0.12 : 0.08;
             for (let s = -1; s <= 1; s += 2) {
               const yaw = baseAimYaw + s * spread;
-              spawnStarlightArrow(_vec3A, Math.sin(yaw), Math.cos(yaw), {
+              playerEffects.spawnProjectile({
+                kind: 'starlight_arrow',
+                startPos: _vec3A,
+                dirX: Math.sin(yaw),
+                dirZ: Math.cos(yaw),
                 damage: step === 4 ? 22 : 18,
               });
             }
           } else {
-            spawnStarlightArrow(_vec3A, Math.sin(baseAimYaw), Math.cos(baseAimYaw), {
+            playerEffects.spawnProjectile({
+              kind: 'starlight_arrow',
+              startPos: _vec3A,
+              dirX: Math.sin(baseAimYaw),
+              dirZ: Math.cos(baseAimYaw),
               damage: step === 3 ? 32 : 26,
             });
           }
           if (state.moonlightResonance) {
-            spawnCrescentWave(_vec3A, Math.sin(baseAimYaw), Math.cos(baseAimYaw), {
+            playerEffects.spawnProjectile({
               kind: 'twin_wave',
+              startPos: _vec3A,
+              dirX: Math.sin(baseAimYaw),
+              dirZ: Math.cos(baseAimYaw),
               damage: 18,
               speed: 23,
               life: 0.42,
               scale: 0.54,
               colorHex: 0x7dd3fc,
+              isResonanceWave: true,
             });
           }
           spawnSkillBurst(_vec3A.x, _vec3A.y, _vec3A.z, 0xfacc15, 5, 3.6, 0.18);
@@ -5516,17 +3459,18 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                   slashVfx.visible = true;
                   state.earPitchVel -= 5.2;
                   spawnSkillBurst(state.x, state.y + 0.85, state.z, 0xe11d48, 10, 6.0, 0.24);
-                  spawnKatanaFlashLine(
-                    state.x + fwdX * 1.15,
-                    state.y + 0.9,
-                    state.z + fwdZ * 1.15,
-                    3.6,
-                    state.facingYaw,
-                    0.06,
-                    0.24,
-                    0.22,
-                    0xe11d48
-                  );
+                  playerEffects.spawnWeaponSlash({
+                    kind: 'katana_flash',
+                    x: state.x + fwdX * 1.15,
+                    y: state.y + 0.9,
+                    z: state.z + fwdZ * 1.15,
+                    length: 3.6,
+                    yaw: state.facingYaw,
+                    pitch: 0.06,
+                    roll: 0.24,
+                    maxLife: 0.22,
+                    colorHex: 0xe11d48,
+                  });
                 }
                 targetPivotPosX = THREE.MathUtils.lerp(0.25, -0.4, e);
                 targetPivotPosY = THREE.MathUtils.lerp(0.35, 0.65, e);
@@ -5610,38 +3554,48 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                 state.slashActive = true;
                 state.slashFadeTimer = 0;
                 slashVfx.visible = true;
-                spawnUltAfterimage(state.x, state.y, state.z, state.facingYaw, 0xe11d48);
-                spawnImpactRing(
-                  state.x + fwdX * 1.1,
-                  state.z + fwdZ * 1.1,
-                  0xe11d48,
-                  0.45,
-                  3.2,
-                  0.24,
-                  resolvedGroundY + 0.08
-                );
-                spawnKatanaFlashLine(
-                  state.x + fwdX * 1.6,
-                  state.y + 0.94,
-                  state.z + fwdZ * 1.6,
-                  5.4,
-                  state.facingYaw,
-                  0.18,
-                  0.38,
-                  0.28,
-                  0xe11d48
-                );
-                spawnKatanaFlashLine(
-                  state.x + fwdX * 2.0,
-                  state.y + 1.04,
-                  state.z + fwdZ * 2.0,
-                  4.4,
-                  state.facingYaw + 0.42,
-                  -0.2,
-                  -0.44,
-                  0.26,
-                  0xfb7185
-                );
+                playerEffects.spawnWeaponSlash({
+                  kind: 'afterimage',
+                  x: state.x,
+                  y: state.y,
+                  z: state.z,
+                  yaw: state.facingYaw,
+                  colorHex: 0xe11d48,
+                });
+                playerEffects.spawnWeaponSlash({
+                  kind: 'impact_ring',
+                  x: state.x + fwdX * 1.1,
+                  z: state.z + fwdZ * 1.1,
+                  colorHex: 0xe11d48,
+                  startScale: 0.45,
+                  endScale: 3.2,
+                  life: 0.24,
+                  y: resolvedGroundY + 0.08,
+                });
+                playerEffects.spawnWeaponSlash({
+                  kind: 'katana_flash',
+                  x: state.x + fwdX * 1.6,
+                  y: state.y + 0.94,
+                  z: state.z + fwdZ * 1.6,
+                  length: 5.4,
+                  yaw: state.facingYaw,
+                  pitch: 0.18,
+                  roll: 0.38,
+                  maxLife: 0.28,
+                  colorHex: 0xe11d48,
+                });
+                playerEffects.spawnWeaponSlash({
+                  kind: 'katana_flash',
+                  x: state.x + fwdX * 2.0,
+                  y: state.y + 1.04,
+                  z: state.z + fwdZ * 2.0,
+                  length: 4.4,
+                  yaw: state.facingYaw + 0.42,
+                  pitch: -0.2,
+                  roll: -0.44,
+                  maxLife: 0.26,
+                  colorHex: 0xfb7185,
+                });
               }
               wpX = 1.32;
               wpY = -0.18;
@@ -5814,13 +3768,17 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.resonanceWaveFired = true;
         _vec3A.set(state.x + fwdX * 0.95, state.y + 0.88, state.z + fwdZ * 0.95);
         const aimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
-        spawnCrescentWave(_vec3A, Math.sin(aimYaw), Math.cos(aimYaw), {
+        playerEffects.spawnProjectile({
           kind: 'twin_wave',
+          startPos: _vec3A,
+          dirX: Math.sin(aimYaw),
+          dirZ: Math.cos(aimYaw),
           damage: 20,
           speed: 21,
           life: 0.42,
           scale: 0.62,
           colorHex: 0x7dd3fc,
+          isResonanceWave: true,
         });
         spirits.onResonancePulse(_vec3A, targets, state.hasLockedTarget ? state.lockedTarget : null);
       }
@@ -5876,22 +3834,50 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               // C3-3【月牙天衝】發射巨大青藍色貫穿劍氣波
               _vec3A.set(state.x + fwdX * 1.1, state.y + 0.88, state.z + fwdZ * 1.1);
               const aimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
-              spawnCrescentWave(_vec3A, Math.sin(aimYaw), Math.cos(aimYaw), {
+              playerEffects.spawnProjectile({
+                kind: 'crescent_wave',
+                startPos: _vec3A,
+                dirX: Math.sin(aimYaw),
+                dirZ: Math.cos(aimYaw),
                 damage: 85,
                 scale: 1.15,
               });
             } else if (hk === 'gs_c4' && state.heavyChainStep === 3) {
               // C4-3【蒼穹崩擊】地面衝擊波
               emitRadialPulse(state.x + fwdX * 1.4, state.z + fwdZ * 1.4, 3.6, 55, 1.5);
-              spawnImpactRing(state.x + fwdX * 1.4, state.z + fwdZ * 1.4, 0x38bdf8, 0.5, 3.8, 0.34);
+              playerEffects.spawnWeaponSlash({
+                kind: 'impact_ring',
+                x: state.x + fwdX * 1.4,
+                z: state.z + fwdZ * 1.4,
+                colorHex: 0x38bdf8,
+                startScale: 0.5,
+                endScale: 3.8,
+                life: 0.34,
+              });
             } else if (hk === 'gs_c5' && state.heavyChainStep === 4) {
               // C5-4【日蝕隕星大重劈】全場巨型衝擊波
               state.vy = Math.min(state.vy, -10.5);
               emitRadialPulse(state.x + fwdX * 1.5, state.z + fwdZ * 1.5, 6.2, 110, 1.95, (hx, hz) => {
                 spawnSkillBurst(hx, state.y + 1.0, hz, 0x38bdf8, 14, 7.5, 0.4);
               });
-              spawnImpactRing(state.x + fwdX * 1.5, state.z + fwdZ * 1.5, 0x38bdf8, 0.7, 6.4, 0.48);
-              spawnImpactRing(state.x + fwdX * 1.5, state.z + fwdZ * 1.5, 0xfbbf24, 0.4, 4.6, 0.36);
+              playerEffects.spawnWeaponSlash({
+                kind: 'impact_ring',
+                x: state.x + fwdX * 1.5,
+                z: state.z + fwdZ * 1.5,
+                colorHex: 0x38bdf8,
+                startScale: 0.7,
+                endScale: 6.4,
+                life: 0.48,
+              });
+              playerEffects.spawnWeaponSlash({
+                kind: 'impact_ring',
+                x: state.x + fwdX * 1.5,
+                z: state.z + fwdZ * 1.5,
+                colorHex: 0xfbbf24,
+                startScale: 0.4,
+                endScale: 4.6,
+                life: 0.36,
+              });
               spawnSkillBurst(state.x + fwdX * 1.5, state.y + 0.5, state.z + fwdZ * 1.5, 0x38bdf8, 28, 9.5, 0.5);
               soundManager.playBossSlam();
             }
@@ -5970,8 +3956,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             if (hk === 'tb_c3' && (state.stepBurstIndex === 2 || state.stepBurstIndex === 4)) {
               _vec3A.set(state.x + fwdX * 0.9, state.y + 0.88, state.z + fwdZ * 0.9);
               const aimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
-              spawnCrescentWave(_vec3A, Math.sin(aimYaw), Math.cos(aimYaw), {
+              playerEffects.spawnProjectile({
                 kind: 'twin_wave',
+                startPos: _vec3A,
+                dirX: Math.sin(aimYaw),
+                dirZ: Math.cos(aimYaw),
                 damage: 32,
                 speed: 20,
                 life: 0.42,
@@ -6031,7 +4020,15 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
           if (hk === 'ms_c1') {
             emitRadialPulse(state.x, state.z, 4.3, 42 + orbBonus * 10, 2.25);
-            spawnImpactRing(state.x, state.z, 0xa855f7, 0.6, 4.4, 0.36);
+            playerEffects.spawnWeaponSlash({
+              kind: 'impact_ring',
+              x: state.x,
+              z: state.z,
+              colorHex: 0xa855f7,
+              startScale: 0.6,
+              endScale: 4.4,
+              life: 0.36,
+            });
             spawnSkillBurst(state.x, state.y + 0.95, state.z, 0xc084fc, 22, 7.5, 0.38);
           } else if (hk === 'ms_c2') {
             const count = 3 + orbBonus;
@@ -6042,14 +4039,26 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             for (let i = 0; i < count; i++) {
               const offset = count > 1 ? ((i / (count - 1)) - 0.5) * 0.72 : 0;
               const yaw = baseAimYaw + offset;
-              spawnMagicOrb(_vec3A, Math.sin(yaw), Math.cos(yaw), 28);
+              playerEffects.spawnProjectile({
+                kind: 'magic_orb',
+                startPos: _vec3A,
+                dirX: Math.sin(yaw),
+                dirZ: Math.cos(yaw),
+                damage: 28,
+              });
             }
           } else if (hk === 'ms_c3') {
             const pt = findNearestForwardPoint(4.8, targets);
-            spawnStarfallZone(pt.x, pt.z, orbBonus * 6);
+            playerEffects.spawnZoneEffect({
+              kind: 'starfall',
+              x: pt.x,
+              z: pt.z,
+              groundY: resolvedGroundY,
+              bonusDamage: orbBonus * 6,
+            });
           } else if (hk === 'ms_c4') {
             const initialBeamDur = state.heavyHeld ? 1.5 : 0.5;
-            state.beamZoneRef = spawnBeamZone(
+            state.beamZoneRef = playerEffects.spawnBeamZone(
               'aurora_beam',
               state.x + fwdX * 0.85,
               state.y + 0.96,
@@ -6061,7 +4070,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             );
           } else {
             const pt = findNearestForwardPoint(5.2, targets);
-            spawnBlackHoleZone(pt.x, pt.z, orbBonus * 15);
+            playerEffects.spawnZoneEffect({
+              kind: 'black_hole',
+              x: pt.x,
+              z: pt.z,
+              groundY: resolvedGroundY,
+              bonusDamage: orbBonus * 15,
+            });
           }
         }
       }
@@ -6082,7 +4097,15 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               state.slashFadeTimer = 0;
               slashVfx.visible = true;
               slashVfx.scale.setScalar(1.45);
-              spawnImpactRing(state.x + fwdX * 3.2, state.z + fwdZ * 3.2, 0xf43f5e, 2.2, 0.5, 0.28);
+              playerEffects.spawnWeaponSlash({
+                kind: 'impact_ring',
+                x: state.x + fwdX * 3.2,
+                z: state.z + fwdZ * 3.2,
+                colorHex: 0xf43f5e,
+                startScale: 2.2,
+                endScale: 0.5,
+                life: 0.28,
+              });
             }
             wpX = 0.3;
             wpY = 1.65;
@@ -6111,7 +4134,15 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               slashVfx2.visible = true;
               slashVfx.scale.setScalar(1.65);
               slashVfx2.scale.setScalar(1.65);
-              spawnImpactRing(state.x, state.z, 0xf43f5e, 0.7, 4.3, 0.34);
+              playerEffects.spawnWeaponSlash({
+                kind: 'impact_ring',
+                x: state.x,
+                z: state.z,
+                colorHex: 0xf43f5e,
+                startScale: 0.7,
+                endScale: 4.3,
+                life: 0.34,
+              });
               spawnSkillBurst(state.x, state.y + 0.95, state.z, 0xfda4af, 22, 8.0, 0.4);
               soundManager.playSlash(3);
             }
@@ -6147,7 +4178,15 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             const rScale = hk === 'bs_c5' ? 2.1 : 1.75;
             slashVfx.scale.setScalar(rScale);
             slashVfx2.scale.setScalar(rScale * 0.88);
-            spawnImpactRing(state.x, state.z, 0xf43f5e, 0.85, hk === 'bs_c5' ? 5.2 : 4.4, 0.38);
+            playerEffects.spawnWeaponSlash({
+              kind: 'impact_ring',
+              x: state.x,
+              z: state.z,
+              colorHex: 0xf43f5e,
+              startScale: 0.85,
+              endScale: hk === 'bs_c5' ? 5.2 : 4.4,
+              life: 0.38,
+            });
             spawnSkillBurst(state.x, state.y + 0.85, state.z, 0xf43f5e, 24, 8.5, 0.44);
           }
           if (state.slashActive) {
@@ -6188,32 +4227,37 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               slashVfx.visible = true;
               slashVfx.scale.setScalar(1.28);
               soundManager.playKatanaSlash(hk === 'kt_c1' ? 3 : 2);
-              spawnImpactRing(
-                state.x + fwdX * 1.1,
-                state.z + fwdZ * 1.1,
-                0xe11d48,
-                0.45,
-                2.8,
-                0.24,
-                resolvedGroundY + 0.08
-              );
+              playerEffects.spawnWeaponSlash({
+                kind: 'impact_ring',
+                x: state.x + fwdX * 1.1,
+                z: state.z + fwdZ * 1.1,
+                colorHex: 0xe11d48,
+                startScale: 0.45,
+                endScale: 2.8,
+                life: 0.24,
+                y: resolvedGroundY + 0.08,
+              });
               if (hk === 'kt_c1') {
-                spawnKatanaFlashLine(
-                  state.x + fwdX * 1.8,
-                  state.y + 0.92,
-                  state.z + fwdZ * 1.8,
-                  4.6,
-                  state.facingYaw,
-                  0.08,
-                  0.28,
-                  0.28,
-                  0xe11d48
-                );
+                playerEffects.spawnWeaponSlash({
+                  kind: 'katana_flash',
+                  x: state.x + fwdX * 1.8,
+                  y: state.y + 0.92,
+                  z: state.z + fwdZ * 1.8,
+                  length: 4.6,
+                  yaw: state.facingYaw,
+                  pitch: 0.08,
+                  roll: 0.28,
+                  maxLife: 0.28,
+                  colorHex: 0xe11d48,
+                });
               } else {
                 _vec3A.set(state.x + fwdX * 1.05, state.y + 0.9, state.z + fwdZ * 1.05);
                 const aimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
-                spawnCrescentWave(_vec3A, Math.sin(aimYaw), Math.cos(aimYaw), {
+                playerEffects.spawnProjectile({
                   kind: 'crescent_wave',
+                  startPos: _vec3A,
+                  dirX: Math.sin(aimYaw),
+                  dirZ: Math.cos(aimYaw),
                   damage: state.currentDamage,
                   speed: 25,
                   life: 0.62,
@@ -6280,26 +4324,28 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                 state.currentShieldBreakMult,
                 state.currentIsCrit
               );
-              spawnImpactRing(
-                state.x + fwdX * 1.4,
-                state.z + fwdZ * 1.4,
-                0xe11d48,
-                0.5,
-                4.2,
-                0.34,
-                resolvedGroundY + 0.08
-              );
-              spawnKatanaFlashLine(
-                state.x + fwdX * 1.5,
-                state.y + 1.0,
-                state.z + fwdZ * 1.5,
-                5.4,
-                state.facingYaw,
-                Math.PI * 0.42,
-                0,
-                0.3,
-                0xe11d48
-              );
+              playerEffects.spawnWeaponSlash({
+                kind: 'impact_ring',
+                x: state.x + fwdX * 1.4,
+                z: state.z + fwdZ * 1.4,
+                colorHex: 0xe11d48,
+                startScale: 0.5,
+                endScale: 4.2,
+                life: 0.34,
+                y: resolvedGroundY + 0.08,
+              });
+              playerEffects.spawnWeaponSlash({
+                kind: 'katana_flash',
+                x: state.x + fwdX * 1.5,
+                y: state.y + 1.0,
+                z: state.z + fwdZ * 1.5,
+                length: 5.4,
+                yaw: state.facingYaw,
+                pitch: Math.PI * 0.42,
+                roll: 0,
+                maxLife: 0.3,
+                colorHex: 0xe11d48,
+              });
             }
             wpX = THREE.MathUtils.lerp(-0.82, 1.82, e);
             wpY = THREE.MathUtils.lerp(0.25, 0.14, e);
@@ -6352,17 +4398,18 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                 state.currentShieldBreakMult,
                 state.currentIsCrit
               );
-              spawnKatanaFlashLine(
-                state.x + fwdX * 1.4,
-                state.y + 0.95,
-                state.z + fwdZ * 1.4,
-                4.8,
-                state.facingYaw + (idx - 1) * 0.55,
-                (idx % 2 === 0 ? 1 : -1) * 0.35,
-                0.42,
-                0.28,
-                0xe11d48
-              );
+              playerEffects.spawnWeaponSlash({
+                kind: 'katana_flash',
+                x: state.x + fwdX * 1.4,
+                y: state.y + 0.95,
+                z: state.z + fwdZ * 1.4,
+                length: 4.8,
+                yaw: state.facingYaw + (idx - 1) * 0.55,
+                pitch: (idx % 2 === 0 ? 1 : -1) * 0.35,
+                roll: 0.42,
+                maxLife: 0.28,
+                colorHex: 0xe11d48,
+              });
               soundManager.playKatanaSlash(idx + 1);
             }
             state.inHitWindow = true;
@@ -6389,7 +4436,14 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             state.x += fwdX * dashSpd * dt;
             state.z += fwdZ * dashSpd * dt;
             if (prevT < 0.22) {
-              spawnUltAfterimage(state.x, state.y, state.z, state.facingYaw, 0xe11d48);
+              playerEffects.spawnWeaponSlash({
+                kind: 'afterimage',
+                x: state.x,
+                y: state.y,
+                z: state.z,
+                yaw: state.facingYaw,
+                colorHex: 0xe11d48,
+              });
               soundManager.playKatanaSlash(4);
               state.slashActive = true;
               state.slashFadeTimer = 0;
@@ -6417,19 +4471,29 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                 state.currentIsCrit
               );
               for (let k = 0; k < 4; k++) {
-                spawnKatanaFlashLine(
-                  state.x - fwdX * 1.4,
-                  state.y + 0.95 + (k % 2) * 0.22,
-                  state.z - fwdZ * 1.4,
-                  6.8,
-                  state.facingYaw + (k - 1.5) * 0.58,
-                  (k % 2 === 0 ? 1 : -1) * 0.38,
-                  (k % 2 === 0 ? -1 : 1) * 0.48,
-                  0.38,
-                  k % 2 === 0 ? 0xe11d48 : 0xfb7185
-                );
+                playerEffects.spawnWeaponSlash({
+                  kind: 'katana_flash',
+                  x: state.x - fwdX * 1.4,
+                  y: state.y + 0.95 + (k % 2) * 0.22,
+                  z: state.z - fwdZ * 1.4,
+                  length: 6.8,
+                  yaw: state.facingYaw + (k - 1.5) * 0.58,
+                  pitch: (k % 2 === 0 ? 1 : -1) * 0.38,
+                  roll: (k % 2 === 0 ? -1 : 1) * 0.48,
+                  maxLife: 0.38,
+                  colorHex: k % 2 === 0 ? 0xe11d48 : 0xfb7185,
+                });
               }
-              spawnImpactRing(state.x, state.z, 0xe11d48, 0.6, 4.8, 0.36, resolvedGroundY + 0.08);
+              playerEffects.spawnWeaponSlash({
+                kind: 'impact_ring',
+                x: state.x,
+                z: state.z,
+                colorHex: 0xe11d48,
+                startScale: 0.6,
+                endScale: 4.8,
+                life: 0.36,
+                y: resolvedGroundY + 0.08,
+              });
               soundManager.playKatanaUltFlash(3);
             }
             forceImmediateWaistSpin = true;
@@ -6479,10 +4543,20 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           if (hk === 'sb_c1') {
             for (let s = -1; s <= 1; s++) {
               const yaw = baseAimYaw + s * 0.24;
-              spawnStarlightArrow(_vec3A, Math.sin(yaw), Math.cos(yaw), { damage: 28 });
+              playerEffects.spawnProjectile({
+                kind: 'starlight_arrow',
+                startPos: _vec3A,
+                dirX: Math.sin(yaw),
+                dirZ: Math.cos(yaw),
+                damage: 28,
+              });
             }
           } else if (hk === 'sb_c2') {
-            spawnStarlightArrow(_vec3A, Math.sin(baseAimYaw), Math.cos(baseAimYaw), {
+            playerEffects.spawnProjectile({
+              kind: 'starlight_arrow',
+              startPos: _vec3A,
+              dirX: Math.sin(baseAimYaw),
+              dirZ: Math.cos(baseAimYaw),
               damage: 72,
               speed: 38,
               piercing: true,
@@ -6491,13 +4565,25 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               radius: 0.62,
             });
           } else if (hk === 'sb_c3') {
-            spawnSignalArrow(_vec3A);
+            playerEffects.spawnProjectile({
+              kind: 'signal_arrow',
+              startPos: _vec3A,
+            });
             const pt = findNearestForwardPoint(5.2, targets);
-            spawnArrowRainZone(pt.x, pt.z);
+            playerEffects.spawnZoneEffect({
+              kind: 'arrow_rain',
+              x: pt.x,
+              z: pt.z,
+              groundY: resolvedGroundY,
+            });
           } else if (hk === 'sb_c4') {
             for (let k = 0; k < 8; k++) {
               const yaw = baseAimYaw + (k / 8) * Math.PI * 2;
-              spawnStarlightArrow(_vec3A, Math.sin(yaw), Math.cos(yaw), {
+              playerEffects.spawnProjectile({
+                kind: 'starlight_arrow',
+                startPos: _vec3A,
+                dirX: Math.sin(yaw),
+                dirZ: Math.cos(yaw),
                 damage: 28,
                 speed: 24,
                 homing: true,
@@ -6510,7 +4596,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             const beamOriginY = state.y + 0.96;
             const beamOriginZ = state.z + fwdZ * 0.9;
             const beamAimYaw = getAimYawFrom(beamOriginX, beamOriginZ, state.facingYaw);
-            spawnBeamZone(
+            playerEffects.spawnBeamZone(
               'orbital_cannon',
               beamOriginX,
               beamOriginY,
@@ -6521,7 +4607,15 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               46
             );
             const pt = findNearestForwardPoint(6.0, targets);
-            spawnImpactRing(pt.x, pt.z, 0xfacc15, 0.8, 5.2, 0.45);
+            playerEffects.spawnWeaponSlash({
+              kind: 'impact_ring',
+              x: pt.x,
+              z: pt.z,
+              colorHex: 0xfacc15,
+              startScale: 0.8,
+              endScale: 5.2,
+              life: 0.45,
+            });
             spawnSkillBurst(pt.x, state.y + 1.0, pt.z, 0xfef08a, 24, 9.0, 0.45);
           }
         }
@@ -6749,7 +4843,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     earL.rotation.z = -0.14 + state.earRoll;
 
     updateVisuals(elapsed);
-    updateProjectilesAndZones(dt, targets);
+    playerEffects.update(dt, resolvedGroundY, {
+      targets,
+      hasLockedTarget: state.hasLockedTarget,
+      lockedTarget: state.lockedTarget,
+    });
     spirits.update(dt, {
       playerX: state.x,
       playerY: state.y,
@@ -6769,17 +4867,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
   function populateExtraHitboxes(): void {
     extraHitboxesCache.length = 0;
-    for (let i = 0; i < projectiles.length; i++) {
-      const p = projectiles[i];
-      if (!p.consumed && p.hitbox.active) {
-        extraHitboxesCache.push(p.hitbox);
-      }
-    }
-    for (let i = 0; i < beamZones.length; i++) {
-      if (beamZones[i].hitbox.active) {
-        extraHitboxesCache.push(beamZones[i].hitbox);
-      }
-    }
+    playerEffects.collectHitboxes(extraHitboxesCache);
     for (let i = 0; i < frameAoEPulses.length; i++) {
       if (frameAoEPulses[i].active) {
         extraHitboxesCache.push(frameAoEPulses[i]);
@@ -6906,123 +4994,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   }
 
   function dispose(): void {
-    for (let i = 0; i < projectiles.length; i++) {
-      scene.remove(projectiles[i].mesh);
-    }
-    projectiles.length = 0;
-
-    for (let i = 0; i < starfallZones.length; i++) {
-      const z = starfallZones[i];
-      scene.remove(z.mesh);
-      z.pillarMat.dispose();
-      z.coreMat.dispose();
-      z.ringMat.dispose();
-    }
-    starfallZones.length = 0;
-
-    for (let i = 0; i < blackHoleZones.length; i++) {
-      const bh = blackHoleZones[i];
-      scene.remove(bh.mesh);
-      bh.coreMat.dispose();
-      bh.diskMat.dispose();
-      bh.outerRingMat.dispose();
-    }
-    blackHoleZones.length = 0;
-
-    for (let i = 0; i < beamZones.length; i++) {
-      const bm = beamZones[i];
-      scene.remove(bm.mesh);
-      bm.outerMat.dispose();
-      bm.coreMat.dispose();
-    }
-    beamZones.length = 0;
-
-    for (let i = 0; i < arrowRainZones.length; i++) {
-      const z = arrowRainZones[i];
-      for (let j = 0; j < z.arrows.length; j++) {
-        scene.remove(z.arrows[j].mesh);
-      }
-      scene.remove(z.ringGroup);
-      z.outerMat.dispose();
-      z.fillMat.dispose();
-    }
-    arrowRainZones.length = 0;
-
-    for (let i = 0; i < skillParticles.length; i++) {
-      scene.remove(skillParticles[i].mesh);
-      skillParticles[i].mesh.material.dispose();
-    }
-    skillParticles.length = 0;
-
-    for (let i = 0; i < impactRings.length; i++) {
-      scene.remove(impactRings[i].mesh);
-      impactRings[i].mesh.material.dispose();
-    }
-    impactRings.length = 0;
-
-    for (let i = 0; i < ultMeteorZones.length; i++) {
-      const m = ultMeteorZones[i];
-      scene.remove(m.group);
-      for (let g = 0; g < m.geometries.length; g++) m.geometries[g].dispose();
-      for (let mt = 0; mt < m.materials.length; mt++) m.materials[mt].dispose();
-    }
-    ultMeteorZones.length = 0;
-
-    for (let i = 0; i < ultSlashArcs.length; i++) {
-      scene.remove(ultSlashArcs[i].mesh);
-      ultSlashArcs[i].mesh.material.dispose();
-    }
-    ultSlashArcs.length = 0;
-
-    for (let i = 0; i < ultAfterimages.length; i++) {
-      scene.remove(ultAfterimages[i].mesh);
-      ultAfterimages[i].mat.dispose();
-    }
-    ultAfterimages.length = 0;
-
-    for (let i = 0; i < ultCoronaZones.length; i++) {
-      const c = ultCoronaZones[i];
-      scene.remove(c.group);
-      for (let g = 0; g < c.geometries.length; g++) c.geometries[g].dispose();
-      for (let mt = 0; mt < c.materials.length; mt++) c.materials[mt].dispose();
-    }
-    ultCoronaZones.length = 0;
-
-    for (let i = 0; i < ultScytheZones.length; i++) {
-      const sc = ultScytheZones[i];
-      scene.remove(sc.group);
-      for (let g = 0; g < sc.geometries.length; g++) sc.geometries[g].dispose();
-      for (let mt = 0; mt < sc.materials.length; mt++) sc.materials[mt].dispose();
-    }
-    ultScytheZones.length = 0;
-
-    for (let i = 0; i < ultStarlightRainZones.length; i++) {
-      const rz = ultStarlightRainZones[i];
-      for (let j = 0; j < rz.arrows.length; j++) {
-        scene.remove(rz.arrows[j].mesh);
-      }
-      scene.remove(rz.ringGroup);
-      for (let g = 0; g < rz.geometries.length; g++) rz.geometries[g].dispose();
-      for (let mt = 0; mt < rz.materials.length; mt++) rz.materials[mt].dispose();
-    }
-    ultStarlightRainZones.length = 0;
-
-    for (let i = 0; i < ultKatanaSlashes.length; i++) {
-      const ks = ultKatanaSlashes[i];
-      scene.remove(ks.group);
-      ks.outerMat.dispose();
-      ks.coreMat.dispose();
-    }
-    ultKatanaSlashes.length = 0;
+    playerEffects.dispose();
     ultKatanaTargets.length = 0;
     cachedTargetsPool.length = 0;
     cachedTargetsCount = 0;
     state.hasSoftLockTarget = false;
-
-    arrowMeshPool.length = 0;
-
-    Object.values(sharedGeos).forEach((g) => g.dispose());
-    Object.values(sharedMats).forEach((m) => m.dispose());
     spirits.dispose();
     disposeRabbitModel();
   }
@@ -7044,15 +5020,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.skinId = skinId;
       applySkin(skinId);
       const { trailColor, accentColor } = resolveTrailColors(state.skinId, state.cloakId);
-      sharedMats.glideRibbonOuter.color.setHex(trailColor);
-      sharedMats.glideRibbonAccent.color.setHex(accentColor);
+      playerEffects.setTrailColors(trailColor, accentColor);
     },
     setCloak: (cloakId: CloakId) => {
       state.cloakId = cloakId;
       applyCloak(cloakId);
       const { trailColor, accentColor } = resolveTrailColors(state.skinId, state.cloakId);
-      sharedMats.glideRibbonOuter.color.setHex(trailColor);
-      sharedMats.glideRibbonAccent.color.setHex(accentColor);
+      playerEffects.setTrailColors(trailColor, accentColor);
     },
     applyUpgrades,
     setSpiritLoadout: (cosmeticId: SpiritCosmeticId, skillId: SpiritSkillId) => {
@@ -7096,7 +5070,16 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.hurtInvulnTimer = Math.max(state.hurtInvulnTimer, 0.9);
       root.position.set(x, y, z);
       spawnSkillBurst(x, y + 0.9, z, 0x38bdf8, 16, 5.4, 0.36);
-      spawnImpactRing(x, z, 0x7dd3fc, 0.4, 2.6, 0.3, y + 0.08);
+      playerEffects.spawnWeaponSlash({
+        kind: 'impact_ring',
+        x,
+        z,
+        colorHex: 0x7dd3fc,
+        startScale: 0.4,
+        endScale: 2.6,
+        life: 0.3,
+        y: y + 0.08,
+      });
     },
     setPosition: (x: number, y: number, z: number, facingYaw = Math.PI) => {
       state.x = x;
@@ -7112,6 +5095,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.facingYaw = facingYaw;
       root.position.set(x, y, z);
       root.rotation.y = facingYaw;
+      playerEffects.clear();
     },
     notifyCombatHit: (targetPos?: THREE.Vector3 | null) => {
       spirits.notifyAttackHit(targetPos);
