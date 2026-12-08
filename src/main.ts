@@ -5,13 +5,24 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   BattleResultOverlay,
   type BattleResult,
+  type BossRushResultSummary,
 } from './components/BattleResultOverlay';
+import { BossRushChoiceOverlay } from './components/BossRushChoiceOverlay';
 import { CampfireMenu, type CampfireMenuMode } from './components/CampfireMenu';
 import {
   createCampfireScene,
   type CampfireSceneController,
 } from './game/campfireScene';
 import { createBoss, type BossController, type BossType } from './game/boss';
+import {
+  applySpiritBlessingToStats,
+  BossRushManager,
+  calculateBossRushRewards,
+  formatBossRushTime,
+  getBossRushWaveSpec,
+  type BossRushTrialCompletionSummary,
+  type BossRushWaveSpec,
+} from './game/bossRush';
 import {
   createEnemyManager,
   type EnemyArchetype,
@@ -190,10 +201,12 @@ pmremGenerator.dispose();
 let saveData = saveManager.load();
 let gamePhase: GamePhase = 'campfire';
 let menuMode: CampfireMenuMode = 'menu';
+let combatMode: 'stage' | 'boss_rush' = 'stage';
 let selectedWeapon: WeaponType = saveData.equippedWeapon;
 let selectedMapId: MapId = 'moonlight_ruins';
 let campfire: CampfireSceneController | null = null;
 let combatSession: CombatSession | null = null;
+const bossRushManager = new BossRushManager();
 
 const campfireMenuRoot = createRoot(document.getElementById('campfire-menu-root') as HTMLElement);
 
@@ -344,6 +357,9 @@ const combatState = {
   bossName: '',
   bossSpawned: false,
   bossVictoryDelayTimer: -1,
+  bossRushTransitionTimer: -1,
+  bossRushChoiceOpen: false,
+  bossRushSummary: null as BossRushResultSummary | null,
   lockedTarget: null as LockedTargetRef | null,
 };
 
@@ -383,6 +399,8 @@ const killCounterEl = document.getElementById('kill-counter') as HTMLElement;
 const sessionShardCountEl = document.getElementById('session-shard-count') as HTMLElement;
 const stageStatusHudEl = document.getElementById('stage-status-hud') as HTMLElement;
 const stageStatusTextEl = document.getElementById('stage-status-text') as HTMLElement;
+const bossRushWaveTextEl = document.getElementById('boss-rush-wave-text') as HTMLElement;
+const bossRushTimerTextEl = document.getElementById('boss-rush-timer-text') as HTMLElement;
 const btnPotion = document.getElementById('btn-potion') as HTMLElement;
 const potionLabelEl = document.getElementById('potion-label') as HTMLElement;
 const potionCooldownMask = document.getElementById('potion-cooldown-mask') as HTMLElement;
@@ -410,6 +428,8 @@ let bossAlertHideTimeout: number | null = null;
 let comboPopTimeout: number | null = null;
 let lastComboLabel = '';
 let lastStageStatusText = '';
+let lastBossRushWaveLabel = '';
+let lastBossRushTimerLabel = '';
 let lastStaminaPctStr = '';
 let lastInvulnUi = false;
 let lastResonanceUi = false;
@@ -417,6 +437,7 @@ let lastSkyBuffUi = false;
 const lastSafePlayerPos = new THREE.Vector3(0, 0, 70);
 let altarHintShown = false;
 let bossCrystalResonanceActive = false;
+let bossRushPickupShards = 0;
 
 // 78x78 半透明圓形 2D 雷達小地圖（緊貼左上角三條狀態細條下方，靜態地形快取於離屏 Canvas）
 const MINIMAP_SIZE = 78;
@@ -670,9 +691,32 @@ function hideBossAlertBanner(): void {
   bossAlertBanner.classList.remove('visible');
 }
 
+function formatBossRushWaveLabel(spec: BossRushWaveSpec | null): string {
+  if (!spec) return 'WAVE 1/3';
+  return spec.isEndlessLoop
+    ? `無盡第 ${spec.waveNumber} 波`
+    : `WAVE ${spec.waveNumber}/3`;
+}
+
+function updateBossRushHud(): void {
+  if (gamePhase !== 'combat' || combatMode !== 'boss_rush') return;
+  const snap = bossRushManager.getSnapshot();
+  const waveText = formatBossRushWaveLabel(snap.currentWaveSpec);
+  const timerText = formatBossRushTime(snap.elapsedSec);
+  if (waveText !== lastBossRushWaveLabel) {
+    lastBossRushWaveLabel = waveText;
+    bossRushWaveTextEl.textContent = waveText;
+  }
+  if (timerText !== lastBossRushTimerLabel) {
+    lastBossRushTimerLabel = timerText;
+    bossRushTimerTextEl.textContent = timerText;
+  }
+}
+
 function updateStageStatusHud(session: CombatSession | null): void {
   const showStage =
     gamePhase === 'combat' &&
+    combatMode === 'stage' &&
     Boolean(session) &&
     !Boolean(session?.boss && combatState.bossHp > 0) &&
     combatState.battleResult === 'playing';
@@ -1059,8 +1103,17 @@ function syncLockOnUi(): void {
   lockLabel.textContent = active ? '鎖定中' : '鎖定';
 }
 
+function isCombatInputActive(): boolean {
+  return (
+    gamePhase === 'combat' &&
+    Boolean(combatSession) &&
+    combatState.battleResult === 'playing' &&
+    !combatState.bossRushChoiceOpen
+  );
+}
+
 function toggleLockOn(): void {
-  if (gamePhase !== 'combat' || !combatSession || combatState.battleResult !== 'playing') return;
+  if (!isCombatInputActive() || !combatSession) return;
   soundManager.unlock();
   if (combatState.lockedTarget) {
     combatState.lockedTarget = null;
@@ -1081,7 +1134,7 @@ function setWeaponType(next: WeaponType): void {
 }
 
 function handleHeavyPress(): void {
-  if (gamePhase !== 'combat' || !combatSession || combatState.battleResult !== 'playing') return;
+  if (!isCombatInputActive() || !combatSession) return;
   soundManager.unlock();
   combatSession.player.setHeavyHeld(true);
   if (combatSession.player.triggerHeavyAttack()) {
@@ -1096,13 +1149,13 @@ function handleHeavyRelease(): void {
 }
 
 function handleAttack(): void {
-  if (gamePhase !== 'combat' || !combatSession || combatState.battleResult !== 'playing') return;
+  if (!isCombatInputActive() || !combatSession) return;
   soundManager.unlock();
   combatSession.player.triggerLightAttack();
 }
 
 function handleJump(): void {
-  if (gamePhase !== 'combat' || !combatSession || combatState.battleResult !== 'playing') return;
+  if (!isCombatInputActive() || !combatSession) return;
   soundManager.unlock();
   if (combatSession.player.triggerJump()) {
     const pos = combatSession.player.mesh.position;
@@ -1111,7 +1164,7 @@ function handleJump(): void {
 }
 
 function handleDodge(): void {
-  if (gamePhase !== 'combat' || !combatSession || combatState.battleResult !== 'playing') return;
+  if (!isCombatInputActive() || !combatSession) return;
   soundManager.unlock();
   const pos = combatSession.player.mesh.position;
   const threatPos =
@@ -1137,7 +1190,7 @@ function handleDodge(): void {
 const ultTargetsBuffer: THREE.Vector3[] = [];
 
 function triggerUltimate(): void {
-  if (gamePhase !== 'combat' || !combatSession || combatState.battleResult !== 'playing') return;
+  if (!isCombatInputActive() || !combatSession) return;
   if (combatState.ultimateCooldownTimer > 0) return;
   soundManager.unlock();
 
@@ -1170,7 +1223,7 @@ function triggerUltimate(): void {
 }
 
 function handlePotion(): void {
-  if (gamePhase !== 'combat' || !combatSession || combatState.battleResult !== 'playing') return;
+  if (!isCombatInputActive() || !combatSession) return;
   soundManager.unlock();
   if (combatSession.player.usePotion()) {
     const health = combatSession.player.getHealthState();
@@ -1221,7 +1274,7 @@ bindActionBtn('btn-switch-weapon', handleHeavyPress, handleHeavyRelease);
 const keys: Record<string, boolean> = {};
 window.addEventListener('keydown', (e) => {
   keys[e.code] = true;
-  if (gamePhase !== 'combat' || !combatSession || combatState.battleResult !== 'playing') return;
+  if (!isCombatInputActive()) return;
   if (e.code === 'Space') {
     e.preventDefault();
     if (!e.repeat) handleJump();
@@ -1280,7 +1333,13 @@ btnReturnCampfire.addEventListener('pointerdown', (e) => {
   e.stopPropagation();
   soundManager.unlock();
   if (gamePhase === 'combat' && combatState.battleResult === 'playing') {
-    settleBattle('victory');
+    if (combatMode === 'boss_rush') {
+      combatState.bossRushChoiceOpen = false;
+      const summary = bossRushManager.failTrial();
+      settleBossRushBattle(summary);
+    } else {
+      settleBattle('victory');
+    }
   }
 });
 
@@ -1310,7 +1369,11 @@ function renderCampfireMenu(): void {
         if (mapId) {
           selectedMapId = mapId;
         }
-        enterCombatPhase();
+        enterCombatPhase({ bossRush: false });
+      },
+      onStartBossRush: () => {
+        soundManager.unlock();
+        enterCombatPhase({ bossRush: true });
       },
       onChangeMode: (nextMode: CampfireMenuMode) => {
         soundManager.unlock();
@@ -1455,11 +1518,12 @@ function renderBattleResultOverlay(): void {
   campfireMenuRoot.render(
     React.createElement(BattleResultOverlay, {
       battleResult: combatState.battleResult,
-      mapName: MAP_CONFIGS[selectedMapId].name,
+      mapName: combatMode === 'boss_rush' ? '月蝕無盡試煉' : MAP_CONFIGS[selectedMapId].name,
       sessionKills: combatState.sessionKills,
       sessionShards: combatState.sessionShards,
       bankedShards: combatState.bankedShards,
       newlyUnlockedCosmetics: combatState.newlyUnlockedCosmetics,
+      bossRushSummary: combatState.bossRushSummary,
       onReturnToCampfire: () => {
         soundManager.unlock();
         enterCampfirePhase();
@@ -1468,32 +1532,7 @@ function renderBattleResultOverlay(): void {
   );
 }
 
-function settleBattle(result: 'victory' | 'defeat'): void {
-  if (combatState.battleResult !== 'playing') return;
-  combatState.battleResult = result;
-  const kept =
-    result === 'victory'
-      ? combatState.sessionShards
-      : Math.floor(combatState.sessionShards * 0.5);
-  combatState.bankedShards = kept;
-
-  const progressRes = saveManager.recordBattleProgress({
-    mapId: selectedMapId,
-    victory: result === 'victory',
-    stageCleared: combatState.stageCleared,
-    bossDefeated: combatState.defeatedBossType,
-    maxCombo: combatState.maxCombo,
-    shardsEarned: kept,
-  });
-  saveData = progressRes.data;
-  combatState.newlyUnlockedCosmetics = [
-    ...progressRes.newlyUnlockedSkins.map((id) => SKIN_CONFIGS[id].name),
-    ...progressRes.newlyUnlockedCloaks.map((id) => CLOAK_CONFIGS[id].name),
-  ];
-  if (combatState.newlyUnlockedCosmetics.length > 0) {
-    soundManager.playUnlockSkin();
-  }
-
+function clearCombatInputsForOverlay(): void {
   joyState.pointerId = null;
   joyState.moveX = 0;
   joyState.moveY = 0;
@@ -1503,8 +1542,91 @@ function settleBattle(result: 'victory' | 'defeat'): void {
   Object.keys(keys).forEach((code) => {
     keys[code] = false;
   });
-
   combatSession?.player.setHeavyHeld(false);
+}
+
+function spawnBossRushWaveBoss(session: CombatSession, spec: BossRushWaveSpec): void {
+  if (session.boss) {
+    session.boss.dispose();
+    session.boss = null;
+  }
+  bossCrystalResonanceActive = false;
+  combatState.bossShielded = false;
+  combatState.lockedTarget = null;
+  syncLockOnUi();
+  session.lockReticle.group.visible = false;
+
+  session.boss = createBoss(session.scene, spec.bossType, {
+    spawnPosition: { x: 0, y: 9, z: -61 },
+    obstacles: session.world.getObstacles(),
+    getGroundHeight: (x, z) => session.world.getGroundHeight(x, z),
+    resolveWorldCollision: (pos, r) => session.world.resolveCollisions(pos, r),
+    hpMultiplier: spec.hpMultiplier,
+    damageMultiplier: spec.damageMultiplier,
+    titleOverride: spec.title,
+  });
+
+  const spawnedState = session.boss.getState();
+  combatState.bossHp = spawnedState.hp;
+  combatState.bossMaxHp = spawnedState.maxHp;
+  combatState.bossPoise = spawnedState.poise;
+  combatState.bossMaxPoise = spawnedState.maxPoise;
+  combatState.bossStaggered = spawnedState.staggered;
+  combatState.bossShielded = Boolean(spawnedState.shielded);
+  combatState.bossName = spawnedState.name;
+  combatState.bossSpawned = true;
+  updateBossHud();
+  updateBossRushHud();
+
+  cameraState.shakeDuration = 0.42;
+  cameraState.shakeTimer = 0.42;
+  cameraState.shakeIntensity = 0.34;
+  showBossAlertBanner(`⚔️ ${formatBossRushWaveLabel(spec)} · ${spec.title}降臨！`, 3000);
+}
+
+function renderBossRushChoiceOverlay(): void {
+  if (
+    gamePhase !== 'combat' ||
+    combatMode !== 'boss_rush' ||
+    !combatState.bossRushChoiceOpen ||
+    combatState.battleResult !== 'playing'
+  ) {
+    return;
+  }
+
+  const snap = bossRushManager.getSnapshot();
+  const settlementRewards = calculateBossRushRewards(snap.clearedWaves, true);
+  const nextLoopWaveSpec = getBossRushWaveSpec(snap.currentWave + 1);
+
+  campfireMenuRoot.render(
+    React.createElement(BossRushChoiceOverlay, {
+      clearedWaves: snap.clearedWaves,
+      currentCycle: snap.currentCycle,
+      elapsedSec: snap.elapsedSec,
+      threeWaveClearTimeSec: snap.firstCycleClearTimeSec,
+      settlementRewards,
+      nextLoopWaveSpec,
+      onSettle: () => {
+        soundManager.unlock();
+        combatState.bossRushChoiceOpen = false;
+        const summary = bossRushManager.settleTrial();
+        settleBossRushBattle(summary);
+      },
+      onContinueEndless: () => {
+        soundManager.unlock();
+        combatState.bossRushChoiceOpen = false;
+        campfireMenuRoot.render(null);
+        const nextSpec = bossRushManager.enterEndlessLoop();
+        if (combatSession) {
+          spawnBossRushWaveBoss(combatSession, nextSpec);
+        }
+      },
+    })
+  );
+}
+
+function finalizeOverlayUiCleanup(): void {
+  clearCombatInputsForOverlay();
   combatState.lockedTarget = null;
   syncLockOnUi();
   if (combatSession) {
@@ -1525,6 +1647,71 @@ function settleBattle(result: 'victory' | 'defeat'): void {
   minimapCanvas.style.display = 'none';
   updateBossHud();
   renderBattleResultOverlay();
+}
+
+function settleBossRushBattle(summary: BossRushTrialCompletionSummary): void {
+  if (combatState.battleResult !== 'playing') return;
+  combatState.bossRushChoiceOpen = false;
+  combatState.battleResult = summary.phase === 'victory_settled' ? 'victory' : 'defeat';
+
+  const banked = summary.rewards.totalShards + bossRushPickupShards;
+  combatState.sessionShards = banked;
+  combatState.bankedShards = banked;
+
+  const progressRes = saveManager.recordBossRushResult({
+    clearedWaves: summary.clearedWaves,
+    threeWaveClearTimeSec: summary.threeWaveClearTimeSec,
+    shardsEarned: banked,
+    defeatedBosses: summary.defeatedBosses,
+    maxCombo: combatState.maxCombo,
+  });
+  saveData = progressRes.data;
+  combatState.bossRushSummary = {
+    clearedWaves: summary.clearedWaves,
+    elapsedSec: summary.elapsedSec,
+    threeWaveClearTimeSec: summary.threeWaveClearTimeSec,
+    isNewBestWave: progressRes.isNewBestWave,
+    isNewBestTime: progressRes.isNewBestTime,
+  };
+  combatState.newlyUnlockedCosmetics = [
+    ...progressRes.newlyUnlockedSkins.map((id) => SKIN_CONFIGS[id].name),
+    ...progressRes.newlyUnlockedCloaks.map((id) => CLOAK_CONFIGS[id].name),
+  ];
+  if (combatState.newlyUnlockedCosmetics.length > 0) {
+    soundManager.playUnlockSkin();
+  }
+
+  finalizeOverlayUiCleanup();
+}
+
+function settleBattle(result: 'victory' | 'defeat'): void {
+  if (combatState.battleResult !== 'playing') return;
+  combatState.battleResult = result;
+  const kept =
+    result === 'victory'
+      ? combatState.sessionShards
+      : Math.floor(combatState.sessionShards * 0.5);
+  combatState.bankedShards = kept;
+
+  const progressRes = saveManager.recordBattleProgress({
+    mapId: selectedMapId,
+    victory: result === 'victory',
+    stageCleared: combatState.stageCleared,
+    bossDefeated: combatState.defeatedBossType,
+    maxCombo: combatState.maxCombo,
+    shardsEarned: kept,
+  });
+  saveData = progressRes.data;
+  combatState.bossRushSummary = null;
+  combatState.newlyUnlockedCosmetics = [
+    ...progressRes.newlyUnlockedSkins.map((id) => SKIN_CONFIGS[id].name),
+    ...progressRes.newlyUnlockedCloaks.map((id) => CLOAK_CONFIGS[id].name),
+  ];
+  if (combatState.newlyUnlockedCosmetics.length > 0) {
+    soundManager.playUnlockSkin();
+  }
+
+  finalizeOverlayUiCleanup();
 }
 
 function disposeCombatSession(): void {
@@ -1558,30 +1745,29 @@ function enterCampfirePhase(): void {
   combatState.bossShielded = false;
   bossHpFill.classList.remove('shielded');
   lastStageStatusText = '';
+  lastBossRushWaveLabel = '';
+  lastBossRushTimerLabel = '';
   stageStatusHudEl.classList.remove('visible');
   combatState.bulletTimeTimer = 0;
   combatState.comboCount = 0;
   combatState.comboTimer = 0;
+  combatState.bossRushChoiceOpen = false;
+  combatState.bossRushTransitionTimer = -1;
+  combatState.bossRushSummary = null;
+  bossRushManager.reset();
   bulletTimeVignette.classList.remove('active');
   syncComboUi();
   disposeCombatSession();
 
-  joyState.pointerId = null;
-  joyState.moveX = 0;
-  joyState.moveY = 0;
-  joystickZone.classList.remove('active');
-  joystickKnob.style.transform = 'translate3d(0px, 0px, 0)';
-  camTouch.pointerId = null;
-  Object.keys(keys).forEach((code) => {
-    keys[code] = false;
-  });
+  clearCombatInputsForOverlay();
 
+  combatMode = 'stage';
   gamePhase = 'campfire';
   menuMode = 'menu';
   hideBossAlertBanner();
   minimapCanvas.style.display = 'none';
   document.body.classList.add('phase-campfire');
-  document.body.classList.remove('phase-combat');
+  document.body.classList.remove('phase-combat', 'mode-boss-rush');
 
   campfire?.dispose();
   campfire = createCampfireScene({
@@ -1600,13 +1786,16 @@ function enterCampfirePhase(): void {
   renderCampfireMenu();
 }
 
-function enterCombatPhase(): void {
+function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
   campfire?.dispose();
   campfire = null;
 
+  const isBossRush = Boolean(options.bossRush);
+  combatMode = isBossRush ? 'boss_rush' : 'stage';
   gamePhase = 'combat';
   document.body.classList.remove('phase-campfire');
   document.body.classList.add('phase-combat');
+  document.body.classList.toggle('mode-boss-rush', isBossRush);
   campfireMenuRoot.render(null);
 
   const combatScene = new THREE.Scene();
@@ -1619,9 +1808,10 @@ function enterCombatPhase(): void {
     0.25,
     180
   );
-  const mapConfig = MAP_CONFIGS[selectedMapId];
-  const isSkyRuins = selectedMapId === 'abyssal_throne';
-  redrawMinimapStatic(selectedMapId);
+  const effectiveMapId: MapId = isBossRush ? 'moonlight_ruins' : selectedMapId;
+  const mapConfig = MAP_CONFIGS[effectiveMapId];
+  const isSkyRuins = !isBossRush && effectiveMapId === 'abyssal_throne';
+  redrawMinimapStatic(effectiveMapId);
   const world = createWorld(combatScene, mapConfig);
   initBurstParticlePool(combatScene);
   const player = createPlayer(combatScene);
@@ -1671,26 +1861,62 @@ function enterCombatPhase(): void {
     { x: 0.0, z: -4.0, archetype: 'shielded' },
     { x: 0.0, z: -33.0, archetype: 'blademaster', isElite: true },
   ];
-  const enemyManager = createEnemyManager(combatScene, mapConfig, {
-    camera: combatCamera,
-    obstacles: world.getObstacles(),
-    spawnPoints: pathSpawnPoints.slice(0, Math.min(pathSpawnPoints.length, mapConfig.enemyCount)),
-    cliffPlacements: isSkyRuins ? skyCliffPlacements : undefined,
-    getGroundHeight: (x, z) => world.getGroundHeight(x, z),
-    resolveWorldCollision: (pos, r) => world.resolveCollisions(pos, r),
-    isWalkablePoint: world.isWalkablePoint,
-  });
-  const prewarmedBoss = createBoss(combatScene, mapConfig.bossType, {
-    spawnPosition: mapConfig.bossSpawnPosition,
-    obstacles: world.getObstacles(),
-    getGroundHeight: (x, z) => world.getGroundHeight(x, z),
-    resolveWorldCollision: (pos, r) => world.resolveCollisions(pos, r),
-    initiallyActive: true,
-  });
-  const boss: BossController | null = null;
+  const enemyManager = isBossRush
+    ? null
+    : createEnemyManager(combatScene, mapConfig, {
+        camera: combatCamera,
+        obstacles: world.getObstacles(),
+        spawnPoints: pathSpawnPoints.slice(
+          0,
+          Math.min(pathSpawnPoints.length, mapConfig.enemyCount)
+        ),
+        cliffPlacements: isSkyRuins ? skyCliffPlacements : undefined,
+        getGroundHeight: (x, z) => world.getGroundHeight(x, z),
+        resolveWorldCollision: (pos, r) => world.resolveCollisions(pos, r),
+        isWalkablePoint: world.isWalkablePoint,
+      });
+
+  const wave1Spec = isBossRush ? bossRushManager.startTrial() : null;
+  if (!isBossRush) {
+    bossRushManager.reset();
+  }
+
+  const prewarmedBoss = isBossRush
+    ? null
+    : createBoss(combatScene, mapConfig.bossType, {
+        spawnPosition: mapConfig.bossSpawnPosition,
+        obstacles: world.getObstacles(),
+        getGroundHeight: (x, z) => world.getGroundHeight(x, z),
+        resolveWorldCollision: (pos, r) => world.resolveCollisions(pos, r),
+        initiallyActive: true,
+      });
+  const boss: BossController | null = wave1Spec
+    ? createBoss(combatScene, wave1Spec.bossType, {
+        spawnPosition: { x: 0, y: 9, z: -61 },
+        obstacles: world.getObstacles(),
+        getGroundHeight: (x, z) => world.getGroundHeight(x, z),
+        resolveWorldCollision: (pos, r) => world.resolveCollisions(pos, r),
+        initiallyActive: true,
+        hpMultiplier: wave1Spec.hpMultiplier,
+        damageMultiplier: wave1Spec.damageMultiplier,
+        titleOverride: wave1Spec.title,
+      })
+    : null;
+
   const outpostGuards = new Map<string, OutpostGuardState>();
   for (const op of world.getOutposts()) {
-    outpostGuards.set(op.id, { triggered: false, completed: false, guards: [] });
+    if (isBossRush) {
+      world.setOutpostCaptured(op.id, true);
+    }
+    outpostGuards.set(op.id, {
+      triggered: isBossRush,
+      completed: isBossRush,
+      guards: [],
+    });
+  }
+
+  if (isBossRush) {
+    player.setPosition(0, 9, -42, Math.PI);
   }
 
   const lockReticle = createLockOnReticle(combatScene);
@@ -1724,21 +1950,41 @@ function enterCombatPhase(): void {
   combatState.stageCleared = false;
   combatState.defeatedBossType = null;
   combatState.newlyUnlockedCosmetics = [];
-  combatState.bossHp = 0;
-  combatState.bossMaxHp = 650;
-  combatState.bossPoise = 210;
-  combatState.bossMaxPoise = 210;
-  combatState.bossStaggered = false;
-  combatState.bossShielded = false;
-  combatState.bossName = '';
-  combatState.bossSpawned = false;
   combatState.bossVictoryDelayTimer = -1;
+  combatState.bossRushTransitionTimer = -1;
+  combatState.bossRushChoiceOpen = false;
+  combatState.bossRushSummary = null;
   combatState.lockedTarget = null;
-  lastSafePlayerPos.set(0, 0, 70);
+  bossRushPickupShards = 0;
+
+  if (boss) {
+    const initialBossState = boss.getState();
+    combatState.bossHp = initialBossState.hp;
+    combatState.bossMaxHp = initialBossState.maxHp;
+    combatState.bossPoise = initialBossState.poise;
+    combatState.bossMaxPoise = initialBossState.maxPoise;
+    combatState.bossStaggered = initialBossState.staggered;
+    combatState.bossShielded = Boolean(initialBossState.shielded);
+    combatState.bossName = initialBossState.name;
+    combatState.bossSpawned = true;
+  } else {
+    combatState.bossHp = 0;
+    combatState.bossMaxHp = 650;
+    combatState.bossPoise = 210;
+    combatState.bossMaxPoise = 210;
+    combatState.bossStaggered = false;
+    combatState.bossShielded = false;
+    combatState.bossName = '';
+    combatState.bossSpawned = false;
+  }
+
+  lastSafePlayerPos.set(0, isBossRush ? 9 : 0, isBossRush ? -42 : 70);
   altarHintShown = false;
   bossCrystalResonanceActive = false;
   syncLockOnUi();
   lastStageStatusText = '';
+  lastBossRushWaveLabel = '';
+  lastBossRushTimerLabel = '';
   lastStaminaPctStr = '';
   lastInvulnUi = false;
   lastResonanceUi = false;
@@ -1754,6 +2000,7 @@ function enterCombatPhase(): void {
   minimapCanvas.style.display = 'block';
   updatePlayerHud();
   updateBossHud();
+  updateBossRushHud();
   syncUltimateUi();
   syncComboUi();
   dodgeCooldownMask.style.transform = 'scaleY(0)';
@@ -1765,8 +2012,8 @@ function enterCombatPhase(): void {
   cameraState.yaw = 0;
   cameraState.pitch = 0.42;
   cameraState.targetX = 0;
-  cameraState.targetY = 0.92;
-  cameraState.targetZ = 70;
+  cameraState.targetY = isBossRush ? 9.92 : 0.92;
+  cameraState.targetZ = isBossRush ? -42 : 70;
   cameraState.shakeTimer = 0;
   cameraState.shakeIntensity = 0;
   cameraState.shakePhase = 0;
@@ -1774,7 +2021,11 @@ function enterCombatPhase(): void {
   if (!isSoftwareGl) {
     renderer.compile(combatScene, combatCamera);
   }
-  prewarmedBoss.setActive(false);
+  prewarmedBoss?.setActive(false);
+
+  if (wave1Spec) {
+    showBossAlertBanner(`⚔️ WAVE 1/3 · ${wave1Spec.title}降臨神殿競技場！`, 3200);
+  }
 }
 
 const _moveInput = { x: 0, y: 0 };
@@ -1893,7 +2144,7 @@ function tick(): void {
   } else if (gamePhase === 'combat' && combatSession) {
     const session = combatSession;
 
-    if (combatState.battleResult !== 'playing') {
+    if (combatState.battleResult !== 'playing' || combatState.bossRushChoiceOpen) {
       combatState.bulletTimeTimer = 0;
       combatState.hitstopTimer = 0;
       bulletTimeVignette.classList.remove('active');
@@ -1902,6 +2153,11 @@ function tick(): void {
       updateCombatPopups(rawDt, session.camera);
       updateCamera(rawDt, session);
     } else {
+      if (combatMode === 'boss_rush') {
+        bossRushManager.tick(rawDt);
+        updateBossRushHud();
+      }
+
       let hitstopScale = 1.0;
       if (combatState.hitstopTimer > 0) {
         combatState.hitstopTimer = Math.max(0, combatState.hitstopTimer - rawDt);
@@ -1975,13 +2231,16 @@ function tick(): void {
         _targetPositions
       );
       session.world.resolveCollisions(pPos, 0.45, !session.player.isGrounded());
+      if (combatMode === 'boss_rush' && pPos.z > -33.5) {
+        pPos.z = -33.5;
+      }
       if (
         session.player.isGrounded() &&
         (!session.world.isWalkablePoint || session.world.isWalkablePoint(pPos.x, pPos.z, 0.55))
       ) {
         lastSafePlayerPos.copy(pPos);
       }
-      if (selectedMapId === 'abyssal_throne' && pPos.y < -4.2) {
+      if (combatMode === 'stage' && selectedMapId === 'abyssal_throne' && pPos.y < -4.2) {
         session.player.rescueToPosition(
           lastSafePlayerPos.x,
           lastSafePlayerPos.y,
@@ -2306,7 +2565,11 @@ function tick(): void {
             updatePlayerHud();
 
             if (health.isDead) {
-              settleBattle('defeat');
+              if (combatMode === 'boss_rush') {
+                settleBossRushBattle(bossRushManager.failTrial());
+              } else {
+                settleBattle('defeat');
+              }
             }
           }
         }
@@ -2378,6 +2641,9 @@ function tick(): void {
         }
 
         if (bossRes.collectedShards > 0) {
+          if (combatMode === 'boss_rush') {
+            bossRushPickupShards += bossRes.collectedShards;
+          }
           combatState.sessionShards += bossRes.collectedShards;
           updatePlayerHud();
         }
@@ -2401,7 +2667,11 @@ function tick(): void {
             updatePlayerHud();
 
             if (health.isDead) {
-              settleBattle('defeat');
+              if (combatMode === 'boss_rush') {
+                settleBossRushBattle(bossRushManager.failTrial());
+              } else {
+                settleBattle('defeat');
+              }
             }
           }
         }
@@ -2409,12 +2679,79 @@ function tick(): void {
         if (bossRes.bossKilled) {
           bossCrystalResonanceActive = false;
           combatState.bossShielded = false;
-          combatState.stageCleared = true;
-          combatState.defeatedBossType = MAP_CONFIGS[selectedMapId].bossType;
           frameKills += 1;
           combatState.sessionKills += 1;
-          updatePlayerHud();
-          combatState.bossVictoryDelayTimer = 2.5;
+
+          if (combatMode === 'boss_rush') {
+            combatState.lockedTarget = null;
+            syncLockOnUi();
+            session.lockReticle.group.visible = false;
+
+            const { snapshot, blessing } = bossRushManager.completeCurrentWave();
+            const preHealth = session.player.getHealthState();
+            const blessed = applySpiritBlessingToStats({
+              currentHp: preHealth.hp,
+              maxHp: preHealth.maxHp,
+              ultCooldownRemaining: combatState.ultimateCooldownTimer,
+              blessing,
+            });
+            if (blessed.healedHp > 0) {
+              session.player.heal(blessed.healedHp);
+            } else {
+              soundManager.playHeal();
+            }
+            combatState.ultimateCooldownTimer = blessed.nextUltCooldownRemaining;
+            syncUltimateUi();
+
+            const postHealth = session.player.getHealthState();
+            combatState.playerHp = postHealth.hp;
+            combatState.potions = postHealth.potions;
+            combatState.sessionShards = snapshot.accumulatedShards + bossRushPickupShards;
+            updatePlayerHud();
+
+            spawnBurst(pPos.x, pPos.y + 1.0, pPos.z, 0x34d399, 20, 5.2, 0.5);
+            spawnBurst(pPos.x, pPos.y + 1.2, pPos.z, 0xfacc15, 14, 4.4, 0.45);
+            soundManager.playForgeUpgrade();
+            showBossAlertBanner(
+              `✨ ${blessing.blessingTitle}：HP +${blessed.healedHp} · 無雙冷卻縮減 50%！`,
+              2600
+            );
+            combatState.bossRushTransitionTimer = 1.35;
+          } else {
+            combatState.stageCleared = true;
+            combatState.defeatedBossType = MAP_CONFIGS[selectedMapId].bossType;
+            updatePlayerHud();
+            combatState.bossVictoryDelayTimer = 2.5;
+          }
+        }
+
+        if (combatMode === 'boss_rush' && combatState.bossRushTransitionTimer > 0) {
+          combatState.bossRushTransitionTimer -= rawDt;
+          if (
+            combatState.bossRushTransitionTimer <= 0 &&
+            combatState.battleResult === 'playing'
+          ) {
+            combatState.bossRushTransitionTimer = -1;
+            const snap = bossRushManager.getSnapshot();
+            session.boss.dispose();
+            session.boss = null;
+            combatState.lockedTarget = null;
+            syncLockOnUi();
+            session.lockReticle.group.visible = false;
+            bossCrystalResonanceActive = false;
+            combatState.bossShielded = false;
+            combatState.bossHp = 0;
+            updateBossHud();
+
+            if (snap.phase === 'cycle_clear_choice') {
+              clearCombatInputsForOverlay();
+              combatState.bossRushChoiceOpen = true;
+              renderBossRushChoiceOverlay();
+            } else if (snap.phase === 'intermission') {
+              const nextSpec = bossRushManager.advanceToNextWave();
+              spawnBossRushWaveBoss(session, nextSpec);
+            }
+          }
         }
 
         if (combatState.bossVictoryDelayTimer > 0) {

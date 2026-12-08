@@ -70,6 +70,10 @@ export interface SaveData {
   equippedSpiritCosmetic: SpiritCosmeticId;
   /** 目前啟用的星靈輔助技 ID（'heal_aura' | 'resonance_boost'） */
   equippedSpiritSkill: SpiritSkillId;
+  /** 《月蝕無盡試煉》本機歷史最高連勝波次（0 表示尚未通關任何波次） */
+  bossRushBestWave: number;
+  /** 《月蝕無盡試煉》完成前 3 波的最快通關秒數（尚未通關 3 波時為 null） */
+  bossRushBestTimeSec: number | null;
 }
 
 export interface BattleProgressInput {
@@ -80,6 +84,24 @@ export interface BattleProgressInput {
   bossDefeated?: BossType | null;
   maxCombo?: number;
   shardsEarned?: number;
+}
+
+export interface BossRushRecordInput {
+  /** 本場成功擊破的總波次數 */
+  clearedWaves: number;
+  /** 若本場至少通過前 3 波，傳入前 3 波通關秒數（僅正數有限值會參與最快紀錄比較） */
+  threeWaveClearTimeSec?: number | null;
+  /** 本場試煉結算獲得的月光碎片 */
+  shardsEarned?: number;
+  /** 本場擊破過的 Boss 類型（納入圖鑑／外觀解鎖條件） */
+  defeatedBosses?: readonly BossType[];
+  /** 本場試煉期間最高連擊數 */
+  maxCombo?: number;
+}
+
+export interface BossRushRecordResult extends CosmeticUnlockResult {
+  isNewBestWave: boolean;
+  isNewBestTime: boolean;
 }
 
 export interface CosmeticUnlockResult {
@@ -119,6 +141,8 @@ const DEFAULT_SAVE_DATA: SaveData = {
   unlockedSpiritCosmetics: ['crescent_sprout'],
   equippedSpiritCosmetic: 'crescent_sprout',
   equippedSpiritSkill: 'heal_aura',
+  bossRushBestWave: 0,
+  bossRushBestTimeSec: null,
 };
 
 const VALID_BOSS_TYPES: ReadonlySet<string> = new Set<BossType>([
@@ -218,6 +242,8 @@ function cloneSaveData(data: SaveData): SaveData {
     unlockedSpiritCosmetics: [...data.unlockedSpiritCosmetics],
     equippedSpiritCosmetic: data.equippedSpiritCosmetic,
     equippedSpiritSkill: data.equippedSpiritSkill,
+    bossRushBestWave: data.bossRushBestWave,
+    bossRushBestTimeSec: data.bossRushBestTimeSec,
   };
 }
 
@@ -348,6 +374,18 @@ function normalizeSaveData(raw: unknown): SaveData {
     ? record.equippedSpiritSkill
     : 'heal_aura';
 
+  const bossRushBestWave =
+    typeof record.bossRushBestWave === 'number' && Number.isFinite(record.bossRushBestWave)
+      ? Math.max(0, Math.floor(record.bossRushBestWave))
+      : 0;
+
+  const bossRushBestTimeSec =
+    typeof record.bossRushBestTimeSec === 'number' &&
+    Number.isFinite(record.bossRushBestTimeSec) &&
+    record.bossRushBestTimeSec > 0
+      ? Math.round(record.bossRushBestTimeSec * 100) / 100
+      : null;
+
   return {
     shards,
     unlockedSkins,
@@ -366,6 +404,8 @@ function normalizeSaveData(raw: unknown): SaveData {
     unlockedSpiritCosmetics,
     equippedSpiritCosmetic,
     equippedSpiritSkill,
+    bossRushBestWave,
+    bossRushBestTimeSec,
   };
 }
 
@@ -558,6 +598,68 @@ class SaveManager {
     };
 
     return this.evaluateAndUnlockCosmetics(next);
+  }
+
+  public recordBossRushResult(input: BossRushRecordInput): BossRushRecordResult {
+    const current = this.load();
+    const bossSet = new Set<BossType>(current.defeatedBosses);
+
+    if (Array.isArray(input.defeatedBosses)) {
+      for (const bossType of input.defeatedBosses) {
+        if (isValidBossType(bossType)) {
+          bossSet.add(bossType);
+        }
+      }
+    }
+
+    const clearedWaves =
+      typeof input.clearedWaves === 'number' && Number.isFinite(input.clearedWaves)
+        ? Math.max(0, Math.floor(input.clearedWaves))
+        : 0;
+
+    const earnedShards =
+      typeof input.shardsEarned === 'number' && Number.isFinite(input.shardsEarned)
+        ? Math.max(0, Math.floor(input.shardsEarned))
+        : 0;
+
+    const runCombo =
+      typeof input.maxCombo === 'number' && Number.isFinite(input.maxCombo)
+        ? Math.max(0, Math.floor(input.maxCombo))
+        : 0;
+
+    const isNewBestWave = clearedWaves > current.bossRushBestWave;
+    const nextBestWave = isNewBestWave ? clearedWaves : current.bossRushBestWave;
+
+    const validTimeSec =
+      clearedWaves >= 3 &&
+      typeof input.threeWaveClearTimeSec === 'number' &&
+      Number.isFinite(input.threeWaveClearTimeSec) &&
+      input.threeWaveClearTimeSec > 0
+        ? Math.round(input.threeWaveClearTimeSec * 100) / 100
+        : null;
+
+    const isNewBestTime =
+      validTimeSec !== null &&
+      (current.bossRushBestTimeSec === null || validTimeSec < current.bossRushBestTimeSec);
+
+    const nextBestTimeSec = isNewBestTime ? validTimeSec : current.bossRushBestTimeSec;
+
+    const next: SaveData = {
+      ...current,
+      shards: Math.max(0, current.shards + earnedShards),
+      totalShardsCollected: current.totalShardsCollected + earnedShards,
+      bestCombo: Math.max(current.bestCombo, runCombo),
+      defeatedBosses: Array.from(bossSet),
+      bossRushBestWave: nextBestWave,
+      bossRushBestTimeSec: nextBestTimeSec,
+    };
+
+    const evaluated = this.evaluateAndUnlockCosmetics(next);
+    return {
+      ...evaluated,
+      isNewBestWave,
+      isNewBestTime,
+    };
   }
 
   public unlockMap(mapId: MapId): { success: boolean; data: SaveData } {

@@ -1,7 +1,16 @@
 import React from 'react';
-import { Flame, Skull, Sparkles, Swords } from 'lucide-react';
+import { Flame, Skull, Sparkles, Swords, Timer, Trophy } from 'lucide-react';
+import { formatBossRushTime } from '../game/bossRush';
 
 export type BattleResult = 'playing' | 'victory' | 'defeat';
+
+export interface BossRushResultSummary {
+  clearedWaves: number;
+  elapsedSec: number;
+  threeWaveClearTimeSec: number | null;
+  isNewBestWave: boolean;
+  isNewBestTime: boolean;
+}
 
 export interface BattleResultOverlayProps {
   battleResult: Exclude<BattleResult, 'playing'>;
@@ -10,6 +19,7 @@ export interface BattleResultOverlayProps {
   sessionShards: number;
   bankedShards: number;
   newlyUnlockedCosmetics?: readonly string[];
+  bossRushSummary?: BossRushResultSummary | null;
   onReturnToCampfire: () => void;
 }
 
@@ -20,6 +30,7 @@ export const BattleResultOverlay: React.FC<BattleResultOverlayProps> = ({
   sessionShards,
   bankedShards,
   newlyUnlockedCosmetics,
+  bossRushSummary,
   onReturnToCampfire,
 }) => {
   const isVictory = battleResult === 'victory';
@@ -58,26 +69,46 @@ export const BattleResultOverlay: React.FC<BattleResultOverlayProps> = ({
             } to-transparent`}
           />
           <p className="mt-1.5 text-xs sm:text-sm text-slate-300/85 leading-relaxed">
-            {isVictory
-              ? '你穿越迷霧平安歸返，本趟戰利品已 100% 封存至營地。'
-              : '你在迷霧中力竭倒下，未帶回的微光碎片散失了一半（保留 50%）。'}
+            {bossRushSummary
+              ? isVictory
+                ? `試煉榮耀結算！已成功突破 ${bossRushSummary.clearedWaves} 波首領連戰並獲得額外結算紅利。`
+                : `你在無盡試煉第 ${bossRushSummary.clearedWaves + 1} 波力竭倒下，已為你結算保留 75% 試煉戰利品。`
+              : isVictory
+                ? '你穿越迷霧平安歸返，本趟戰利品已 100% 封存至營地。'
+                : '你在迷霧中力竭倒下，未帶回的微光碎片散失了一半（保留 50%）。'}
           </p>
         </div>
 
         {/* 本趟戰果統計 */}
         <div className="w-full grid grid-cols-2 gap-3">
-          <div className="rounded-xl border border-slate-500/25 bg-slate-900/70 px-4 py-3.5 flex flex-col items-center gap-1">
-            <div className="flex items-center gap-1.5 text-xs text-slate-400">
-              <Skull className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
-              <span>擊殺黑蝕怪</span>
+          {bossRushSummary ? (
+            <div className="rounded-xl border border-slate-500/25 bg-slate-900/70 px-4 py-3.5 flex flex-col items-center gap-1">
+              <div className="flex items-center gap-1.5 text-xs text-slate-400">
+                <Trophy className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+                <span>突破波次</span>
+              </div>
+              <div className="text-xl sm:text-2xl font-bold text-amber-200 tabular-nums">
+                {bossRushSummary.clearedWaves} 波
+              </div>
+              <div className="flex items-center gap-1 text-[11px] text-sky-300/90 tabular-nums">
+                <Timer className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>{formatBossRushTime(bossRushSummary.elapsedSec)}</span>
+              </div>
             </div>
-            <div className="text-xl sm:text-2xl font-bold text-slate-100 tabular-nums">
-              {sessionKills}
+          ) : (
+            <div className="rounded-xl border border-slate-500/25 bg-slate-900/70 px-4 py-3.5 flex flex-col items-center gap-1">
+              <div className="flex items-center gap-1.5 text-xs text-slate-400">
+                <Skull className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
+                <span>擊殺黑蝕怪</span>
+              </div>
+              <div className="text-xl sm:text-2xl font-bold text-slate-100 tabular-nums">
+                {sessionKills}
+              </div>
             </div>
-          </div>
+          )}
 
           <div
-            className={`rounded-xl border px-4 py-3.5 flex flex-col items-center gap-1 ${
+            className={`rounded-xl border px-4 py-3.5 flex flex-col items-center justify-center gap-1 ${
               isVictory
                 ? 'border-amber-400/35 bg-amber-950/25'
                 : 'border-sky-400/25 bg-slate-900/70'
@@ -93,7 +124,21 @@ export const BattleResultOverlay: React.FC<BattleResultOverlayProps> = ({
           </div>
         </div>
 
-        {!isVictory && sessionShards > 0 && (
+        {bossRushSummary && (bossRushSummary.isNewBestWave || bossRushSummary.isNewBestTime) && (
+          <div className="w-full rounded-xl border border-amber-300/45 bg-amber-500/15 px-3.5 py-2 text-xs text-amber-100 flex items-center justify-center gap-2 tabular-nums">
+            <Trophy className="w-4 h-4 shrink-0 text-amber-300" aria-hidden="true" />
+            <span>
+              刷新本機試煉紀錄：
+              {bossRushSummary.isNewBestWave ? ` 最高 ${bossRushSummary.clearedWaves} 波` : ''}
+              {bossRushSummary.isNewBestWave && bossRushSummary.isNewBestTime ? ' ·' : ''}
+              {bossRushSummary.isNewBestTime && bossRushSummary.threeWaveClearTimeSec !== null
+                ? ` 三連戰最快 ${formatBossRushTime(bossRushSummary.threeWaveClearTimeSec)}`
+                : ''}
+            </span>
+          </div>
+        )}
+
+        {!bossRushSummary && !isVictory && sessionShards > 0 && (
           <div className="w-full rounded-lg border border-red-500/25 bg-red-950/25 px-3 py-2 text-xs text-red-200/85 flex items-center justify-center gap-1.5 tabular-nums">
             <Swords className="w-3.5 h-3.5 shrink-0 text-red-400" aria-hidden="true" />
             <span>

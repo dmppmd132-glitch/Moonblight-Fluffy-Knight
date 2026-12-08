@@ -1,13 +1,22 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ArrowLeft,
   Compass,
+  Flame,
   Lock,
   Skull,
   Sparkles,
+  Swords,
+  Timer,
+  Trophy,
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import {
+  BOSS_RUSH_BASE_WAVES,
+  BOSS_RUSH_ROSTER,
+  formatBossRushTime,
+} from '../game/bossRush';
 import { MAP_LIST, type MapId } from '../game/maps';
 import type { SpiritCosmeticId, SpiritSkillId } from '../game/forgeAndSpirits';
 import type { SaveData } from '../game/saveData';
@@ -33,6 +42,8 @@ export interface CampfireMenuProps {
   isMuted: boolean;
   /** 點擊「傳送出征」進入指定戰鬥關卡 */
   onStartGame: (mapId?: MapId) => void;
+  /** 點擊進入《月蝕無盡試煉》Boss 連戰模式 */
+  onStartBossRush?: () => void;
   /** 切換主選單 ('menu')、衣櫃特寫 ('wardrobe')、鍛造台 ('forge') 與地圖選擇 ('map_select') */
   onChangeMode: (mode: CampfireMenuMode) => void;
   /** 點擊解鎖或穿戴指定造型 */
@@ -67,6 +78,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
   selectedMapId = 'moonlight_ruins',
   isMuted,
   onStartGame,
+  onStartBossRush,
   onChangeMode,
   onUnlockOrEquipSkin,
   onUnlockOrEquipCloak,
@@ -78,6 +90,8 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
   onEquipSpiritSkill,
   onToggleMute,
 }) => {
+  const [mapTab, setMapTab] = useState<'stages' | 'boss_rush'>('stages');
+
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] sm:pt-[max(1rem,env(safe-area-inset-top))] sm:pr-[max(1.25rem,env(safe-area-inset-right))] sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:pl-[max(1.25rem,env(safe-area-inset-left))] select-none">
       {/* 頂部資訊列：左上標題 + 右上碎片與音效開關 */}
@@ -222,7 +236,9 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                   </h2>
                 </div>
                 <p className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
-                  已開啟 {saveData.unlockedMaps.length} / {MAP_LIST.length}
+                  {mapTab === 'stages'
+                    ? `已開啟 ${saveData.unlockedMaps.length} / ${MAP_LIST.length}`
+                    : '三波連續首領試煉 · 無盡輪迴'}
                 </p>
               </div>
               <button
@@ -236,8 +252,149 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
               </button>
             </div>
 
+            {/* 分頁切換：迷霧領域 vs 月蝕試煉（Boss 連戰） */}
+            <div
+              role="tablist"
+              aria-label="出征模式分頁"
+              className="shrink-0 px-4 sm:px-5 pt-2.5 pb-2 border-b border-slate-400/15 bg-slate-950/75 grid grid-cols-2 gap-2"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mapTab === 'stages'}
+                onClick={() => setMapTab('stages')}
+                className={`min-h-[36px] px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-all duration-150 flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation ${
+                  mapTab === 'stages'
+                    ? 'border-sky-400/65 bg-sky-500/20 text-sky-100 shadow-[0_0_14px_rgba(56,189,248,0.18)]'
+                    : 'border-slate-700/80 bg-slate-900/65 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Compass className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>迷霧領域</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mapTab === 'boss_rush'}
+                onClick={() => setMapTab('boss_rush')}
+                className={`min-h-[36px] px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-all duration-150 flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation ${
+                  mapTab === 'boss_rush'
+                    ? 'border-amber-300/75 bg-amber-500/22 text-amber-100 shadow-[0_0_14px_rgba(251,191,36,0.2)]'
+                    : 'border-slate-700/80 bg-slate-900/65 text-slate-300/80 hover:border-amber-400/40 hover:text-amber-100'
+                }`}
+              >
+                <Swords className="w-3.5 h-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+                <span>⚔️ 月蝕試煉</span>
+              </button>
+            </div>
+
             {/* 中間獨立垂直捲動內容區 */}
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-4 sm:p-5 flex flex-col gap-3">
+              {mapTab === 'boss_rush' ? (
+                <article className="rounded-xl border border-amber-300/50 bg-gradient-to-b from-slate-900/85 via-slate-950/90 to-amber-950/25 p-4 flex flex-col gap-3 shadow-[0_0_24px_rgba(251,191,36,0.12)]">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div>
+                      <span className="text-[10px] font-bold tracking-[0.2em] uppercase text-amber-300/85">
+                        BOSS RUSH · ECLIPSE TRIAL
+                      </span>
+                      <h3 className="mt-0.5 text-base font-bold text-amber-100">
+                        ⚔️ 月蝕無盡試煉（Boss 連戰）
+                      </h3>
+                    </div>
+                    <span className="shrink-0 px-2 py-0.5 rounded border border-amber-300/45 bg-amber-500/18 text-[10px] font-bold text-amber-200 tabular-nums">
+                      獎勵 1.65x+ · 結算 +25%
+                    </span>
+                  </div>
+
+                  <p className="text-xs leading-relaxed text-slate-300/90">
+                    直接於神殿競技場連續迎戰三大首領。每擊敗一位首領立即觸發「星靈祝福整補」（回復 40% 最大生命＋縮減 50% 無雙冷卻）；通關 3 波後可選擇見好就收領獎，或深入首領強化與獎勵同步倍增的無盡輪迴！
+                  </p>
+
+                  {/* 連戰首領波次預覽 */}
+                  <div className="rounded-lg border border-slate-500/25 bg-slate-900/75 p-2.5 flex flex-col gap-1.5">
+                    <div className="text-[10px] font-semibold tracking-wider text-slate-400">
+                      單輪連戰順序
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      {BOSS_RUSH_BASE_WAVES.map((bossType, idx) => {
+                        const info = BOSS_RUSH_ROSTER[bossType];
+                        return (
+                          <div
+                            key={bossType}
+                            className="flex items-center justify-between text-[11px] text-slate-200 tabular-nums"
+                          >
+                            <span className="truncate">
+                              <strong className="text-amber-300 mr-1.5">W{idx + 1}</strong>
+                              {info.title}
+                            </span>
+                            <span className="shrink-0 text-sky-300 font-semibold">
+                              +{info.baseShardReward} 💎
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 本機最高紀錄 */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-lg border border-slate-500/25 bg-slate-900/70 px-3 py-2 flex flex-col gap-0.5">
+                      <span className="flex items-center gap-1 text-[10px] text-slate-400">
+                        <Trophy className="w-3 h-3 text-amber-300" aria-hidden="true" />
+                        <span>最高連勝波次</span>
+                      </span>
+                      <span className="text-sm font-bold text-amber-200 tabular-nums">
+                        {saveData.bossRushBestWave > 0
+                          ? `第 ${saveData.bossRushBestWave} 波`
+                          : '尚未通關'}
+                      </span>
+                    </div>
+
+                    <div className="rounded-lg border border-slate-500/25 bg-slate-900/70 px-3 py-2 flex flex-col gap-0.5">
+                      <span className="flex items-center gap-1 text-[10px] text-slate-400">
+                        <Timer className="w-3 h-3 text-sky-300" aria-hidden="true" />
+                        <span>三連戰最快</span>
+                      </span>
+                      <span className="text-sm font-bold text-sky-200 tabular-nums">
+                        {formatBossRushTime(saveData.bossRushBestTimeSec)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onStartBossRush?.()}
+                    className="w-full min-h-[46px] px-4 py-2.5 rounded-xl border border-amber-300/75 bg-amber-500/25 text-amber-50 hover:bg-amber-500/38 hover:border-amber-200 active:scale-[0.98] transition-all duration-150 text-sm font-bold tracking-wider flex items-center justify-center gap-2 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                  >
+                    <Flame className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
+                    <span>進入月蝕試煉</span>
+                  </button>
+                </article>
+              ) : (
+                <>
+                  {/* 迷霧分頁頂部精簡捷徑卡：提示可直接切入月蝕試煉 */}
+                  <button
+                    type="button"
+                    onClick={() => setMapTab('boss_rush')}
+                    className="w-full rounded-xl border border-amber-300/45 bg-gradient-to-r from-amber-950/40 via-slate-900/80 to-slate-900/75 p-3 text-left hover:border-amber-300/80 active:scale-[0.99] transition-all duration-150 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
+                        <Swords className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                        <span>⚔️ 月蝕試煉（Boss 連戰）</span>
+                      </span>
+                      <span className="text-[10px] font-semibold text-amber-300/90 tabular-nums">
+                        {saveData.bossRushBestWave > 0
+                          ? `紀錄 W${saveData.bossRushBestWave}`
+                          : '挑戰輪迴 →'}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-300/80 tabular-nums">
+                      三連戰直接開打 · 最快{' '}
+                      {formatBossRushTime(saveData.bossRushBestTimeSec)} · 結算碎片 +25%
+                    </p>
+                  </button>
+
               {MAP_LIST.map((map) => {
                 const isUnlocked = saveData.unlockedMaps.includes(map.id);
                 const canAfford = saveData.shards >= map.unlockCost;
@@ -329,6 +486,8 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
                   </article>
                 );
               })}
+                </>
+              )}
               </div>
           </aside>
         )}

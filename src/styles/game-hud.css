@@ -42,6 +42,7 @@ body.phase-campfire .hud-top-left,
 body.phase-campfire .hud-top-right,
 body.phase-campfire #enemy-hud-layer,
 body.phase-campfire #stage-status-hud,
+body.phase-campfire #boss-rush-hud,
 body.phase-campfire #boss-hud,
 body.phase-campfire #boss-alert-banner,
 body.phase-campfire #camera-orbit-zone,
@@ -369,6 +370,46 @@ canvas {
   display: block;
 }
 
+/* Top-Center Minimal Boss Rush HUD (Hidden in Normal Main Stages) */
+#boss-rush-hud {
+  position: fixed;
+  top: max(6px, var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 23;
+  pointer-events: none;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 6px;
+  background: rgba(9, 13, 23, 0.72);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+}
+
+body.phase-combat.mode-boss-rush #boss-rush-hud {
+  display: inline-flex;
+}
+
+.boss-rush-wave {
+  color: #fde68a;
+}
+
+.boss-rush-sep {
+  color: rgba(148, 163, 184, 0.65);
+}
+
+.boss-rush-timer {
+  color: #7dd3fc;
+}
+
 /* Top-Center Slim Boss HP + Poise Bar */
 #boss-hud {
   position: fixed;
@@ -381,6 +422,10 @@ canvas {
   display: none;
   flex-direction: column;
   gap: 2px;
+}
+
+body.phase-combat.mode-boss-rush #boss-hud {
+  top: max(28px, calc(var(--safe-top) + 22px));
 }
 
 #boss-hud.visible {
@@ -478,6 +523,10 @@ canvas {
   white-space: nowrap;
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
   transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+body.phase-combat.mode-boss-rush #boss-alert-banner {
+  top: max(62px, calc(var(--safe-top) + 56px));
 }
 
 #boss-alert-banner.visible {

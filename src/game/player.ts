@@ -138,6 +138,8 @@ export interface PlayerController {
   isGrounded: () => boolean;
   /** 墜落星海裂隙時將角色安全拉回最近的安全石台座標並附加短暫無敵保護 */
   rescueToPosition: (x: number, y: number, z: number) => void;
+  /** 精確重置角色座標與面朝角度（供《月蝕無盡試煉》直接於競技場開戰使用） */
+  setPosition: (x: number, y: number, z: number, facingYaw?: number) => void;
   /** 通知隨行星靈玩家剛命中敵人或 Boss，觸發星靈輪流突進協戰 */
   notifyCombatHit: (targetPos?: THREE.Vector3 | null) => void;
   /** 直接恢復指定生命值（不消耗藥水，用於據點壓制獎勵） */
@@ -7095,6 +7097,21 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       root.position.set(x, y, z);
       spawnSkillBurst(x, y + 0.9, z, 0x38bdf8, 16, 5.4, 0.36);
       spawnImpactRing(x, z, 0x7dd3fc, 0.4, 2.6, 0.3, y + 0.08);
+    },
+    setPosition: (x: number, y: number, z: number, facingYaw = Math.PI) => {
+      state.x = x;
+      state.y = y;
+      state.z = z;
+      state.vy = 0;
+      state.lungeVx = 0;
+      state.lungeVz = 0;
+      state.grounded = true;
+      state.gliding = false;
+      state.dodging = false;
+      state.hasSoftLockTarget = false;
+      state.facingYaw = facingYaw;
+      root.position.set(x, y, z);
+      root.rotation.y = facingYaw;
     },
     notifyCombatHit: (targetPos?: THREE.Vector3 | null) => {
       spirits.notifyAttackHit(targetPos);

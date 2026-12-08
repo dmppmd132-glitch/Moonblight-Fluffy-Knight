@@ -32,6 +32,12 @@ export interface BossOptions {
   resolveWorldCollision?: (position: THREE.Vector3, radius: number) => void;
   /** 是否於建立後立即啟用（預熱時可先設為 true 編譯再 setActive(false)） */
   initiallyActive?: boolean;
+  /** 最大生命值倍率（供《月蝕無盡試煉》各波與輪迴遞增使用，預設 1.0） */
+  hpMultiplier?: number;
+  /** 攻擊傷害倍率（供《月蝕無盡試煉》各波與輪迴遞增使用，預設 1.0） */
+  damageMultiplier?: number;
+  /** 自訂首領顯示名稱（例如加上輪迴波次標記） */
+  titleOverride?: string;
 }
 
 export interface BossUpdateResult {
@@ -646,19 +652,31 @@ export function createBoss(
       ? bossTypeOrOptions
       : bossTypeOrOptions.bossType ?? 'warden';
 
+  const hpMultiplier =
+    typeof options.hpMultiplier === 'number' &&
+    Number.isFinite(options.hpMultiplier) &&
+    options.hpMultiplier > 0
+      ? options.hpMultiplier
+      : 1;
+  const damageMultiplier =
+    typeof options.damageMultiplier === 'number' &&
+    Number.isFinite(options.damageMultiplier) &&
+    options.damageMultiplier > 0
+      ? options.damageMultiplier
+      : 1;
+
   const isDirewolf = bossType === 'direwolf';
   const isExecutioner = bossType === 'executioner';
   const isSaintess = !isDirewolf && !isExecutioner;
-  const BOSS_NAME = isDirewolf
-    ? DIREWOLF_NAME
-    : isExecutioner
-      ? EXECUTIONER_NAME
-      : SAINTESS_NAME;
-  const BOSS_MAX_HP = isDirewolf
+  const BOSS_NAME =
+    options.titleOverride ??
+    (isDirewolf ? DIREWOLF_NAME : isExecutioner ? EXECUTIONER_NAME : SAINTESS_NAME);
+  const baseMaxHp = isDirewolf
     ? DIREWOLF_MAX_HP
     : isExecutioner
       ? EXECUTIONER_MAX_HP
       : SAINTESS_MAX_HP;
+  const BOSS_MAX_HP = Math.max(1, Math.round(baseMaxHp * hpMultiplier));
   const BOSS_MAX_POISE = isDirewolf ? 120 : isExecutioner ? 165 : 190;
   const BOSS_SHARD_DROP_COUNT = isDirewolf
     ? DIREWOLF_SHARD_DROP_COUNT
@@ -5210,6 +5228,11 @@ export function createBoss(
 
     const collectedShards = updateVfxAndLoot(dt, playerPos, shardMagnetRadius);
 
+    const scaledPlayerDamage =
+      combatRes.playerDamaged > 0
+        ? Math.max(1, Math.round(combatRes.playerDamaged * damageMultiplier))
+        : 0;
+
     return {
       didHitBoss: hitRes.didHit,
       didHeavyHit: hitRes.didHeavyHit,
@@ -5218,7 +5241,7 @@ export function createBoss(
       didUltFinaleHit: hitRes.didUltFinaleHit,
       bossPoiseBroken: hitRes.poiseBroken || crystalRes.poiseBrokenFromShield,
       bossKilled: hitRes.killed,
-      playerDamaged: combatRes.playerDamaged,
+      playerDamaged: scaledPlayerDamage,
       attackerPos: combatRes.attackerPos,
       knockbackSpeed: pendingKnockbackSpeed,
       cameraShake: pendingCameraShake,
@@ -5316,7 +5339,29 @@ export function createBoss(
   }
 
   function dispose(): void {
+    bossActive = false;
+    hideAllTelegraphs();
+    clearSaintessOrbs();
     clearExecutionTelegraph();
+
+    for (let i = 0; i < phaseCrystals.length; i++) {
+      phaseCrystals[i].alive = false;
+      phaseCrystals[i].group.visible = false;
+      phaseCrystals[i].hitAttackIds.clear();
+      phaseCrystals[i].promptedIds.clear();
+    }
+    for (let i = 0; i < sparks.length; i++) {
+      sparks[i].active = false;
+      sparks[i].mesh.visible = false;
+    }
+    for (let i = 0; i < shockwaves.length; i++) {
+      shockwaves[i].active = false;
+      shockwaves[i].mesh.visible = false;
+    }
+    for (let i = 0; i < crystalEruptions.length; i++) {
+      crystalEruptions[i].active = false;
+      crystalEruptions[i].mesh.visible = false;
+    }
 
     for (let i = 0; i < sceneObjects.length; i++) {
       scene.remove(sceneObjects[i]);
@@ -5332,6 +5377,7 @@ export function createBoss(
       scene.remove(droppedShards[i].mesh);
     }
     droppedShards.length = 0;
+    hitAttackIds.clear();
 
     for (let i = 0; i < disposableGeometries.length; i++) {
       disposableGeometries[i].dispose();
