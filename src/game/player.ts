@@ -213,8 +213,63 @@ function easeOutExpo(t: number): number {
   return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t);
 }
 
+function easeOutQuad(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return 1 - (1 - c) * (1 - c);
+}
+
+function easeOutQuart(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return 1 - Math.pow(1 - c, 4);
+}
+
 function easeInOutQuad(t: number): number {
   return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+}
+
+/**
+ * 非線性爆發揮砍曲線（Anticipation -> Snap Slash -> Follow-through）：
+ * - 0.00 ~ 0.25：蓄力起手（25%）
+ * - 0.25 ~ 0.45：極速掃過大弧度揮斬（20%）
+ * - 0.45 ~ 1.00：慣性延伸收勢與回正（55%）
+ */
+function evalSlashCurve(t: number): {
+  phase: 'windup' | 'snap' | 'follow';
+  windupE: number;
+  snapE: number;
+  followHoldOvershoot: number;
+  returnE: number;
+} {
+  if (t < 0.25) {
+    return {
+      phase: 'windup',
+      windupE: easeOutQuad(t / 0.25),
+      snapE: 0,
+      followHoldOvershoot: 0,
+      returnE: 0,
+    };
+  }
+  if (t < 0.45) {
+    return {
+      phase: 'snap',
+      windupE: 1,
+      snapE: easeOutQuart((t - 0.25) / 0.2),
+      followHoldOvershoot: 0,
+      returnE: 0,
+    };
+  }
+  const followT = Math.min(1, (t - 0.45) / 0.55);
+  const holdPhase = 0.28;
+  const followHoldOvershoot =
+    followT < holdPhase ? Math.sin((followT / holdPhase) * Math.PI) * 0.065 : 0;
+  const returnE = followT < holdPhase ? 0 : easeInOutQuad((followT - holdPhase) / (1 - holdPhase));
+  return {
+    phase: 'follow',
+    windupE: 1,
+    snapE: 1,
+    followHoldOvershoot,
+    returnE,
+  };
 }
 
 function lerpAngle(a: number, b: number, t: number): number {
@@ -378,7 +433,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     lightStep: 0,
     heavyKind: 'gs_c1' as HeavyKind,
     heavyChainStep: 1,
-    queuedInput: null as 'light' | 'heavy' | null,
+    queuedAction: null as 'light' | 'heavy' | null,
     heavyHeld: false,
     comboResetTimer: 0,
     comboLabel: '',
@@ -388,6 +443,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     attackDuration: 0.44,
     attackId: 0,
     inHitWindow: false,
+    snapFreezeTimer: 0,
+    pendingLungeSpeed: 0,
+    pendingLungePassThrough: false,
     currentDamage: 34,
     currentReach: 2.6,
     currentRadius: 0.55,
@@ -679,10 +737,14 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.currentPoiseDamage = Math.round(state.currentPoiseDamage * 1.35);
       state.currentShieldBreakMult = Math.max(state.currentShieldBreakMult, 1.35);
       if (bonuses.perfectDodgeDashBoost > 0) {
-        const fwdX = Math.sin(state.facingYaw);
-        const fwdZ = Math.cos(state.facingYaw);
-        state.lungeVx += fwdX * 5.2 * bonuses.perfectDodgeDashBoost;
-        state.lungeVz += fwdZ * 5.2 * bonuses.perfectDodgeDashBoost;
+        if (currentWeapon === 'starlight_bow' || currentWeapon === 'moon_staff') {
+          const fwdX = Math.sin(state.facingYaw);
+          const fwdZ = Math.cos(state.facingYaw);
+          state.lungeVx += fwdX * 5.2 * bonuses.perfectDodgeDashBoost;
+          state.lungeVz += fwdZ * 5.2 * bonuses.perfectDodgeDashBoost;
+        } else {
+          state.pendingLungeSpeed += 5.2 * bonuses.perfectDodgeDashBoost;
+        }
       }
       if (!state.comboLabel.includes('極意')) {
         setActiveComboLabel(`${state.comboLabel} ⚡緋雷極意`);
@@ -977,6 +1039,132 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     return fallbackYaw;
   }
 
+  function refreshSoftLockFromFacing(): void {
+    if (state.hasLockedTarget) {
+      state.hasSoftLockTarget = false;
+      return;
+    }
+    const opts = getAttackSoftLockOptions(false);
+    const prevInputLenSq = state.lastInputLenSq;
+    state.lastInputLenSq = 0;
+    const softTarget = findBestSoftLockTarget(opts);
+    state.lastInputLenSq = prevInputLenSq;
+    if (softTarget) {
+      const targetYaw = Math.atan2(softTarget.x - state.x, softTarget.z - state.z);
+      const diff = wrapAngleDiff(state.facingYaw, targetYaw);
+      if (Math.abs(diff) <= opts.maxTurnRad) {
+        state.hasSoftLockTarget = true;
+        state.softLockTarget.copy(softTarget);
+        return;
+      }
+    }
+    state.hasSoftLockTarget = false;
+  }
+
+  function getWeaponStandoffDistance(): number {
+    if (currentWeapon === 'blood_scythe') return 1.65;
+    if (currentWeapon === 'katana') return 1.25;
+    if (currentWeapon === 'twinblades') return 1.08;
+    return 1.38;
+  }
+
+  function triggerSlashReleaseLunge(
+    baseSpeed = state.pendingLungeSpeed,
+    isPassThrough = state.pendingLungePassThrough
+  ): void {
+    if (currentWeapon === 'starlight_bow') return;
+
+    if (!state.hasLockedTarget) {
+      refreshSoftLockFromFacing();
+    }
+
+    let finalSpeed = baseSpeed;
+    const tgt = state.hasLockedTarget
+      ? state.lockedTarget
+      : state.hasSoftLockTarget
+        ? state.softLockTarget
+        : null;
+
+    if (tgt && currentWeapon !== 'moon_staff') {
+      const dx = tgt.x - state.x;
+      const dz = tgt.z - state.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.05) {
+        const targetYaw = Math.atan2(dx, dz);
+        const diff = wrapAngleDiff(state.facingYaw, targetYaw);
+        const maxPullTurn = state.hasLockedTarget ? Math.PI : Math.PI * 0.42;
+        if (Math.abs(diff) <= maxPullTurn) {
+          state.facingYaw += diff * (state.hasLockedTarget ? 1.0 : 0.86);
+        }
+        const standoff = getWeaponStandoffDistance();
+        if (isPassThrough) {
+          finalSpeed = Math.max(baseSpeed, Math.min(20.0, dist * 4.4));
+        } else if (dist <= standoff) {
+          finalSpeed = 0;
+        } else {
+          const gap = dist - standoff;
+          const pullCap = Math.max(baseSpeed * 1.45, 13.5);
+          finalSpeed = Math.min(pullCap, Math.max(baseSpeed, gap * 5.2));
+        }
+      }
+    }
+
+    if (finalSpeed > 0.05) {
+      state.lungeVx = Math.sin(state.facingYaw) * finalSpeed;
+      state.lungeVz = Math.cos(state.facingYaw) * finalSpeed;
+    } else {
+      state.lungeVx = 0;
+      state.lungeVz = 0;
+    }
+  }
+
+  function triggerSnapSlashEffects(
+    colorHex: number,
+    isFinisher = false,
+    dualArc = false,
+    snapFreezeSec = isFinisher ? 0.022 : 0.013
+  ): void {
+    state.slashActive = true;
+    state.slashFadeTimer = 0;
+    state.slashFadeDuration = isFinisher ? 0.24 : 0.19;
+    slashVfx.visible = true;
+    if (dualArc) {
+      slashVfx2.visible = true;
+    }
+    slashMat.opacity = 1.0;
+    slashCoreMat.opacity = 1.0;
+    state.snapFreezeTimer = Math.max(state.snapFreezeTimer, snapFreezeSec);
+
+    const fwdX = Math.sin(state.facingYaw);
+    const fwdZ = Math.cos(state.facingYaw);
+    const sparkX = state.x + fwdX * (isFinisher ? 1.35 : 1.05);
+    const sparkZ = state.z + fwdZ * (isFinisher ? 1.35 : 1.05);
+    spawnSkillBurst(
+      sparkX,
+      state.y + 0.92,
+      sparkZ,
+      colorHex,
+      isFinisher ? 11 : 6,
+      isFinisher ? 6.2 : 4.6,
+      isFinisher ? 0.26 : 0.18
+    );
+
+    if (isFinisher || currentWeapon === 'katana') {
+      playerEffects.spawnWeaponSlash({
+        kind: 'katana_flash',
+        x: sparkX,
+        y: state.y + 0.94,
+        z: sparkZ,
+        length: isFinisher ? 4.4 : 3.2,
+        yaw: state.facingYaw + (isFinisher ? 0.18 : 0.08),
+        pitch: isFinisher ? 0.12 : 0.05,
+        roll: isFinisher ? 0.34 : 0.22,
+        maxLife: isFinisher ? 0.22 : 0.17,
+        colorHex,
+      });
+    }
+  }
+
   function startLightStep(step: number): void {
     beginLightStepImpl(step);
     applyAwakeningToAction();
@@ -987,11 +1175,16 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     state.gliding = false;
     state.lightStep = step;
     state.lastActionWasHeavy = false;
-    state.queuedInput = null;
+    state.queuedAction = null;
     state.comboResetTimer = 0;
     state.attackTimer = 0;
     state.attackId = allocAttackId();
     state.inHitWindow = false;
+    state.snapFreezeTimer = 0;
+    state.pendingLungeSpeed = 0;
+    state.pendingLungePassThrough = false;
+    state.lungeVx *= 0.25;
+    state.lungeVz *= 0.25;
     state.stepBurstIndex = 0;
     state.stepEventFired = false;
     state.slamImpactDone = false;
@@ -1005,8 +1198,6 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     syncSlashColorForWeapon(currentWeapon);
 
     alignAttackFacing(false);
-    const fwdX = Math.sin(state.facingYaw);
-    const fwdZ = Math.cos(state.facingYaw);
 
     if (currentWeapon === 'greatsword') {
       state.currentRadius = 0.58;
@@ -1017,39 +1208,37 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.currentDamage = 34;
         state.currentReach = 2.65;
         state.currentKnockbackScale = 1.0;
+        state.pendingLungeSpeed = 6.2;
         slashPivot.rotation.set(0, 0, 0);
       } else if (step === 2) {
         setActiveComboLabel('L2 · 反手斜撩');
-        state.attackDuration = 0.38;
+        state.attackDuration = 0.39;
         state.currentDamage = 38;
         state.currentReach = 2.7;
         state.currentKnockbackScale = 1.05;
+        state.pendingLungeSpeed = 7.4;
         slashPivot.rotation.set(0.14, 0, -0.44);
-        state.lungeVx = fwdX * 6.0;
-        state.lungeVz = fwdZ * 6.0;
       } else if (step === 3) {
         setActiveComboLabel('L3 · 旋身重斬');
         state.attackDuration = 0.44;
         state.currentDamage = 45;
         state.currentReach = 2.85;
         state.currentKnockbackScale = 1.15;
+        state.pendingLungeSpeed = 8.8;
         slashPivot.rotation.set(0, 0, 0.14);
-        state.lungeVx = fwdX * 6.8;
-        state.lungeVz = fwdZ * 6.8;
       } else {
         setActiveComboLabel('L4 · 跳躍碎地劈');
         state.attackDuration = 0.52;
         state.currentDamage = 55;
         state.currentReach = 3.0;
         state.currentKnockbackScale = 1.35;
+        state.pendingLungeSpeed = 11.6;
         slashPivot.rotation.set(0, 0, Math.PI * 0.5);
         if (state.grounded) {
           state.grounded = false;
           state.vy = 4.9;
           state.squash = 1.2;
         }
-        state.lungeVx = fwdX * 7.4;
-        state.lungeVz = fwdZ * 7.4;
       }
       soundManager.playSlash(Math.min(3, step));
       return;
@@ -1059,24 +1248,22 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.currentRadius = 0.44;
       if (step === 1) {
         setActiveComboLabel('L1 · 月影右斬');
-        state.attackDuration = 0.25;
+        state.attackDuration = 0.26;
         state.currentDamage = 18;
         state.currentReach = 1.9;
         state.currentIsRadial = false;
         state.currentKnockbackScale = 0.85;
+        state.pendingLungeSpeed = 6.4;
         slashPivot.rotation.set(0.16, 0, 0.48);
-        state.lungeVx = fwdX * 4.8;
-        state.lungeVz = fwdZ * 4.8;
       } else if (step === 2) {
         setActiveComboLabel('L2 · 左刃回撩');
-        state.attackDuration = 0.24;
+        state.attackDuration = 0.25;
         state.currentDamage = 20;
         state.currentReach = 1.95;
         state.currentIsRadial = false;
         state.currentKnockbackScale = 0.85;
+        state.pendingLungeSpeed = 7.4;
         slashPivot.rotation.set(0.14, 0, -0.46);
-        state.lungeVx = fwdX * 5.2;
-        state.lungeVz = fwdZ * 5.2;
       } else if (step === 3) {
         setActiveComboLabel('L3 · 十字雙閃');
         state.attackDuration = 0.28;
@@ -1084,6 +1271,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.currentReach = 2.05;
         state.currentIsRadial = false;
         state.currentKnockbackScale = 0.9;
+        state.pendingLungeSpeed = 8.8;
         slashPivot.rotation.set(0.14, 0, 0.52);
         slashPivot2.rotation.set(0.14, 0, -0.52);
       } else {
@@ -1093,9 +1281,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.currentReach = 2.2;
         state.currentIsRadial = true;
         state.currentKnockbackScale = 1.0;
+        state.pendingLungeSpeed = 11.4;
         slashPivot.rotation.set(0, 0, 0);
-        state.lungeVx = fwdX * 8.6;
-        state.lungeVz = fwdZ * 8.6;
         state.earRollVel += 7.5;
       }
       soundManager.playTwinSlash(step);
@@ -1107,8 +1294,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       setActiveComboLabel(labels[Math.min(3, step - 1)]);
       state.attackDuration = step === 4 ? 0.34 : 0.29;
       state.currentDamage = 0;
-      state.lungeVx = fwdX * 1.4;
-      state.lungeVz = fwdZ * 1.4;
+      const staffFwdX = Math.sin(state.facingYaw);
+      const staffFwdZ = Math.cos(state.facingYaw);
+      state.lungeVx = staffFwdX * 1.4;
+      state.lungeVz = staffFwdZ * 1.4;
       soundManager.playMagicCast();
       return;
     }
@@ -1122,9 +1311,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.currentReach = 3.75;
         state.currentIsRadial = false;
         state.currentKnockbackScale = 1.05;
+        state.pendingLungeSpeed = 8.8;
         slashPivot.rotation.set(0.1, 0, -0.24);
-        state.lungeVx = fwdX * 6.8;
-        state.lungeVz = fwdZ * 6.8;
         soundManager.playSlash(2);
         return;
       }
@@ -1136,17 +1324,17 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.currentReach = 3.65;
         state.currentIsRadial = false;
         state.currentKnockbackScale = 1.1;
+        state.pendingLungeSpeed = 5.8;
         slashPivot.rotation.set(0, 0, 0.08);
       } else if (step === 2) {
         setActiveComboLabel('L2 · 逆血回勾');
-        state.attackDuration = 0.36;
+        state.attackDuration = 0.37;
         state.currentDamage = 38;
         state.currentReach = 3.75;
         state.currentIsRadial = false;
         state.currentKnockbackScale = 1.1;
+        state.pendingLungeSpeed = 7.0;
         slashPivot.rotation.set(0.12, 0, -0.28);
-        state.lungeVx = fwdX * 5.8;
-        state.lungeVz = fwdZ * 5.8;
       } else if (step === 3) {
         setActiveComboLabel('L3 · 猩紅雙弧斬');
         state.attackDuration = 0.4;
@@ -1154,9 +1342,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.currentReach = 3.85;
         state.currentIsRadial = false;
         state.currentKnockbackScale = 1.15;
+        state.pendingLungeSpeed = 8.4;
         slashPivot.rotation.set(-0.08, 0, 0.24);
-        state.lungeVx = fwdX * 6.4;
-        state.lungeVz = fwdZ * 6.4;
       } else {
         setActiveComboLabel('L4 · 死神斷罪');
         state.attackDuration = 0.46;
@@ -1164,9 +1351,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.currentReach = 4.0;
         state.currentIsRadial = true;
         state.currentKnockbackScale = 1.25;
+        state.pendingLungeSpeed = 11.0;
         slashPivot.rotation.set(0, 0, 0);
-        state.lungeVx = fwdX * 7.2;
-        state.lungeVz = fwdZ * 7.2;
         state.earRollVel += 8.0;
       }
       soundManager.playSlash(Math.min(3, step));
@@ -1182,13 +1368,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.currentDamage = crit.damage;
         state.currentPoiseDamage = crit.isCrit ? 64 : 48;
         setActiveComboLabel(crit.isCrit ? 'L1 · 居合踏前斬 ⚡會心破防' : 'L1 · 居合踏前斬');
-        state.attackDuration = 0.27;
+        state.attackDuration = 0.28;
         state.currentReach = 2.85;
         state.currentIsRadial = false;
         state.currentKnockbackScale = 0.95;
+        state.pendingLungeSpeed = 16.8;
         slashPivot.rotation.set(0.1, 0, 0.26);
-        state.lungeVx = fwdX * 16.8;
-        state.lungeVz = fwdZ * 16.8;
         soundManager.playKatanaDraw();
         soundManager.playKatanaSlash(1);
       } else if (step === 2) {
@@ -1197,13 +1382,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.currentDamage = crit.damage;
         state.currentPoiseDamage = crit.isCrit ? 60 : 46;
         setActiveComboLabel(crit.isCrit ? 'L2 · 緋紅逆袈裟 ⚡會心' : 'L2 · 緋紅逆袈裟');
-        state.attackDuration = 0.24;
+        state.attackDuration = 0.26;
         state.currentReach = 2.8;
         state.currentIsRadial = false;
         state.currentKnockbackScale = 0.9;
+        state.pendingLungeSpeed = 9.2;
         slashPivot.rotation.set(0.14, 0, -0.44);
-        state.lungeVx = fwdX * 8.4;
-        state.lungeVz = fwdZ * 8.4;
         soundManager.playKatanaSlash(2);
       } else if (step === 3) {
         const crit = rollKatanaCritDamage(42, 0.52, 1.8);
@@ -1211,14 +1395,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.currentDamage = crit.damage;
         state.currentPoiseDamage = crit.isCrit ? 72 : 54;
         setActiveComboLabel(crit.isCrit ? 'L3 · 燕返連閃 ⚡會心破防' : 'L3 · 燕返連閃');
-        state.attackDuration = 0.26;
+        state.attackDuration = 0.28;
         state.currentReach = 2.95;
         state.currentIsRadial = false;
         state.currentKnockbackScale = 1.05;
+        state.pendingLungeSpeed = 10.6;
         slashPivot.rotation.set(-0.1, 0, 0.48);
         slashPivot2.rotation.set(0.1, 0, -0.48);
-        state.lungeVx = fwdX * 9.4;
-        state.lungeVz = fwdZ * 9.4;
         soundManager.playKatanaSlash(3);
       } else {
         const crit = rollKatanaCritDamage(54, 0.6, 1.9);
@@ -1227,14 +1410,14 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.currentPoiseDamage = crit.isCrit ? 96 : 74;
         state.currentShieldBreakMult = 2.05;
         setActiveComboLabel(crit.isCrit ? 'L4 · 居合迅影穿身斬 ⚡極限會心' : 'L4 · 居合迅影穿身斬');
-        state.attackDuration = 0.33;
+        state.attackDuration = 0.34;
         state.currentReach = 3.25;
         state.currentIsRadial = true;
         state.currentKnockbackScale = 1.2;
         state.invulnTimer = Math.max(state.invulnTimer, 0.28);
+        state.pendingLungeSpeed = 18.4;
+        state.pendingLungePassThrough = true;
         slashPivot.rotation.set(0.06, 0, 0.14);
-        state.lungeVx = fwdX * 18.4;
-        state.lungeVz = fwdZ * 18.4;
         state.earPitchVel -= 5.6;
         soundManager.playKatanaDraw();
         soundManager.playKatanaSlash(4);
@@ -1261,11 +1444,16 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     state.heavyKind = kind;
     state.heavyChainStep = chainStep;
     state.lastActionWasHeavy = true;
-    state.queuedInput = null;
+    state.queuedAction = null;
     state.comboResetTimer = 0;
     state.attackTimer = 0;
     state.attackId = allocAttackId();
     state.inHitWindow = false;
+    state.snapFreezeTimer = 0;
+    state.pendingLungeSpeed = 0;
+    state.pendingLungePassThrough = false;
+    state.lungeVx *= 0.25;
+    state.lungeVz *= 0.25;
     state.stepBurstIndex = 0;
     state.stepEventFired = false;
     state.slamImpactDone = false;
@@ -1293,9 +1481,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.currentRadius = 0.65;
       state.currentIsRadial = false;
       state.currentKnockbackScale = 1.35;
+      state.pendingLungeSpeed = 8.4;
       slashPivot.rotation.set(0.08, 0, 0.2);
-      state.lungeVx = fwdX * 6.5;
-      state.lungeVz = fwdZ * 6.5;
       soundManager.playSlash(3);
       return;
     }
@@ -1309,9 +1496,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.currentRadius = 0.66;
       state.currentIsRadial = chainStep === 2;
       state.currentKnockbackScale = chainStep === 3 ? 1.45 : 1.15;
+      state.pendingLungeSpeed = 7.4 + chainStep * 0.9;
       slashPivot.rotation.set(0, 0, chainStep === 1 ? -0.45 : chainStep === 2 ? 0.1 : Math.PI * 0.5);
-      state.lungeVx = fwdX * 7.0;
-      state.lungeVz = fwdZ * 7.0;
       soundManager.playSlash(chainStep >= 3 ? 3 : 2);
       return;
     }
@@ -1325,9 +1511,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.currentRadius = 0.68;
       state.currentIsRadial = false;
       state.currentKnockbackScale = chainStep === 3 ? 1.5 : 1.15;
+      state.pendingLungeSpeed = chainStep === 1 ? 10.6 : 7.6 + chainStep * 0.9;
       slashPivot.rotation.set(0, 0, chainStep === 2 ? -0.4 : 0.12);
-      state.lungeVx = fwdX * (chainStep === 1 ? 9.5 : 6.4);
-      state.lungeVz = fwdZ * (chainStep === 1 ? 9.5 : 6.4);
       soundManager.playSlash(chainStep === 3 ? 3 : 2);
       if (chainStep === 3) soundManager.playSkillBurst();
       return;
@@ -1342,9 +1527,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.currentRadius = 0.72;
       state.currentIsRadial = chainStep !== 2;
       state.currentKnockbackScale = chainStep === 3 ? 1.6 : 1.2;
+      state.pendingLungeSpeed = 8.2 + chainStep * 1.0;
       slashPivot.rotation.set(0, 0, chainStep === 3 ? Math.PI * 0.5 : 0.15);
-      state.lungeVx = fwdX * 7.2;
-      state.lungeVz = fwdZ * 7.2;
       soundManager.playSlash(3);
       return;
     }
@@ -1363,6 +1547,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.currentRadius = 0.78;
       state.currentIsRadial = chainStep === 1 || chainStep === 4;
       state.currentKnockbackScale = chainStep === 4 ? 1.9 : 1.25;
+      state.pendingLungeSpeed = chainStep === 4 ? 12.6 : 8.4 + chainStep * 0.8;
       if (chainStep === 3 && state.grounded) {
         state.grounded = false;
         state.vy = 6.2;
@@ -1375,8 +1560,6 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         soundManager.playSkillBurst();
       }
       slashPivot.rotation.set(0, 0, chainStep === 4 ? Math.PI * 0.5 : 0.08);
-      state.lungeVx = fwdX * (chainStep === 4 ? 8.2 : 6.8);
-      state.lungeVz = fwdZ * (chainStep === 4 ? 8.2 : 6.8);
       soundManager.playSlash(3);
       return;
     }
@@ -1387,24 +1570,21 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     if (kind === 'tb_c1') {
       setActiveComboLabel('C1 · 雙刃連突 (2連斬)');
       state.attackDuration = 0.36;
-      state.lungeVx = fwdX * 8.5;
-      state.lungeVz = fwdZ * 8.5;
+      state.pendingLungeSpeed = 9.2;
       soundManager.playTwinSlash(1);
       return;
     }
     if (kind === 'tb_c2') {
       setActiveComboLabel('C2 · 翔月三連挑 (3連斬)');
       state.attackDuration = 0.46;
-      state.lungeVx = fwdX * 7.2;
-      state.lungeVz = fwdZ * 7.2;
+      state.pendingLungeSpeed = 8.4;
       soundManager.playTwinSlash(2);
       return;
     }
     if (kind === 'tb_c3') {
       setActiveComboLabel('C3 · 十字氣刃亂斬 (4連斬)');
       state.attackDuration = 0.56;
-      state.lungeVx = fwdX * 6.5;
-      state.lungeVz = fwdZ * 6.5;
+      state.pendingLungeSpeed = 7.8;
       soundManager.playTwinSlash(3);
       return;
     }
@@ -1477,6 +1657,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.currentRadius = 1.05;
       state.currentIsRadial = true;
       state.currentKnockbackScale = -1.65; // 拉近前方怪物
+      state.pendingLungeSpeed = 4.2;
       state.currentOnHit = (hitX, hitZ) => healRabbit(8, hitX, hitZ);
       slashPivot.rotation.set(0, 0, 0.06);
       soundManager.playSlash(2);
@@ -1490,11 +1671,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.currentRadius = 0.9;
       state.currentIsRadial = true;
       state.currentKnockbackScale = 1.25;
+      state.pendingLungeSpeed = 7.4;
       state.currentOnHit = (hitX, hitZ) => healRabbit(10, hitX, hitZ);
       slashPivot.rotation.set(0, 0, 0);
       slashPivot2.rotation.set(0, 0, 0.24);
-      state.lungeVx = fwdX * 5.2;
-      state.lungeVz = fwdZ * 5.2;
       soundManager.playSlash(3);
       soundManager.playSkillBurst();
       return;
@@ -1507,11 +1687,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.currentRadius = 0.92;
       state.currentIsRadial = true;
       state.currentKnockbackScale = 1.3;
+      state.pendingLungeSpeed = kind === 'bs_c3' ? 8.4 : 9.4;
       state.currentOnHit = (hitX, hitZ) => healRabbit(kind === 'bs_c3' ? 11 : 12, hitX, hitZ);
       slashPivot.rotation.set(0, 0, 0);
       slashPivot2.rotation.set(0, 0, -0.22);
-      state.lungeVx = fwdX * 6.4;
-      state.lungeVz = fwdZ * 6.4;
       soundManager.playSlash(3);
       soundManager.playSkillBurst();
       return;
@@ -1525,6 +1704,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.currentRadius = 0.95;
       state.currentIsRadial = true;
       state.currentKnockbackScale = 1.35;
+      state.pendingLungePassThrough = true;
       state.currentOnHit = (hitX, hitZ) => healRabbit(12, hitX, hitZ);
       slashPivot.rotation.set(0.18, 0, 0.55);
       slashPivot2.rotation.set(0.18, 0, -0.55);
@@ -1542,14 +1722,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.currentRadius = 1.05;
       state.currentIsRadial = true;
       state.currentKnockbackScale = 1.7;
+      state.pendingLungeSpeed = 10.2;
       state.currentOnHit = (hitX, hitZ) => healRabbit(15, hitX, hitZ);
       if (state.grounded) {
         state.grounded = false;
         state.vy = 6.9;
         state.squash = 1.24;
       }
-      state.lungeVx = fwdX * 6.5;
-      state.lungeVz = fwdZ * 6.5;
       slashPivot.rotation.set(0, 0, 0);
       slashPivot2.rotation.set(0, 0, 0.25);
       soundManager.playSlash(3);
@@ -1573,6 +1752,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.currentReach = 3.3;
         state.currentIsRadial = false;
         state.currentKnockbackScale = 1.3;
+        state.pendingLungeSpeed = 16.5;
         slashPivot.rotation.set(0.06, 0, 0.16);
         soundManager.playKatanaDraw();
         return;
@@ -1587,6 +1767,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.currentReach = 3.15;
         state.currentIsRadial = false;
         state.currentKnockbackScale = 1.25;
+        state.pendingLungeSpeed = 9.0;
         slashPivot.rotation.set(-0.08, 0, -0.28);
         soundManager.playKatanaDraw();
         return;
@@ -1602,6 +1783,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.currentReach = 3.45;
         state.currentIsRadial = true;
         state.currentKnockbackScale = 1.45;
+        state.pendingLungeSpeed = 10.6;
         slashPivot.rotation.set(0, 0, Math.PI * 0.5);
         soundManager.playKatanaDraw();
         return;
@@ -1617,6 +1799,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.currentReach = 3.25;
         state.currentIsRadial = true;
         state.currentKnockbackScale = 1.15;
+        state.pendingLungeSpeed = 9.2;
         slashPivot.rotation.set(0.14, 0, 0.42);
         slashPivot2.rotation.set(0.14, 0, -0.42);
         soundManager.playKatanaDraw();
@@ -1634,6 +1817,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.currentReach = 3.65;
       state.currentIsRadial = true;
       state.currentKnockbackScale = 1.65;
+      state.pendingLungeSpeed = 18.0;
+      state.pendingLungePassThrough = true;
       slashPivot.rotation.set(0.16, 0, 0.52);
       slashPivot2.rotation.set(-0.16, 0, -0.52);
       soundManager.playKatanaDraw();
@@ -1776,7 +1961,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     soundManager.unlock();
     if (state.hp <= 0 || state.ultKatanaTimer > 0) return false;
     if (state.dodging) {
-      state.queuedInput = 'light';
+      state.queuedAction = 'light';
       return true;
     }
 
@@ -1796,20 +1981,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
 
     const progress = state.attackTimer / Math.max(0.01, state.attackDuration);
-    if (progress >= 0.3) {
-      if (state.actionMode === 'light' && state.lightStep < 4) {
-        state.queuedInput = 'light';
-        return true;
-      }
-      if (currentWeapon === 'starlight_bow' && state.actionMode === 'light') {
-        state.queuedInput = 'light';
-        return true;
-      }
-      // 血月巨鐮：強攻進行 >=30% 時按弱攻，緩衝交替「死神舞步」
-      if (currentWeapon === 'blood_scythe' && state.actionMode === 'heavy') {
-        state.queuedInput = 'light';
-        return true;
-      }
+    // 攻擊動作進行至 50% 後寫入預讀緩衝 queuedAction，於判定窗口結束 (75%) 無縫銜接下一段
+    if (progress >= 0.5) {
+      state.queuedAction = 'light';
+      return true;
     }
     return false;
   }
@@ -1818,7 +1993,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     soundManager.unlock();
     if (state.hp <= 0 || state.ultKatanaTimer > 0) return false;
     if (state.dodging) {
-      state.queuedInput = 'heavy';
+      state.queuedAction = 'heavy';
       return true;
     }
 
@@ -1834,9 +2009,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
 
     const progress = state.attackTimer / Math.max(0.01, state.attackDuration);
-    // 當動作進行超過 30% 時寫入輸入緩衝，於可取消點自動無縫銜接
-    if (progress >= 0.3) {
-      state.queuedInput = 'heavy';
+    // 攻擊動作進行至 50% 後寫入預讀緩衝 queuedAction，於判定窗口結束 (75%) 無縫銜接強攻派生
+    if (progress >= 0.5) {
+      state.queuedAction = 'heavy';
       return true;
     }
     return false;
@@ -1889,14 +2064,23 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     return true;
   }
 
-  function triggerDodge(): boolean {
+  function triggerDodge(bypassAttackLock = false): boolean {
     soundManager.unlock();
-    if (state.hp <= 0) return false;
+    if (state.hp <= 0 || state.ultKatanaTimer > 0) return false;
     if (state.dodging || state.dodgeCooldown > 0) {
       if (!state.dodging && state.dodgeCooldown <= 0.16) {
         state.dodgeBufferTimer = 0.16;
       }
       return false;
+    }
+
+    // 閃避即時取消：僅揮刀發力核心幀（25%～45%）不可中斷，其餘起手與收招階段可立即閃避取消
+    if (!bypassAttackLock && state.actionMode !== 'idle') {
+      const progress = state.attackTimer / Math.max(0.01, state.attackDuration);
+      if (progress >= 0.25 && progress <= 0.45) {
+        state.dodgeBufferTimer = 0.22;
+        return false;
+      }
     }
 
     state.dodgeBufferTimer = 0;
@@ -1907,12 +2091,21 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     state.invulnTimer = Math.max(state.invulnTimer, 0.34);
     state.actionMode = 'idle';
     state.hasSoftLockTarget = false;
-    state.queuedInput = null;
+    state.queuedAction = null;
     state.inHitWindow = false;
+    state.snapFreezeTimer = 0;
+    state.pendingLungeSpeed = 0;
+    state.pendingLungePassThrough = false;
+    state.lungeVx = 0;
+    state.lungeVz = 0;
+    state.waistYaw = 0;
+    state.waistLean = 0;
+    state.beamZoneRef = null;
     state.lightStep = 0;
     state.scytheAltCount = 0;
     state.bodyBackflipAngle = 0;
     state.slashActive = false;
+    bodyPivot.visible = true;
     bodyPivot.rotation.x = 0;
     slashVfx.visible = false;
     slashVfx2.visible = false;
@@ -1934,7 +2127,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   }
 
   function triggerPerfectDodge(threatPos?: THREE.Vector3 | null): boolean {
-    if (!triggerDodge()) return false;
+    if (!triggerDodge(true)) return false;
 
     state.invulnTimer = Math.max(state.invulnTimer, 0.65);
     soundManager.playPerfectDodge();
@@ -2026,8 +2219,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     state.actionMode = 'idle';
     state.hasSoftLockTarget = false;
     state.gliding = false;
-    state.queuedInput = null;
+    state.queuedAction = null;
     state.inHitWindow = false;
+    state.snapFreezeTimer = 0;
+    state.pendingLungeSpeed = 0;
+    state.pendingLungePassThrough = false;
     state.lightStep = 0;
     state.comboResetTimer = 0;
     state.comboLabel = '';
@@ -2225,8 +2421,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.invulnTimer = Math.max(state.invulnTimer, 1.15);
       grantSuperArmor(1.15);
       state.actionMode = 'idle';
-      state.queuedInput = null;
+      state.queuedAction = null;
       state.inHitWindow = false;
+      state.snapFreezeTimer = 0;
       state.slashActive = false;
       state.lungeVx = 0;
       state.lungeVz = 0;
@@ -2811,7 +3008,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       }
     }
 
-    // 移動控制（雙刀常駐 +15% 移速；弓箭弱攻 100% 全速奔跑不減速；鎖定時支援繞圈側移並維持面向目標）
+    // 移動控制（雙刀常駐 +15% 移速；弓箭弱攻 100% 全速奔跑不減速；起手前 20% 允許搖桿微調朝向）
+    const attackProgress =
+      state.actionMode !== 'idle' ? state.attackTimer / Math.max(0.01, state.attackDuration) : 0;
+    const inEarlyAimWindow = state.actionMode !== 'idle' && attackProgress <= 0.2;
+
     if (state.dodging) {
       state.dodgeTimer += dt;
       const dashSpeed = 14.5;
@@ -2820,9 +3021,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       speedRatio = 1.4;
       if (state.dodgeTimer >= state.dodgeDuration) {
         state.dodging = false;
-        if (state.queuedInput) {
-          const queued = state.queuedInput;
-          state.queuedInput = null;
+        if (state.queuedAction) {
+          const queued = state.queuedAction;
+          state.queuedAction = null;
           if (queued === 'heavy') {
             const next = resolveNextHeavyFromState();
             if (next) {
@@ -2839,6 +3040,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     ) {
       if (hasLockDir) {
         state.facingYaw = lerpAngle(state.facingYaw, lockYaw, 1 - Math.exp(-12 * dt));
+      } else if (inEarlyAimWindow && input.lenSq > 0.02) {
+        const targetYaw = Math.atan2(input.x, input.z);
+        state.facingYaw = lerpAngle(state.facingYaw, targetYaw, 1 - Math.exp(-16 * dt));
       } else if (hasSoftDir) {
         state.facingYaw = lerpAngle(state.facingYaw, softYaw, 1 - Math.exp(-10 * dt));
       } else if (input.lenSq > 0.02) {
@@ -2884,11 +3088,17 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.facingYaw = lerpAngle(state.facingYaw, lockYaw, 1 - Math.exp(-lockTurnRate * dt));
       } else {
         const isBowMobileFire = currentWeapon === 'starlight_bow' && state.actionMode === 'light';
-        if (hasSoftDir && state.actionMode !== 'idle' && !isBowMobileFire) {
+        const targetYaw = Math.atan2(nx, nz);
+        if (inEarlyAimWindow && !isBowMobileFire) {
+          // 攻擊起手前 20% 允許左搖桿順暢微調揮砍朝向
+          state.facingYaw = lerpAngle(state.facingYaw, targetYaw, 1 - Math.exp(-18 * dt));
+          if (state.hasSoftLockTarget && !hasSoftDir) {
+            state.hasSoftLockTarget = false;
+          }
+        } else if (hasSoftDir && state.actionMode !== 'idle' && !isBowMobileFire) {
           state.facingYaw = lerpAngle(state.facingYaw, softYaw, 1 - Math.exp(-13 * dt));
         } else {
-          const turnRate = state.actionMode !== 'idle' && !isBowMobileFire ? 5.5 : 16;
-          const targetYaw = Math.atan2(nx, nz);
+          const turnRate = state.actionMode !== 'idle' && !isBowMobileFire ? 4.2 : 16;
           state.facingYaw = lerpAngle(state.facingYaw, targetYaw, 1 - Math.exp(-turnRate * dt));
         }
       }
@@ -2908,7 +3118,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       }
     }
 
-    // 揮砍前衝或後躍動量衰減（鎖定或軟鎖定期間微調前衝方向朝向目標，並避免貼身揮砍穿模滑過頭）
+    // 揮砍前衝或後躍動量衰減（鎖定或軟鎖定期間微調前衝方向朝向目標，並保留安全距離防止穿模滑過頭）
     if (Math.abs(state.lungeVx) > 0.02 || Math.abs(state.lungeVz) > 0.02) {
       const curFwdX = Math.sin(state.facingYaw);
       const curFwdZ = Math.cos(state.facingYaw);
@@ -2921,9 +3131,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.lungeVx = curFwdX * lungeSpd;
         state.lungeVz = curFwdZ * lungeSpd;
       }
-      state.x += state.lungeVx * dt;
-      state.z += state.lungeVz * dt;
       const isPassThrough =
+        state.pendingLungePassThrough ||
         (currentWeapon === 'katana' && state.actionMode === 'light' && state.lightStep === 4) ||
         (state.actionMode === 'heavy' &&
           (state.heavyKind === 'kt_c5' || state.heavyKind === 'bs_alt_cross'));
@@ -2932,8 +3141,15 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         : hasSoftDir
           ? softDistSq
           : Infinity;
-      const lungeDecayRate =
-        isForwardLunge && !isPassThrough && activeTargetDistSq < 0.95 * 0.95 ? 24 : 12;
+      const standoff = getWeaponStandoffDistance();
+      const withinSafeStandoff =
+        isForwardLunge && !isPassThrough && activeTargetDistSq <= standoff * standoff;
+
+      if (!withinSafeStandoff) {
+        state.x += state.lungeVx * dt;
+        state.z += state.lungeVz * dt;
+      }
+      const lungeDecayRate = withinSafeStandoff ? 36 : 11.5;
       const lungeDamp = Math.exp(-lungeDecayRate * dt);
       state.lungeVx *= lungeDamp;
       state.lungeVz *= lungeDamp;
@@ -3109,17 +3325,23 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
     if (state.actionMode === 'light') {
       const prevT = state.attackTimer / state.attackDuration;
-      state.attackTimer += dt * (1 + state.awakeningBonuses.attackSpeedBonus);
+      let actionDt = dt;
+      if (state.snapFreezeTimer > 0) {
+        state.snapFreezeTimer = Math.max(0, state.snapFreezeTimer - dt);
+        actionDt = dt * 0.14;
+      }
+      state.attackTimer += actionDt * (1 + state.awakeningBonuses.attackSpeedBonus);
       const t = Math.min(1, state.attackTimer / state.attackDuration);
       const step = state.lightStep;
+      const curve = evalSlashCurve(t);
       let slashProgress = 0;
 
       if (isTwin) {
         useLeftGrip = false;
         leftHandBlendRate = 34;
         if (step === 1) {
-          if (t < 0.14) {
-            const e = easeInOutQuad(t / 0.14);
+          if (curve.phase === 'windup') {
+            const e = curve.windupE;
             wpX = THREE.MathUtils.lerp(idleWpX, -0.35, e);
             wpY = THREE.MathUtils.lerp(idleWpY, -0.5, e);
             wpZ = THREE.MathUtils.lerp(idleWpZ, 1.05, e);
@@ -3127,12 +3349,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             targetPivotPosY = THREE.MathUtils.lerp(idleTwinRPosY, 0.84, e);
             targetPivotPosZ = THREE.MathUtils.lerp(idleTwinRPosZ, 0.18, e);
             targetWaistYaw = THREE.MathUtils.lerp(0, -0.36, e);
-          } else if (t < 0.54) {
-            const e = easeOutExpo((t - 0.14) / 0.4);
-            if (prevT < 0.14) {
-              state.slashActive = true;
-              state.slashFadeTimer = 0;
-              slashVfx.visible = true;
+          } else if (curve.phase === 'snap') {
+            const e = curve.snapE;
+            if (prevT < 0.25) {
+              triggerSlashReleaseLunge();
+              triggerSnapSlashEffects(0x2dd4bf, false, false);
               state.earPitchVel -= 3.8;
             }
             wpX = THREE.MathUtils.lerp(-0.35, 1.15, e);
@@ -3146,62 +3367,90 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             state.inHitWindow = true;
             slashProgress = e;
           } else {
-            const e = easeInOutQuad((t - 0.54) / 0.46);
-            wpX = THREE.MathUtils.lerp(1.15, idleWpX, e);
-            wpY = THREE.MathUtils.lerp(1.95, idleWpY, e);
-            wpZ = THREE.MathUtils.lerp(0.68, idleWpZ, e);
+            const over = curve.followHoldOvershoot;
+            const e = curve.returnE;
+            wpX = THREE.MathUtils.lerp(1.15 + over * 0.6, idleWpX, e);
+            wpY = THREE.MathUtils.lerp(1.95 + over * 1.1, idleWpY, e);
+            wpZ = THREE.MathUtils.lerp(0.68 - over * 0.25, idleWpZ, e);
             targetPivotPosX = THREE.MathUtils.lerp(0.15, idleTwinRPosX, e);
             targetPivotPosY = THREE.MathUtils.lerp(0.56, idleTwinRPosY, e);
             targetPivotPosZ = THREE.MathUtils.lerp(0.48, idleTwinRPosZ, e);
-            targetWaistYaw = THREE.MathUtils.lerp(0.48, 0, e);
+            targetWaistYaw = THREE.MathUtils.lerp(0.48 + over * 0.45, 0, e);
+            targetWaistLean = THREE.MathUtils.lerp(0.24, 0, e);
+            state.inHitWindow = t < 0.58;
+            slashProgress = Math.min(1.06, 1 + over);
           }
         } else if (step === 2) {
-          if (t < 0.48) {
-            const e = easeOutExpo(t / 0.48);
-            if (prevT < 0.05) {
-              state.slashActive = true;
-              state.slashFadeTimer = 0;
-              slashVfx.visible = true;
+          if (curve.phase === 'windup') {
+            const e = curve.windupE;
+            freeLeftTargetX = THREE.MathUtils.lerp(0.42, 0.48, e);
+            freeLeftTargetY = THREE.MathUtils.lerp(0.64, 0.84, e);
+            freeLeftTargetZ = THREE.MathUtils.lerp(0.28, 0.24, e);
+            targetLeftRotX = THREE.MathUtils.lerp(0.48, -0.24, e);
+            targetLeftRotY = THREE.MathUtils.lerp(0.25, 0.48, e);
+            targetLeftRotZ = THREE.MathUtils.lerp(-0.42, -0.96, e);
+            targetPivotPosX = -0.44;
+            targetPivotPosY = 0.64;
+            targetPivotPosZ = THREE.MathUtils.lerp(0.28, 0.08, e);
+            targetWaistYaw = THREE.MathUtils.lerp(0, 0.45, e);
+          } else if (curve.phase === 'snap') {
+            const e = curve.snapE;
+            if (prevT < 0.25) {
+              triggerSlashReleaseLunge();
+              triggerSnapSlashEffects(0x2dd4bf, false, false);
+              state.earPitchVel -= 3.6;
             }
-            freeLeftTargetX = THREE.MathUtils.lerp(0.46, -0.18, e);
-            freeLeftTargetY = THREE.MathUtils.lerp(0.82, 0.56, e);
-            freeLeftTargetZ = THREE.MathUtils.lerp(0.26, 0.48, e);
-            targetLeftRotX = THREE.MathUtils.lerp(-0.22, 1.25, e);
-            targetLeftRotY = THREE.MathUtils.lerp(0.45, -1.85, e);
-            targetLeftRotZ = THREE.MathUtils.lerp(-0.92, -0.52, e);
+            freeLeftTargetX = THREE.MathUtils.lerp(0.48, -0.18, e);
+            freeLeftTargetY = THREE.MathUtils.lerp(0.84, 0.56, e);
+            freeLeftTargetZ = THREE.MathUtils.lerp(0.24, 0.48, e);
+            targetLeftRotX = THREE.MathUtils.lerp(-0.24, 1.25, e);
+            targetLeftRotY = THREE.MathUtils.lerp(0.48, -1.85, e);
+            targetLeftRotZ = THREE.MathUtils.lerp(-0.96, -0.52, e);
             targetPivotPosX = -0.44;
             targetPivotPosY = 0.64;
             targetPivotPosZ = 0.06;
             targetWaistYaw = THREE.MathUtils.lerp(0.45, -0.52, e);
-            targetWaistLean = 0.22;
+            targetWaistLean = THREE.MathUtils.lerp(0, 0.22, e);
             state.inHitWindow = true;
             slashProgress = e;
           } else {
-            const e = easeInOutQuad((t - 0.48) / 0.52);
-            targetWaistYaw = THREE.MathUtils.lerp(-0.52, 0, e);
+            const over = curve.followHoldOvershoot;
+            const e = curve.returnE;
+            freeLeftTargetX = THREE.MathUtils.lerp(-0.18 - over * 0.25, 0.42, e);
+            freeLeftTargetY = THREE.MathUtils.lerp(0.56, 0.64, e);
+            freeLeftTargetZ = THREE.MathUtils.lerp(0.48, 0.28, e);
+            targetLeftRotX = THREE.MathUtils.lerp(1.25, 0.48, e);
+            targetLeftRotY = THREE.MathUtils.lerp(-1.85 - over * 0.9, 0.25, e);
+            targetLeftRotZ = THREE.MathUtils.lerp(-0.52, -0.42, e);
+            targetPivotPosX = -0.44;
+            targetPivotPosY = 0.64;
+            targetPivotPosZ = THREE.MathUtils.lerp(0.06, 0.28, e);
+            targetWaistYaw = THREE.MathUtils.lerp(-0.52 - over * 0.45, 0, e);
+            targetWaistLean = THREE.MathUtils.lerp(0.22, 0, e);
+            state.inHitWindow = t < 0.58;
+            slashProgress = Math.min(1.06, 1 + over);
           }
         } else if (step === 3) {
-          if (t < 0.16) {
-            const e = easeInOutQuad(t / 0.16);
+          if (curve.phase === 'windup') {
+            const e = curve.windupE;
             targetPivotPosX = THREE.MathUtils.lerp(idleTwinRPosX, -0.56, e);
             targetPivotPosY = THREE.MathUtils.lerp(idleTwinRPosY, 0.84, e);
+            targetPivotPosZ = THREE.MathUtils.lerp(idleTwinRPosZ, 0.2, e);
             freeLeftTargetX = THREE.MathUtils.lerp(0.42, 0.56, e);
             freeLeftTargetY = THREE.MathUtils.lerp(0.64, 0.84, e);
-            wpX = -0.15;
-            wpY = -0.6;
-            wpZ = 1.12;
-            targetLeftRotX = -0.15;
-            targetLeftRotY = 0.6;
-            targetLeftRotZ = -1.12;
-          } else if (t < 0.58) {
-            const e = easeOutExpo((t - 0.16) / 0.42);
-            if (prevT < 0.16) {
-              state.lungeVx = fwdX * 7.0;
-              state.lungeVz = fwdZ * 7.0;
-              state.slashActive = true;
-              state.slashFadeTimer = 0;
-              slashVfx.visible = true;
-              slashVfx2.visible = true;
+            freeLeftTargetZ = THREE.MathUtils.lerp(0.28, 0.2, e);
+            wpX = THREE.MathUtils.lerp(idleWpX, -0.15, e);
+            wpY = THREE.MathUtils.lerp(idleWpY, -0.6, e);
+            wpZ = THREE.MathUtils.lerp(idleWpZ, 1.12, e);
+            targetLeftRotX = THREE.MathUtils.lerp(0.48, -0.15, e);
+            targetLeftRotY = THREE.MathUtils.lerp(0.25, 0.6, e);
+            targetLeftRotZ = THREE.MathUtils.lerp(-0.42, -1.12, e);
+            targetWaistLean = THREE.MathUtils.lerp(0, -0.12, e);
+          } else if (curve.phase === 'snap') {
+            const e = curve.snapE;
+            if (prevT < 0.25) {
+              triggerSlashReleaseLunge();
+              triggerSnapSlashEffects(0x2dd4bf, false, true);
               state.earPitchVel -= 6.0;
             }
             targetPivotPosX = THREE.MathUtils.lerp(-0.56, 0.12, e);
@@ -3216,34 +3465,90 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             targetLeftRotX = THREE.MathUtils.lerp(-0.15, 1.28, e);
             targetLeftRotY = THREE.MathUtils.lerp(0.6, -1.85, e);
             targetLeftRotZ = THREE.MathUtils.lerp(-1.12, -0.52, e);
-            targetWaistLean = 0.28;
+            targetWaistLean = THREE.MathUtils.lerp(-0.12, 0.28, e);
             state.inHitWindow = true;
             slashProgress = e;
+          } else {
+            const over = curve.followHoldOvershoot;
+            const e = curve.returnE;
+            targetPivotPosX = THREE.MathUtils.lerp(0.12, idleTwinRPosX, e);
+            targetPivotPosY = THREE.MathUtils.lerp(0.58, idleTwinRPosY, e);
+            targetPivotPosZ = THREE.MathUtils.lerp(0.5, idleTwinRPosZ, e);
+            wpX = THREE.MathUtils.lerp(1.28 + over * 0.55, idleWpX, e);
+            wpY = THREE.MathUtils.lerp(1.85 + over * 0.9, idleWpY, e);
+            wpZ = THREE.MathUtils.lerp(0.52, idleWpZ, e);
+            freeLeftTargetX = THREE.MathUtils.lerp(-0.12, 0.42, e);
+            freeLeftTargetY = THREE.MathUtils.lerp(0.62, 0.64, e);
+            freeLeftTargetZ = THREE.MathUtils.lerp(0.5, 0.28, e);
+            targetLeftRotX = THREE.MathUtils.lerp(1.28 + over * 0.55, 0.48, e);
+            targetLeftRotY = THREE.MathUtils.lerp(-1.85 - over * 0.9, 0.25, e);
+            targetLeftRotZ = THREE.MathUtils.lerp(-0.52, -0.42, e);
+            targetWaistLean = THREE.MathUtils.lerp(0.28, 0, e);
+            state.inHitWindow = t < 0.58;
+            slashProgress = Math.min(1.06, 1 + over);
           }
         } else {
-          const spinProgress = easeOutExpo(Math.min(1, t / 0.8));
-          forceImmediateWaistSpin = true;
-          targetWaistYaw = spinProgress * Math.PI * 2;
-          targetWaistLean = 0.25;
-          if (prevT < 0.05) {
-            state.slashActive = true;
-            state.slashFadeTimer = 0;
-            slashVfx.visible = true;
+          if (curve.phase === 'windup') {
+            const e = curve.windupE;
+            targetWaistYaw = THREE.MathUtils.lerp(0, -0.55, e);
+            targetWaistLean = THREE.MathUtils.lerp(0, 0.18, e);
+            targetPivotPosX = THREE.MathUtils.lerp(idleTwinRPosX, -0.34, e);
+            targetPivotPosY = THREE.MathUtils.lerp(idleTwinRPosY, 0.72, e);
+            targetPivotPosZ = THREE.MathUtils.lerp(idleTwinRPosZ, 0.34, e);
+            wpX = THREE.MathUtils.lerp(idleWpX, -0.1, e);
+            wpY = THREE.MathUtils.lerp(idleWpY, -0.35, e);
+            wpZ = THREE.MathUtils.lerp(idleWpZ, 1.25, e);
+            freeLeftTargetX = THREE.MathUtils.lerp(0.42, 0.34, e);
+            freeLeftTargetY = THREE.MathUtils.lerp(0.64, 0.72, e);
+            freeLeftTargetZ = THREE.MathUtils.lerp(0.28, 0.34, e);
+            targetLeftRotX = -0.1;
+            targetLeftRotY = 0.35;
+            targetLeftRotZ = -1.25;
+          } else if (curve.phase === 'snap') {
+            const e = curve.snapE;
+            if (prevT < 0.25) {
+              triggerSlashReleaseLunge();
+              triggerSnapSlashEffects(0x2dd4bf, true, true);
+              state.earPitchVel -= 6.8;
+            }
+            forceImmediateWaistSpin = true;
+            targetWaistYaw = -0.55 + e * (Math.PI * 2 + 0.55);
+            targetWaistLean = 0.28;
+            targetPivotPosX = -0.48;
+            targetPivotPosY = 0.68;
+            targetPivotPosZ = 0.14;
+            wpX = 0.22;
+            wpY = -0.15;
+            wpZ = 1.48;
+            freeLeftTargetX = 0.48;
+            freeLeftTargetY = 0.68;
+            freeLeftTargetZ = 0.14;
+            targetLeftRotX = 0.22;
+            targetLeftRotY = 0.15;
+            targetLeftRotZ = -1.48;
+            state.inHitWindow = true;
+            slashProgress = e;
+          } else {
+            const over = curve.followHoldOvershoot;
+            const e = curve.returnE;
+            forceImmediateWaistSpin = true;
+            targetWaistYaw = THREE.MathUtils.lerp(Math.PI * 2 + over * 0.85, Math.PI * 2, e);
+            targetWaistLean = THREE.MathUtils.lerp(0.28, 0, e);
+            targetPivotPosX = THREE.MathUtils.lerp(-0.48, idleTwinRPosX, e);
+            targetPivotPosY = THREE.MathUtils.lerp(0.68, idleTwinRPosY, e);
+            targetPivotPosZ = THREE.MathUtils.lerp(0.14, idleTwinRPosZ, e);
+            wpX = THREE.MathUtils.lerp(0.22, idleWpX, e);
+            wpY = THREE.MathUtils.lerp(-0.15, idleWpY, e);
+            wpZ = THREE.MathUtils.lerp(1.48, idleWpZ, e);
+            freeLeftTargetX = THREE.MathUtils.lerp(0.48, 0.42, e);
+            freeLeftTargetY = THREE.MathUtils.lerp(0.68, 0.64, e);
+            freeLeftTargetZ = THREE.MathUtils.lerp(0.14, 0.28, e);
+            targetLeftRotX = THREE.MathUtils.lerp(0.22, 0.48, e);
+            targetLeftRotY = THREE.MathUtils.lerp(0.15, 0.25, e);
+            targetLeftRotZ = THREE.MathUtils.lerp(-1.48, -0.42, e);
+            state.inHitWindow = t < 0.7;
+            slashProgress = Math.min(1.06, 1 + over);
           }
-          targetPivotPosX = -0.48;
-          targetPivotPosY = 0.68;
-          targetPivotPosZ = 0.14;
-          wpX = 0.22;
-          wpY = -0.15;
-          wpZ = 1.48;
-          freeLeftTargetX = 0.48;
-          freeLeftTargetY = 0.68;
-          freeLeftTargetZ = 0.14;
-          targetLeftRotX = 0.22;
-          targetLeftRotY = 0.15;
-          targetLeftRotZ = -1.48;
-          state.inHitWindow = t < 0.82;
-          slashProgress = spinProgress;
         }
       } else if (isStaff) {
         useLeftGrip = false;
@@ -3352,23 +3657,21 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         }
       } else if (isScythe) {
         if (step % 2 === 1 && step !== 4) {
-          if (t < 0.2) {
-            const e = easeInOutQuad(t / 0.2);
+          if (curve.phase === 'windup') {
+            const e = curve.windupE;
             wpX = THREE.MathUtils.lerp(idleWpX, 0.18, e);
             wpY = THREE.MathUtils.lerp(idleWpY, -0.52, e);
             wpZ = THREE.MathUtils.lerp(idleWpZ, 1.48, e);
             targetPivotPosX = THREE.MathUtils.lerp(weaponPivotBasePos.x, -0.46, e);
             targetPivotPosZ = THREE.MathUtils.lerp(weaponPivotBasePos.z, 0.26, e);
             targetWaistYaw = THREE.MathUtils.lerp(0, -0.52, e);
+            targetWaistLean = THREE.MathUtils.lerp(0, -0.1, e);
             useLeftGrip = true;
-          } else if (t < 0.52) {
-            const e = easeOutExpo((t - 0.2) / 0.32);
-            if (prevT < 0.2) {
-              state.lungeVx = fwdX * 6.8;
-              state.lungeVz = fwdZ * 6.8;
-              state.slashActive = true;
-              state.slashFadeTimer = 0;
-              slashVfx.visible = true;
+          } else if (curve.phase === 'snap') {
+            const e = curve.snapE;
+            if (prevT < 0.25) {
+              triggerSlashReleaseLunge();
+              triggerSnapSlashEffects(0xf43f5e, false, false);
               state.earPitchVel -= 5.2;
             }
             wpX = 0.25;
@@ -3377,183 +3680,247 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             targetPivotPosX = THREE.MathUtils.lerp(-0.46, -0.2, e);
             targetPivotPosZ = THREE.MathUtils.lerp(0.26, 0.48, e);
             targetWaistYaw = THREE.MathUtils.lerp(-0.52, 0.64, e);
-            targetWaistLean = THREE.MathUtils.lerp(0, 0.3, e);
+            targetWaistLean = THREE.MathUtils.lerp(-0.1, 0.3, e);
             useLeftGrip = false;
             state.inHitWindow = true;
             slashProgress = e;
           } else {
-            const k = (t - 0.52) / 0.48;
-            const e = easeInOutQuad(k);
+            const over = curve.followHoldOvershoot;
+            const e = curve.returnE;
             wpX = THREE.MathUtils.lerp(0.25, idleWpX, e);
-            wpY = THREE.MathUtils.lerp(2.85, idleWpY, e);
+            wpY = THREE.MathUtils.lerp(2.85 + over * 1.5, idleWpY, e);
             wpZ = THREE.MathUtils.lerp(1.38, idleWpZ, e);
-            targetWaistYaw = THREE.MathUtils.lerp(0.64, 0, e);
-            useLeftGrip = k > 0.35;
+            targetPivotPosX = THREE.MathUtils.lerp(-0.2, weaponPivotBasePos.x, e);
+            targetPivotPosZ = THREE.MathUtils.lerp(0.48, weaponPivotBasePos.z, e);
+            targetWaistYaw = THREE.MathUtils.lerp(0.64 + over * 0.65, 0, e);
+            targetWaistLean = THREE.MathUtils.lerp(0.3, 0, e);
+            useLeftGrip = e > 0.35;
+            state.inHitWindow = t < 0.58;
+            slashProgress = Math.min(1.06, 1 + over);
           }
         } else if (step === 2) {
-          if (t < 0.4) {
-            const e = easeOutExpo(t / 0.4);
-            if (prevT < 0.04) {
-              state.slashActive = true;
-              state.slashFadeTimer = 0;
-              slashVfx.visible = true;
+          if (curve.phase === 'windup') {
+            const e = curve.windupE;
+            wpX = THREE.MathUtils.lerp(idleWpX, 0.32, e);
+            wpY = THREE.MathUtils.lerp(idleWpY, 2.75, e);
+            wpZ = THREE.MathUtils.lerp(idleWpZ, 1.32, e);
+            targetWaistYaw = THREE.MathUtils.lerp(0, 0.58, e);
+            targetWaistLean = THREE.MathUtils.lerp(0, 0.12, e);
+            useLeftGrip = false;
+          } else if (curve.phase === 'snap') {
+            const e = curve.snapE;
+            if (prevT < 0.25) {
+              triggerSlashReleaseLunge();
+              triggerSnapSlashEffects(0xf43f5e, false, false);
+              state.earPitchVel -= 4.6;
             }
             wpX = THREE.MathUtils.lerp(0.32, -0.18, e);
             wpY = THREE.MathUtils.lerp(2.75, -0.45, e);
             wpZ = THREE.MathUtils.lerp(1.32, 1.24, e);
             targetWaistYaw = THREE.MathUtils.lerp(0.58, -0.58, e);
+            targetWaistLean = THREE.MathUtils.lerp(0.12, 0.28, e);
             useLeftGrip = false;
             state.inHitWindow = true;
             slashProgress = e;
           } else {
-            const k = (t - 0.4) / 0.6;
-            const e = easeInOutQuad(k);
+            const over = curve.followHoldOvershoot;
+            const e = curve.returnE;
             wpX = THREE.MathUtils.lerp(-0.18, idleWpX, e);
-            wpY = THREE.MathUtils.lerp(-0.45, idleWpY, e);
+            wpY = THREE.MathUtils.lerp(-0.45 - over * 1.4, idleWpY, e);
             wpZ = THREE.MathUtils.lerp(1.24, idleWpZ, e);
-            targetWaistYaw = THREE.MathUtils.lerp(-0.58, 0, e);
-            useLeftGrip = k > 0.35;
+            targetWaistYaw = THREE.MathUtils.lerp(-0.58 - over * 0.65, 0, e);
+            targetWaistLean = THREE.MathUtils.lerp(0.28, 0, e);
+            useLeftGrip = e > 0.35;
+            state.inHitWindow = t < 0.58;
+            slashProgress = Math.min(1.06, 1 + over);
           }
         } else {
-          const spinProgress = easeOutExpo(Math.min(1, t / 0.78));
-          forceImmediateWaistSpin = true;
-          headYawCompensationRatio = 0.18;
-          targetWaistYaw = spinProgress * Math.PI * 2;
-          targetWaistLean = 0.25;
-          if (prevT < 0.06) {
-            state.slashActive = true;
-            state.slashFadeTimer = 0;
-            slashVfx.visible = true;
+          if (curve.phase === 'windup') {
+            const e = curve.windupE;
+            wpX = THREE.MathUtils.lerp(idleWpX, 1.12, e);
+            wpY = THREE.MathUtils.lerp(idleWpY, -0.45, e);
+            wpZ = THREE.MathUtils.lerp(idleWpZ, 1.42, e);
+            targetWaistYaw = THREE.MathUtils.lerp(0, -0.62, e);
+            targetWaistLean = THREE.MathUtils.lerp(0, 0.16, e);
+            useLeftGrip = true;
+          } else if (curve.phase === 'snap') {
+            const e = curve.snapE;
+            if (prevT < 0.25) {
+              triggerSlashReleaseLunge();
+              triggerSnapSlashEffects(0xf43f5e, true, false);
+              state.earPitchVel -= 6.8;
+            }
+            forceImmediateWaistSpin = true;
+            headYawCompensationRatio = 0.18;
+            targetWaistYaw = -0.62 + e * (Math.PI * 2 + 0.62);
+            targetWaistLean = 0.28;
+            wpX = 1.42;
+            wpY = -0.35;
+            wpZ = 1.38;
+            useLeftGrip = true;
+            state.inHitWindow = true;
+            slashProgress = e;
+          } else {
+            const over = curve.followHoldOvershoot;
+            const e = curve.returnE;
+            forceImmediateWaistSpin = true;
+            headYawCompensationRatio = 0.18;
+            targetWaistYaw = THREE.MathUtils.lerp(Math.PI * 2 + over * 0.9, Math.PI * 2, e);
+            targetWaistLean = THREE.MathUtils.lerp(0.28, 0, e);
+            wpX = THREE.MathUtils.lerp(1.42, idleWpX, e);
+            wpY = THREE.MathUtils.lerp(-0.35, idleWpY, e);
+            wpZ = THREE.MathUtils.lerp(1.38, idleWpZ, e);
+            useLeftGrip = true;
+            state.inHitWindow = t < 0.7;
+            slashProgress = Math.min(1.06, 1 + over);
           }
-          wpX = 1.42;
-          wpY = -0.35;
-          wpZ = 1.38;
-          useLeftGrip = true;
-          state.inHitWindow = t < 0.75;
-          slashProgress = spinProgress;
         }
-        } else {
-          // 緋紅太刀 vs 黑暗符文大劍 L1 ~ L4
-          if (isKatana) {
-            if (step === 1) {
-              // 居合踏前斬：短納刀蓄力 -> 迅捷平拔突進一閃
-              if (t < 0.14) {
-                const e = easeInOutQuad(t / 0.14);
-                targetPivotPosX = THREE.MathUtils.lerp(weaponPivotBasePos.x, 0.25, e);
-                targetPivotPosY = THREE.MathUtils.lerp(weaponPivotBasePos.y, 0.35, e);
-                targetPivotPosZ = THREE.MathUtils.lerp(weaponPivotBasePos.z, 0.06, e);
-                wpX = THREE.MathUtils.lerp(idleWpX, -0.38, e);
-                wpY = THREE.MathUtils.lerp(idleWpY, -0.64, e);
-                wpZ = THREE.MathUtils.lerp(idleWpZ, 1.4, e);
-                targetWaistYaw = THREE.MathUtils.lerp(0, -0.48, e);
-                targetWaistLean = THREE.MathUtils.lerp(0, 0.26, e);
-                useLeftGrip = false;
-                freeLeftTargetX = 0.28;
-                freeLeftTargetY = 0.32;
-                freeLeftTargetZ = 0.05;
-              } else if (t < 0.56) {
-                const e = easeOutExpo((t - 0.14) / 0.42);
-                if (prevT < 0.14) {
-                  state.slashActive = true;
-                  state.slashFadeTimer = 0;
-                  slashVfx.visible = true;
-                  state.earPitchVel -= 5.2;
-                  spawnSkillBurst(state.x, state.y + 0.85, state.z, 0xe11d48, 10, 6.0, 0.24);
-                  playerEffects.spawnWeaponSlash({
-                    kind: 'katana_flash',
-                    x: state.x + fwdX * 1.15,
-                    y: state.y + 0.9,
-                    z: state.z + fwdZ * 1.15,
-                    length: 3.6,
-                    yaw: state.facingYaw,
-                    pitch: 0.06,
-                    roll: 0.24,
-                    maxLife: 0.22,
-                    colorHex: 0xe11d48,
-                  });
-                }
-                targetPivotPosX = THREE.MathUtils.lerp(0.25, -0.4, e);
-                targetPivotPosY = THREE.MathUtils.lerp(0.35, 0.65, e);
-                targetPivotPosZ = THREE.MathUtils.lerp(0.06, 0.44, e);
-                wpX = THREE.MathUtils.lerp(-0.28, 0.24, e);
-                wpY = THREE.MathUtils.lerp(-0.64, 2.58, e);
-                wpZ = THREE.MathUtils.lerp(1.4, 1.24, e);
-                targetWaistYaw = THREE.MathUtils.lerp(-0.48, 0.58, e);
-                targetWaistLean = 0.3;
-                useLeftGrip = false;
-                state.inHitWindow = true;
-                slashProgress = e;
-              } else {
-                const k = (t - 0.56) / 0.44;
-                const e = easeInOutQuad(k);
-                wpX = THREE.MathUtils.lerp(0.24, idleWpX, e);
-                wpY = THREE.MathUtils.lerp(2.58, idleWpY, e);
-                wpZ = THREE.MathUtils.lerp(1.24, idleWpZ, e);
-                targetWaistYaw = THREE.MathUtils.lerp(0.58, 0, e);
-                useLeftGrip = k > 0.36;
+      } else {
+        // 緋紅太刀 vs 黑暗符文大劍 L1 ~ L4
+        if (isKatana) {
+          if (step === 1) {
+            // 居合踏前斬：0~25% 納刀蓄勢 -> 25~45% 迅捷拔刀突進一閃 -> 45~100% 慣性收勢
+            if (curve.phase === 'windup') {
+              const e = curve.windupE;
+              targetPivotPosX = THREE.MathUtils.lerp(weaponPivotBasePos.x, 0.25, e);
+              targetPivotPosY = THREE.MathUtils.lerp(weaponPivotBasePos.y, 0.35, e);
+              targetPivotPosZ = THREE.MathUtils.lerp(weaponPivotBasePos.z, 0.06, e);
+              wpX = THREE.MathUtils.lerp(idleWpX, -0.38, e);
+              wpY = THREE.MathUtils.lerp(idleWpY, -0.64, e);
+              wpZ = THREE.MathUtils.lerp(idleWpZ, 1.4, e);
+              targetWaistYaw = THREE.MathUtils.lerp(0, -0.5, e);
+              targetWaistLean = THREE.MathUtils.lerp(0, 0.26, e);
+              useLeftGrip = false;
+              freeLeftTargetX = 0.28;
+              freeLeftTargetY = 0.32;
+              freeLeftTargetZ = 0.05;
+            } else if (curve.phase === 'snap') {
+              const e = curve.snapE;
+              if (prevT < 0.25) {
+                triggerSlashReleaseLunge();
+                triggerSnapSlashEffects(0xe11d48, false, false);
+                state.earPitchVel -= 5.2;
               }
-            } else if (step === 2) {
-              if (t < 0.48) {
-                const e = easeOutExpo(t / 0.48);
-                if (prevT < 0.05) {
-                  state.slashActive = true;
-                  state.slashFadeTimer = 0;
-                  slashVfx.visible = true;
-                }
-                wpX = THREE.MathUtils.lerp(0.26, -0.22, e);
-                wpY = THREE.MathUtils.lerp(2.48, -0.42, e);
-                wpZ = THREE.MathUtils.lerp(1.22, 1.18, e);
-                targetWaistYaw = THREE.MathUtils.lerp(0.54, -0.54, e);
-                targetWaistLean = 0.22;
-                useLeftGrip = true;
-                state.inHitWindow = true;
-                slashProgress = e;
-              } else {
-                const e = easeInOutQuad((t - 0.48) / 0.52);
-                wpX = THREE.MathUtils.lerp(-0.22, idleWpX, e);
-                wpY = THREE.MathUtils.lerp(-0.42, idleWpY, e);
-                wpZ = THREE.MathUtils.lerp(1.18, idleWpZ, e);
-                targetWaistYaw = THREE.MathUtils.lerp(-0.54, 0, e);
-                useLeftGrip = true;
-              }
-            } else if (step === 3) {
-              if (t < 0.56) {
-                const e = easeOutExpo(t / 0.56);
-                if (prevT < 0.05) {
-                  state.slashActive = true;
-                  state.slashFadeTimer = 0;
-                  slashVfx.visible = true;
-                  slashVfx2.visible = true;
-                  state.earPitchVel -= 4.8;
-                }
-                wpX = THREE.MathUtils.lerp(-0.22, 0.34, e);
-                wpY = THREE.MathUtils.lerp(-0.4, 2.7, e);
-                wpZ = THREE.MathUtils.lerp(1.28, 1.16, e);
-                targetWaistYaw = THREE.MathUtils.lerp(-0.52, 0.62, e);
-                targetWaistLean = 0.26;
-                useLeftGrip = false;
-                state.inHitWindow = true;
-                slashProgress = e;
-              } else {
-                const k = (t - 0.56) / 0.44;
-                const e = easeInOutQuad(k);
-                wpX = THREE.MathUtils.lerp(0.34, idleWpX, e);
-                wpY = THREE.MathUtils.lerp(2.7, idleWpY, e);
-                wpZ = THREE.MathUtils.lerp(1.16, idleWpZ, e);
-                targetWaistYaw = THREE.MathUtils.lerp(0.62, 0, e);
-                useLeftGrip = k > 0.35;
-              }
+              targetPivotPosX = THREE.MathUtils.lerp(0.25, -0.4, e);
+              targetPivotPosY = THREE.MathUtils.lerp(0.35, 0.65, e);
+              targetPivotPosZ = THREE.MathUtils.lerp(0.06, 0.44, e);
+              wpX = THREE.MathUtils.lerp(-0.28, 0.24, e);
+              wpY = THREE.MathUtils.lerp(-0.64, 2.58, e);
+              wpZ = THREE.MathUtils.lerp(1.4, 1.24, e);
+              targetWaistYaw = THREE.MathUtils.lerp(-0.5, 0.58, e);
+              targetWaistLean = 0.3;
+              useLeftGrip = false;
+              state.inHitWindow = true;
+              slashProgress = e;
             } else {
-              // L4 · 居合迅影穿身斬（無敵踏前穿梭 ＋ 交錯次元閃光）
-              const spinProgress = easeOutExpo(Math.min(1, t / 0.72));
-              forceImmediateWaistSpin = true;
-              headYawCompensationRatio = 0.2;
-              targetWaistYaw = spinProgress * Math.PI * 2;
-              targetWaistLean = 0.34;
-              if (prevT < 0.05) {
-                state.slashActive = true;
-                state.slashFadeTimer = 0;
-                slashVfx.visible = true;
+              const over = curve.followHoldOvershoot;
+              const e = curve.returnE;
+              targetPivotPosX = THREE.MathUtils.lerp(-0.4, weaponPivotBasePos.x, e);
+              targetPivotPosY = THREE.MathUtils.lerp(0.65, weaponPivotBasePos.y, e);
+              targetPivotPosZ = THREE.MathUtils.lerp(0.44, weaponPivotBasePos.z, e);
+              wpX = THREE.MathUtils.lerp(0.24, idleWpX, e);
+              wpY = THREE.MathUtils.lerp(2.58 + over * 1.4, idleWpY, e);
+              wpZ = THREE.MathUtils.lerp(1.24, idleWpZ, e);
+              targetWaistYaw = THREE.MathUtils.lerp(0.58 + over * 0.65, 0, e);
+              targetWaistLean = THREE.MathUtils.lerp(0.3, 0, e);
+              useLeftGrip = e > 0.36;
+              state.inHitWindow = t < 0.58;
+              slashProgress = Math.min(1.06, 1 + over);
+            }
+          } else if (step === 2) {
+            if (curve.phase === 'windup') {
+              const e = curve.windupE;
+              wpX = THREE.MathUtils.lerp(idleWpX, 0.26, e);
+              wpY = THREE.MathUtils.lerp(idleWpY, 2.48, e);
+              wpZ = THREE.MathUtils.lerp(idleWpZ, 1.22, e);
+              targetWaistYaw = THREE.MathUtils.lerp(0, 0.54, e);
+              targetWaistLean = THREE.MathUtils.lerp(0, 0.14, e);
+              useLeftGrip = true;
+            } else if (curve.phase === 'snap') {
+              const e = curve.snapE;
+              if (prevT < 0.25) {
+                triggerSlashReleaseLunge();
+                triggerSnapSlashEffects(0xe11d48, false, false);
+                state.earPitchVel -= 4.4;
+              }
+              wpX = THREE.MathUtils.lerp(0.26, -0.22, e);
+              wpY = THREE.MathUtils.lerp(2.48, -0.42, e);
+              wpZ = THREE.MathUtils.lerp(1.22, 1.18, e);
+              targetWaistYaw = THREE.MathUtils.lerp(0.54, -0.54, e);
+              targetWaistLean = THREE.MathUtils.lerp(0.14, 0.26, e);
+              useLeftGrip = true;
+              state.inHitWindow = true;
+              slashProgress = e;
+            } else {
+              const over = curve.followHoldOvershoot;
+              const e = curve.returnE;
+              wpX = THREE.MathUtils.lerp(-0.22, idleWpX, e);
+              wpY = THREE.MathUtils.lerp(-0.42 - over * 1.3, idleWpY, e);
+              wpZ = THREE.MathUtils.lerp(1.18, idleWpZ, e);
+              targetWaistYaw = THREE.MathUtils.lerp(-0.54 - over * 0.65, 0, e);
+              targetWaistLean = THREE.MathUtils.lerp(0.26, 0, e);
+              useLeftGrip = true;
+              state.inHitWindow = t < 0.58;
+              slashProgress = Math.min(1.06, 1 + over);
+            }
+          } else if (step === 3) {
+            if (curve.phase === 'windup') {
+              const e = curve.windupE;
+              wpX = THREE.MathUtils.lerp(idleWpX, -0.22, e);
+              wpY = THREE.MathUtils.lerp(idleWpY, -0.4, e);
+              wpZ = THREE.MathUtils.lerp(idleWpZ, 1.28, e);
+              targetWaistYaw = THREE.MathUtils.lerp(0, -0.52, e);
+              targetWaistLean = THREE.MathUtils.lerp(0, 0.16, e);
+              useLeftGrip = false;
+            } else if (curve.phase === 'snap') {
+              const e = curve.snapE;
+              if (prevT < 0.25) {
+                triggerSlashReleaseLunge();
+                triggerSnapSlashEffects(0xe11d48, false, true);
+                state.earPitchVel -= 4.8;
+              }
+              wpX = THREE.MathUtils.lerp(-0.22, 0.34, e);
+              wpY = THREE.MathUtils.lerp(-0.4, 2.7, e);
+              wpZ = THREE.MathUtils.lerp(1.28, 1.16, e);
+              targetWaistYaw = THREE.MathUtils.lerp(-0.52, 0.62, e);
+              targetWaistLean = 0.28;
+              useLeftGrip = false;
+              state.inHitWindow = true;
+              slashProgress = e;
+            } else {
+              const over = curve.followHoldOvershoot;
+              const e = curve.returnE;
+              wpX = THREE.MathUtils.lerp(0.34, idleWpX, e);
+              wpY = THREE.MathUtils.lerp(2.7 + over * 1.4, idleWpY, e);
+              wpZ = THREE.MathUtils.lerp(1.16, idleWpZ, e);
+              targetWaistYaw = THREE.MathUtils.lerp(0.62 + over * 0.65, 0, e);
+              targetWaistLean = THREE.MathUtils.lerp(0.28, 0, e);
+              useLeftGrip = e > 0.35;
+              state.inHitWindow = t < 0.58;
+              slashProgress = Math.min(1.06, 1 + over);
+            }
+          } else {
+            // L4 · 居合迅影穿身斬（0~25% 壓身收刀 -> 25~45% 無敵穿身極速一閃 -> 45~100% 殘心收勢）
+            if (curve.phase === 'windup') {
+              const e = curve.windupE;
+              useLeftGrip = false;
+              freeLeftTargetX = 0.28;
+              freeLeftTargetY = 0.32;
+              freeLeftTargetZ = 0.04;
+              targetPivotPosX = THREE.MathUtils.lerp(weaponPivotBasePos.x, 0.24, e);
+              targetPivotPosY = THREE.MathUtils.lerp(weaponPivotBasePos.y, 0.34, e);
+              targetPivotPosZ = THREE.MathUtils.lerp(weaponPivotBasePos.z, 0.06, e);
+              wpX = THREE.MathUtils.lerp(idleWpX, -0.44, e);
+              wpY = THREE.MathUtils.lerp(idleWpY, -0.68, e);
+              wpZ = THREE.MathUtils.lerp(idleWpZ, 1.44, e);
+              targetWaistYaw = THREE.MathUtils.lerp(0, -0.58, e);
+              targetWaistLean = THREE.MathUtils.lerp(0, 0.28, e);
+            } else if (curve.phase === 'snap') {
+              const e = curve.snapE;
+              if (prevT < 0.25) {
+                triggerSlashReleaseLunge();
+                triggerSnapSlashEffects(0xe11d48, true, false, 0.024);
+                state.earPitchVel -= 6.4;
                 playerEffects.spawnWeaponSlash({
                   kind: 'afterimage',
                   x: state.x,
@@ -3597,122 +3964,179 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                   colorHex: 0xfb7185,
                 });
               }
+              forceImmediateWaistSpin = true;
+              headYawCompensationRatio = 0.2;
+              targetWaistYaw = -0.58 + e * (Math.PI * 2 + 0.58);
+              targetWaistLean = 0.34;
               wpX = 1.32;
               wpY = -0.18;
               wpZ = 1.44;
               useLeftGrip = false;
-              state.inHitWindow = t < 0.74;
-              slashProgress = spinProgress;
+              state.inHitWindow = true;
+              slashProgress = e;
+            } else {
+              const over = curve.followHoldOvershoot;
+              const e = curve.returnE;
+              forceImmediateWaistSpin = true;
+              headYawCompensationRatio = 0.2;
+              targetWaistYaw = THREE.MathUtils.lerp(Math.PI * 2 + over * 0.9, Math.PI * 2, e);
+              targetWaistLean = THREE.MathUtils.lerp(0.34, 0, e);
+              wpX = THREE.MathUtils.lerp(1.32, idleWpX, e);
+              wpY = THREE.MathUtils.lerp(-0.18, idleWpY, e);
+              wpZ = THREE.MathUtils.lerp(1.44, idleWpZ, e);
+              useLeftGrip = e > 0.4;
+              state.inHitWindow = t < 0.7;
+              slashProgress = Math.min(1.06, 1 + over);
+            }
+          }
+        } else {
+          // 黑暗符文大劍 L1 ~ L4
+          if (step === 1 || step === 3) {
+            if (curve.phase === 'windup') {
+              const e = curve.windupE;
+              wpX = THREE.MathUtils.lerp(idleWpX, 0.16, e);
+              wpY = THREE.MathUtils.lerp(idleWpY, -0.35, e);
+              wpZ = THREE.MathUtils.lerp(idleWpZ, 1.42, e);
+              targetPivotPosX = THREE.MathUtils.lerp(weaponPivotBasePos.x, -0.44, e);
+              targetWaistYaw = THREE.MathUtils.lerp(0, -0.46, e);
+              targetWaistLean = THREE.MathUtils.lerp(0, -0.12, e);
+              useLeftGrip = true;
+            } else if (curve.phase === 'snap') {
+              const e = curve.snapE;
+              if (prevT < 0.25) {
+                triggerSlashReleaseLunge();
+                triggerSnapSlashEffects(0x38bdf8, step === 3, false);
+                state.earPitchVel -= 5.2;
+              }
+              wpX = 0.18;
+              wpY = THREE.MathUtils.lerp(-0.35, 2.72, e);
+              wpZ = THREE.MathUtils.lerp(1.42, 1.32, e);
+              targetPivotPosX = THREE.MathUtils.lerp(-0.44, weaponPivotBasePos.x, e);
+              targetWaistYaw =
+                step === 3
+                  ? -0.46 + e * (Math.PI * 2 + 0.46)
+                  : THREE.MathUtils.lerp(-0.46, 0.56, e);
+              if (step === 3) forceImmediateWaistSpin = true;
+              targetWaistLean = THREE.MathUtils.lerp(-0.12, 0.3, e);
+              useLeftGrip = false;
+              state.inHitWindow = true;
+              slashProgress = e;
+            } else {
+              const over = curve.followHoldOvershoot;
+              const e = curve.returnE;
+              wpX = THREE.MathUtils.lerp(0.18, idleWpX, e);
+              wpY = THREE.MathUtils.lerp(2.72 + over * 1.4, idleWpY, e);
+              wpZ = THREE.MathUtils.lerp(1.32, idleWpZ, e);
+              if (step === 3) {
+                forceImmediateWaistSpin = true;
+                targetWaistYaw = THREE.MathUtils.lerp(Math.PI * 2 + over * 0.85, Math.PI * 2, e);
+              } else {
+                targetWaistYaw = THREE.MathUtils.lerp(0.56 + over * 0.65, 0, e);
+              }
+              targetWaistLean = THREE.MathUtils.lerp(0.3, 0, e);
+              useLeftGrip = e > 0.35;
+              state.inHitWindow = t < 0.58;
+              slashProgress = Math.min(1.06, 1 + over);
+            }
+          } else if (step === 2) {
+            if (curve.phase === 'windup') {
+              const e = curve.windupE;
+              wpX = THREE.MathUtils.lerp(idleWpX, 0.32, e);
+              wpY = THREE.MathUtils.lerp(idleWpY, 2.65, e);
+              wpZ = THREE.MathUtils.lerp(idleWpZ, 1.26, e);
+              targetWaistYaw = THREE.MathUtils.lerp(0, 0.55, e);
+              targetWaistLean = THREE.MathUtils.lerp(0, 0.1, e);
+              useLeftGrip = false;
+            } else if (curve.phase === 'snap') {
+              const e = curve.snapE;
+              if (prevT < 0.25) {
+                triggerSlashReleaseLunge();
+                triggerSnapSlashEffects(0x38bdf8, false, false);
+                state.earPitchVel -= 4.8;
+              }
+              wpX = THREE.MathUtils.lerp(0.32, -0.22, e);
+              wpY = THREE.MathUtils.lerp(2.65, -0.32, e);
+              wpZ = THREE.MathUtils.lerp(1.26, 1.18, e);
+              targetWaistYaw = THREE.MathUtils.lerp(0.55, -0.5, e);
+              targetWaistLean = THREE.MathUtils.lerp(0.1, 0.26, e);
+              useLeftGrip = false;
+              state.inHitWindow = true;
+              slashProgress = e;
+            } else {
+              const over = curve.followHoldOvershoot;
+              const e = curve.returnE;
+              wpX = THREE.MathUtils.lerp(-0.22, idleWpX, e);
+              wpY = THREE.MathUtils.lerp(-0.32 - over * 1.4, idleWpY, e);
+              wpZ = THREE.MathUtils.lerp(1.18, idleWpZ, e);
+              targetWaistYaw = THREE.MathUtils.lerp(-0.5 - over * 0.65, 0, e);
+              targetWaistLean = THREE.MathUtils.lerp(0.26, 0, e);
+              useLeftGrip = e > 0.35;
+              state.inHitWindow = t < 0.58;
+              slashProgress = Math.min(1.06, 1 + over);
             }
           } else {
-            // 黑暗符文大劍 L1 ~ L4
-            if (step === 1 || step === 3) {
-              if (t < 0.2) {
-                const e = easeInOutQuad(t / 0.2);
-                wpX = THREE.MathUtils.lerp(idleWpX, 0.16, e);
-                wpY = THREE.MathUtils.lerp(idleWpY, -0.35, e);
-                wpZ = THREE.MathUtils.lerp(idleWpZ, 1.42, e);
-                targetPivotPosX = THREE.MathUtils.lerp(weaponPivotBasePos.x, -0.44, e);
-                targetWaistYaw = THREE.MathUtils.lerp(0, -0.46, e);
-                useLeftGrip = true;
-              } else if (t < 0.48) {
-                const e = easeOutExpo((t - 0.2) / 0.28);
-                if (prevT < 0.2) {
-                  state.lungeVx = fwdX * 7.2;
-                  state.lungeVz = fwdZ * 7.2;
-                  state.slashActive = true;
-                  state.slashFadeTimer = 0;
-                  slashVfx.visible = true;
-                  state.earPitchVel -= 5.2;
-                }
-                wpX = 0.18;
-                wpY = THREE.MathUtils.lerp(-0.35, 2.72, e);
-                wpZ = THREE.MathUtils.lerp(1.42, 1.32, e);
-                targetWaistYaw =
-                  step === 3 ? e * Math.PI * 2 : THREE.MathUtils.lerp(-0.46, 0.56, e);
-                if (step === 3) forceImmediateWaistSpin = true;
-                targetWaistLean = 0.3;
-                useLeftGrip = false;
-                state.inHitWindow = true;
-                slashProgress = e;
-              } else {
-                const k = (t - 0.48) / 0.52;
-                const e = easeInOutQuad(k);
-                wpX = THREE.MathUtils.lerp(0.18, idleWpX, e);
-                wpY = THREE.MathUtils.lerp(2.72, idleWpY, e);
-                wpZ = THREE.MathUtils.lerp(1.32, idleWpZ, e);
-                targetWaistYaw = step === 3 ? 0 : THREE.MathUtils.lerp(0.56, 0, e);
-                useLeftGrip = k > 0.35;
+            useLeftGrip = true;
+            leftHandBlendRate = 34;
+            if (curve.phase === 'windup') {
+              const e = curve.windupE;
+              wpX = THREE.MathUtils.lerp(idleWpX, -0.92, e);
+              wpY = THREE.MathUtils.lerp(idleWpY, 0.68, e);
+              wpZ = THREE.MathUtils.lerp(idleWpZ, 0.22, e);
+              targetPivotPosY = THREE.MathUtils.lerp(weaponPivotBasePos.y, 0.94, e);
+              targetWaistLean = THREE.MathUtils.lerp(0, -0.24, e);
+            } else if (curve.phase === 'snap') {
+              const e = curve.snapE;
+              if (prevT < 0.25) {
+                state.vy = Math.min(state.vy, -8.5);
+                triggerSlashReleaseLunge();
+                triggerSnapSlashEffects(0x38bdf8, true, false, 0.025);
+                state.earPitchVel -= 9.0;
               }
-            } else if (step === 2) {
-              if (t < 0.35) {
-                const e = easeOutExpo(t / 0.35);
-                if (prevT < 0.04) {
-                  state.slashActive = true;
-                  state.slashFadeTimer = 0;
-                  slashVfx.visible = true;
-                }
-                wpX = THREE.MathUtils.lerp(0.32, -0.22, e);
-                wpY = THREE.MathUtils.lerp(2.65, -0.32, e);
-                wpZ = THREE.MathUtils.lerp(1.26, 1.18, e);
-                targetWaistYaw = THREE.MathUtils.lerp(0.55, -0.5, e);
-                useLeftGrip = false;
-                state.inHitWindow = true;
-                slashProgress = e;
-              } else {
-                const k = (t - 0.35) / 0.65;
-                const e = easeInOutQuad(k);
-                wpX = THREE.MathUtils.lerp(-0.22, idleWpX, e);
-                wpY = THREE.MathUtils.lerp(-0.32, idleWpY, e);
-                wpZ = THREE.MathUtils.lerp(1.18, idleWpZ, e);
-                targetWaistYaw = THREE.MathUtils.lerp(-0.5, 0, e);
-                useLeftGrip = k > 0.35;
+              targetPivotPosY = THREE.MathUtils.lerp(0.94, weaponPivotBasePos.y, e);
+              wpX = THREE.MathUtils.lerp(-0.92, 1.85, e);
+              wpY = THREE.MathUtils.lerp(0.68, 0.26, e);
+              wpZ = THREE.MathUtils.lerp(0.22, 0.12, e);
+              targetWaistLean = THREE.MathUtils.lerp(-0.24, 0.44, e);
+              state.inHitWindow = true;
+              slashProgress = e;
+
+              if (e > 0.72 && !state.slamImpactDone) {
+                state.slamImpactDone = true;
+                state.squash = 0.72;
+                state.slamRingTimer = 0.26;
+                slamRing.position.set(
+                  state.x + fwdX * 1.15,
+                  resolvedGroundY + 0.04,
+                  state.z + fwdZ * 1.15
+                );
+                slamRing.scale.setScalar(0.5);
+                slamRing.visible = true;
               }
             } else {
-              useLeftGrip = true;
-              leftHandBlendRate = 34;
-              if (t < 0.22) {
-                const e = easeInOutQuad(t / 0.22);
-                wpX = THREE.MathUtils.lerp(idleWpX, -0.25, e);
-                wpY = THREE.MathUtils.lerp(idleWpY, 0.35, e);
-                wpZ = THREE.MathUtils.lerp(idleWpZ, 0.78, e);
-                targetPivotPosY = THREE.MathUtils.lerp(weaponPivotBasePos.y, 0.94, e);
-                targetWaistLean = THREE.MathUtils.lerp(0, -0.24, e);
-              } else if (t < 0.5) {
-                const k = (t - 0.22) / 0.28;
-                const e = easeOutExpo(k);
-                if (prevT < 0.22) {
-                  state.vy = Math.min(state.vy, -8.5);
-                  state.slashActive = true;
-                  state.slashFadeTimer = 0;
-                  slashVfx.visible = true;
-                  state.earPitchVel -= 9.0;
-                }
-                wpX = THREE.MathUtils.lerp(-0.92, 1.85, e);
-                wpY = THREE.MathUtils.lerp(0.68, 0.26, e);
-                wpZ = THREE.MathUtils.lerp(0.22, 0.12, e);
-                targetWaistLean = THREE.MathUtils.lerp(-0.24, 0.44, e);
-                state.inHitWindow = true;
-                slashProgress = e;
-
-                if (k > 0.7 && !state.slamImpactDone) {
-                  state.slamImpactDone = true;
-                  state.squash = 0.72;
-                  state.slamRingTimer = 0.26;
-                  slamRing.position.set(state.x + fwdX * 1.15, resolvedGroundY + 0.04, state.z + fwdZ * 1.15);
-                  slamRing.scale.setScalar(0.5);
-                  slamRing.visible = true;
-                }
-              } else {
-                const e = easeInOutQuad((t - 0.5) / 0.5);
-                wpX = THREE.MathUtils.lerp(1.85, idleWpX, e);
-                wpY = THREE.MathUtils.lerp(0.26, idleWpY, e);
-                wpZ = THREE.MathUtils.lerp(0.12, idleWpZ, e);
-                targetWaistLean = THREE.MathUtils.lerp(0.44, 0, e);
+              if (!state.slamImpactDone) {
+                state.slamImpactDone = true;
+                state.squash = 0.72;
+                state.slamRingTimer = 0.26;
+                slamRing.position.set(
+                  state.x + fwdX * 1.15,
+                  resolvedGroundY + 0.04,
+                  state.z + fwdZ * 1.15
+                );
+                slamRing.scale.setScalar(0.5);
+                slamRing.visible = true;
               }
+              const over = curve.followHoldOvershoot;
+              const e = curve.returnE;
+              wpX = THREE.MathUtils.lerp(1.85 + over * 0.45, idleWpX, e);
+              wpY = THREE.MathUtils.lerp(0.26, idleWpY, e);
+              wpZ = THREE.MathUtils.lerp(0.12, idleWpZ, e);
+              targetWaistLean = THREE.MathUtils.lerp(0.44, 0, e);
+              state.inHitWindow = t < 0.68;
+              slashProgress = Math.min(1.06, 1 + over);
             }
           }
         }
+      }
 
       weaponPivot.position.set(targetPivotPosX, targetPivotPosY, targetPivotPosZ);
       weaponPivot.rotation.set(wpX, wpY, wpZ);
@@ -3783,18 +4207,18 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         spirits.onResonancePulse(_vec3A, targets, state.hasLockedTarget ? state.lockedTarget : null);
       }
 
-      // 通用輸入緩衝可取消點 (Cancel Window)
-      const cancelPoint = isBow ? 0.66 : isTwin ? 0.56 : isKatana ? 0.54 : 0.62;
-      if (state.queuedInput && t >= cancelPoint) {
-        const queued = state.queuedInput;
-        state.queuedInput = null;
+      // 輸入預讀緩衝可取消點：判定窗口結束（約進度 75%）無縫銜接下一段連招
+      const cancelPoint = isBow ? 0.72 : 0.75;
+      if (state.queuedAction && t >= cancelPoint) {
+        const queued = state.queuedAction;
+        state.queuedAction = null;
         if (queued === 'heavy') {
           const next = resolveNextHeavyFromState();
           if (next) {
             startHeavyAction(next.kind, next.chainStep);
           }
         } else if (queued === 'light') {
-          startLightStep(isBow ? (step % 4) + 1 : Math.min(4, step + 1));
+          startLightStep((step % 4) + 1);
         }
       } else if (t >= 1) {
         state.actionMode = 'idle';
@@ -3804,30 +4228,43 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       }
     } else if (state.actionMode === 'heavy') {
       const prevT = state.attackTimer / state.attackDuration;
-      state.attackTimer += dt * (1 + state.awakeningBonuses.attackSpeedBonus);
+      let actionDt = dt;
+      if (state.snapFreezeTimer > 0) {
+        state.snapFreezeTimer = Math.max(0, state.snapFreezeTimer - dt);
+        actionDt = dt * 0.14;
+      }
+      state.attackTimer += actionDt * (1 + state.awakeningBonuses.attackSpeedBonus);
       const t = Math.min(1, state.attackTimer / state.attackDuration);
       const hk = state.heavyKind;
+      const curve = evalSlashCurve(t);
       let slashProgress = 0;
 
       // -----------------------------------------------------------------
       // ① 黑暗符文大劍重擊連鎖動作
       // -----------------------------------------------------------------
       if (hk.startsWith('gs_')) {
-        useLeftGrip = t < 0.3 || t > 0.68;
-        if (t < 0.22) {
-          const e = easeInOutQuad(t / 0.22);
-          wpX = THREE.MathUtils.lerp(idleWpX, -0.45, e);
-          wpY = THREE.MathUtils.lerp(idleWpY, -0.38, e);
-          wpZ = THREE.MathUtils.lerp(idleWpZ, 1.32, e);
-          targetWaistYaw = THREE.MathUtils.lerp(0, -0.52, e);
-          targetWaistLean = THREE.MathUtils.lerp(0, -0.18, e);
-        } else if (t < 0.62) {
-          const k = (t - 0.22) / 0.4;
-          const e = easeOutExpo(k);
-          if (prevT < 0.22) {
-            state.slashActive = true;
-            state.slashFadeTimer = 0;
-            slashVfx.visible = true;
+        const isC5Finisher = hk === 'gs_c5' && state.heavyChainStep === 4;
+        useLeftGrip = t < 0.25 || t > 0.68;
+        if (curve.phase === 'windup') {
+          const e = curve.windupE;
+          if (isC5Finisher) {
+            wpX = THREE.MathUtils.lerp(idleWpX, -0.95, e);
+            wpY = THREE.MathUtils.lerp(idleWpY, 0.65, e);
+            wpZ = THREE.MathUtils.lerp(idleWpZ, 0.2, e);
+            targetPivotPosY = THREE.MathUtils.lerp(weaponPivotBasePos.y, 0.96, e);
+            targetWaistLean = THREE.MathUtils.lerp(0, -0.25, e);
+          } else {
+            wpX = THREE.MathUtils.lerp(idleWpX, -0.45, e);
+            wpY = THREE.MathUtils.lerp(idleWpY, -0.38, e);
+            wpZ = THREE.MathUtils.lerp(idleWpZ, 1.32, e);
+            targetWaistYaw = THREE.MathUtils.lerp(0, -0.52, e);
+            targetWaistLean = THREE.MathUtils.lerp(0, -0.18, e);
+          }
+        } else if (curve.phase === 'snap') {
+          const e = curve.snapE;
+          if (prevT < 0.25) {
+            triggerSlashReleaseLunge();
+            triggerSnapSlashEffects(0x38bdf8, isC5Finisher, false, isC5Finisher ? 0.028 : 0.018);
             state.earPitchVel -= 7.5;
 
             if (hk === 'gs_c3' && state.heavyChainStep === 3) {
@@ -3854,7 +4291,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                 endScale: 3.8,
                 life: 0.34,
               });
-            } else if (hk === 'gs_c5' && state.heavyChainStep === 4) {
+            } else if (isC5Finisher) {
               // C5-4【日蝕隕星大重劈】全場巨型衝擊波
               state.vy = Math.min(state.vy, -10.5);
               emitRadialPulse(state.x + fwdX * 1.5, state.z + fwdZ * 1.5, 6.2, 110, 1.95, (hx, hz) => {
@@ -3883,7 +4320,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             }
           }
 
-          if (hk === 'gs_c5' && state.heavyChainStep === 4) {
+          if (isC5Finisher) {
+            targetPivotPosY = THREE.MathUtils.lerp(0.96, weaponPivotBasePos.y, e);
             wpX = THREE.MathUtils.lerp(-0.95, 1.95, e);
             wpY = THREE.MathUtils.lerp(0.65, 0.18, e);
             wpZ = THREE.MathUtils.lerp(0.2, 0.1, e);
@@ -3893,20 +4331,31 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             wpY = THREE.MathUtils.lerp(-0.38, 2.75, e);
             wpZ = THREE.MathUtils.lerp(1.32, 1.15, e);
             targetWaistYaw = THREE.MathUtils.lerp(-0.52, 0.68, e);
-            targetWaistLean = 0.32;
+            targetWaistLean = THREE.MathUtils.lerp(-0.18, 0.32, e);
           }
           state.inHitWindow = true;
           slashProgress = e;
         } else {
-          const e = easeInOutQuad((t - 0.62) / 0.38);
-          wpX = THREE.MathUtils.lerp(0.36, idleWpX, e);
-          wpY = THREE.MathUtils.lerp(2.75, idleWpY, e);
-          wpZ = THREE.MathUtils.lerp(1.15, idleWpZ, e);
-          targetWaistYaw = THREE.MathUtils.lerp(0.68, 0, e);
+          const over = curve.followHoldOvershoot;
+          const e = curve.returnE;
+          if (isC5Finisher) {
+            wpX = THREE.MathUtils.lerp(1.95 + over * 0.45, idleWpX, e);
+            wpY = THREE.MathUtils.lerp(0.18, idleWpY, e);
+            wpZ = THREE.MathUtils.lerp(0.1, idleWpZ, e);
+            targetWaistLean = THREE.MathUtils.lerp(0.48, 0, e);
+          } else {
+            wpX = THREE.MathUtils.lerp(0.36, idleWpX, e);
+            wpY = THREE.MathUtils.lerp(2.75 + over * 1.4, idleWpY, e);
+            wpZ = THREE.MathUtils.lerp(1.15, idleWpZ, e);
+            targetWaistYaw = THREE.MathUtils.lerp(0.68 + over * 0.65, 0, e);
+            targetWaistLean = THREE.MathUtils.lerp(0.32, 0, e);
+          }
+          state.inHitWindow = t < (isC5Finisher ? 0.72 : 0.64);
+          slashProgress = Math.min(1.06, 1 + over);
         }
         if (state.slashActive) {
           slashVfx.rotation.y = THREE.MathUtils.lerp(-2.7, -0.3, slashProgress);
-          const sScale = hk === 'gs_c5' && state.heavyChainStep === 4 ? 1.55 : 1.05 + slashProgress * 0.25;
+          const sScale = isC5Finisher ? 1.55 : 1.05 + slashProgress * 0.25;
           slashVfx.scale.setScalar(sScale);
         }
       }
@@ -3919,6 +4368,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           hk === 'tb_c1' ? 2 : hk === 'tb_c2' ? 3 : hk === 'tb_c3' ? 4 : hk === 'tb_c4' ? 6 : 8;
         const spinEnd = hk === 'tb_c5' ? 0.76 : 0.92;
         const inFlurry = t < spinEnd;
+
+        if (prevT < 0.03 && t >= 0.03) {
+          triggerSlashReleaseLunge();
+        }
 
         if (inFlurry) {
           forceImmediateWaistSpin = true;
@@ -3950,6 +4403,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           const interval = spinEnd / hitCount;
           while (state.stepBurstIndex < hitCount && t >= state.stepBurstIndex * interval + 0.03) {
             state.stepBurstIndex += 1;
+            triggerSlashReleaseLunge(state.pendingLungeSpeed * 0.45, false);
+            if (state.stepBurstIndex === 1 || state.stepBurstIndex === hitCount) {
+              state.snapFreezeTimer = Math.max(state.snapFreezeTimer, 0.008);
+            }
             emitRadialPulse(state.x, state.z, 2.55, 22, 0.55);
             spawnSkillBurst(state.x, state.y + 0.85, state.z, 0x2dd4bf, 7, 5.2, 0.24);
             soundManager.playTwinSlash((state.stepBurstIndex % 3) + 1);
@@ -4086,17 +4543,17 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       else if (hk.startsWith('bs_')) {
         if (hk === 'bs_c1') {
           useLeftGrip = true;
-          if (t < 0.24) {
-            const e = easeInOutQuad(t / 0.24);
+          if (curve.phase === 'windup') {
+            const e = curve.windupE;
             wpX = THREE.MathUtils.lerp(idleWpX, -0.35, e);
             wpY = THREE.MathUtils.lerp(idleWpY, -0.45, e);
             wpZ = THREE.MathUtils.lerp(idleWpZ, 1.35, e);
-          } else if (t < 0.72) {
-            if (prevT < 0.24) {
-              state.slashActive = true;
-              state.slashFadeTimer = 0;
-              slashVfx.visible = true;
-              slashVfx.scale.setScalar(1.45);
+            targetWaistYaw = THREE.MathUtils.lerp(0, -0.46, e);
+          } else if (curve.phase === 'snap') {
+            const e = curve.snapE;
+            if (prevT < 0.25) {
+              triggerSlashReleaseLunge();
+              triggerSnapSlashEffects(0xf43f5e, false, false, 0.016);
               playerEffects.spawnWeaponSlash({
                 kind: 'impact_ring',
                 x: state.x + fwdX * 3.2,
@@ -4107,18 +4564,33 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                 life: 0.28,
               });
             }
-            wpX = 0.3;
-            wpY = 1.65;
-            wpZ = 1.2;
+            wpX = THREE.MathUtils.lerp(-0.35, 0.3, e);
+            wpY = THREE.MathUtils.lerp(-0.45, 1.65, e);
+            wpZ = THREE.MathUtils.lerp(1.35, 1.2, e);
+            targetWaistYaw = THREE.MathUtils.lerp(-0.46, 0.52, e);
+            targetWaistLean = THREE.MathUtils.lerp(0, 0.24, e);
             state.inHitWindow = true;
-            slashProgress = (t - 0.24) / 0.48;
+            slashProgress = e;
+          } else {
+            const over = curve.followHoldOvershoot;
+            const e = curve.returnE;
+            wpX = THREE.MathUtils.lerp(0.3, idleWpX, e);
+            wpY = THREE.MathUtils.lerp(1.65 + over * 1.2, idleWpY, e);
+            wpZ = THREE.MathUtils.lerp(1.2, idleWpZ, e);
+            targetWaistYaw = THREE.MathUtils.lerp(0.52 + over * 0.55, 0, e);
+            targetWaistLean = THREE.MathUtils.lerp(0.24, 0, e);
+            state.inHitWindow = t < 0.7;
+            slashProgress = Math.min(1.06, 1 + over);
+          }
+          if (state.slashActive) {
+            slashVfx.scale.setScalar(1.45);
             slashVfx.rotation.y = THREE.MathUtils.lerp(-2.5, -0.5, slashProgress);
           }
         } else if (hk === 'bs_alt_cross') {
           useLeftGrip = true;
-          if (t < 0.34) {
+          if (t < 0.3) {
             // 化作紅霧向前瞬移穿過敵人背後
-            const dashSpd = 18.5;
+            const dashSpd = 20.5;
             state.x += fwdX * dashSpd * dt;
             state.z += fwdZ * dashSpd * dt;
             bodyPivot.visible = Math.sin(elapsed * 45) > 0;
@@ -4127,11 +4599,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             }
           } else {
             bodyPivot.visible = true;
-            if (prevT < 0.34) {
-              state.slashActive = true;
-              state.slashFadeTimer = 0;
-              slashVfx.visible = true;
-              slashVfx2.visible = true;
+            if (prevT < 0.3) {
+              triggerSnapSlashEffects(0xf43f5e, true, true, 0.024);
               slashVfx.scale.setScalar(1.65);
               slashVfx2.scale.setScalar(1.65);
               playerEffects.spawnWeaponSlash({
@@ -4147,53 +4616,71 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               soundManager.playSlash(3);
             }
             forceImmediateWaistSpin = true;
-            const k = (t - 0.34) / 0.66;
-            targetWaistYaw = Math.PI + k * Math.PI;
-            slashVfx.rotation.y = THREE.MathUtils.lerp(-2.7, -0.3, k);
-            slashVfx2.rotation.y = THREE.MathUtils.lerp(-0.3, -2.7, k);
-            state.inHitWindow = t < 0.85;
+            const snapK = t < 0.5 ? easeOutQuart((t - 0.3) / 0.2) : 1;
+            const followE = t >= 0.5 ? easeInOutQuad((t - 0.5) / 0.5) : 0;
+            targetWaistYaw = THREE.MathUtils.lerp(Math.PI, Math.PI * 2, snapK);
+            wpX = THREE.MathUtils.lerp(0.32, idleWpX, followE);
+            wpY = THREE.MathUtils.lerp(2.4, idleWpY, followE);
+            wpZ = THREE.MathUtils.lerp(1.25, idleWpZ, followE);
+            slashVfx.rotation.y = THREE.MathUtils.lerp(-2.7, -0.3, snapK);
+            slashVfx2.rotation.y = THREE.MathUtils.lerp(-0.3, -2.7, snapK);
+            state.inHitWindow = t < 0.76;
           }
         } else {
           // bs_c2, bs_c3, bs_c4, bs_c5 (血月旋風 / 高躍血月降臨)
           useLeftGrip = true;
           forceImmediateWaistSpin = true;
           headYawCompensationRatio = 0.18;
-          const spin = easeOutExpo(Math.min(1, t / 0.85));
-          targetWaistYaw = spin * Math.PI * 2;
-          targetWaistLean = 0.24;
-          wpX = 1.48;
-          wpY = -0.35;
-          wpZ = 1.38;
-
-          const activeAt = hk === 'bs_c5' ? 0.42 : 0.14;
-          if (prevT < activeAt && t >= activeAt) {
-            if (hk === 'bs_c5') {
-              state.vy = Math.min(state.vy, -11.5);
-              soundManager.playBossSlam();
+          const activeAt = hk === 'bs_c5' ? 0.38 : 0.22;
+          if (t < activeAt) {
+            const e = easeOutQuad(t / activeAt);
+            targetWaistYaw = THREE.MathUtils.lerp(0, -0.55, e);
+            targetWaistLean = THREE.MathUtils.lerp(0, hk === 'bs_c5' ? -0.22 : 0.14, e);
+            wpX = THREE.MathUtils.lerp(idleWpX, 1.48, e);
+            wpY = THREE.MathUtils.lerp(idleWpY, hk === 'bs_c5' ? 0.65 : -0.35, e);
+            wpZ = THREE.MathUtils.lerp(idleWpZ, 1.38, e);
+          } else {
+            if (prevT < activeAt) {
+              triggerSlashReleaseLunge();
+              triggerSnapSlashEffects(0xf43f5e, hk === 'bs_c5' || hk === 'bs_c4', true, hk === 'bs_c5' ? 0.024 : 0.018);
+              if (hk === 'bs_c5') {
+                state.vy = Math.min(state.vy, -11.5);
+                soundManager.playBossSlam();
+              }
+              const rScale = hk === 'bs_c5' ? 2.1 : 1.75;
+              slashVfx.scale.setScalar(rScale);
+              slashVfx2.scale.setScalar(rScale * 0.88);
+              playerEffects.spawnWeaponSlash({
+                kind: 'impact_ring',
+                x: state.x,
+                z: state.z,
+                colorHex: 0xf43f5e,
+                startScale: 0.85,
+                endScale: hk === 'bs_c5' ? 5.2 : 4.4,
+                life: 0.38,
+              });
+              spawnSkillBurst(state.x, state.y + 0.85, state.z, 0xf43f5e, 24, 8.5, 0.44);
             }
-            state.slashActive = true;
-            state.slashFadeTimer = 0;
-            slashVfx.visible = true;
-            slashVfx2.visible = true;
-            const rScale = hk === 'bs_c5' ? 2.1 : 1.75;
-            slashVfx.scale.setScalar(rScale);
-            slashVfx2.scale.setScalar(rScale * 0.88);
-            playerEffects.spawnWeaponSlash({
-              kind: 'impact_ring',
-              x: state.x,
-              z: state.z,
-              colorHex: 0xf43f5e,
-              startScale: 0.85,
-              endScale: hk === 'bs_c5' ? 5.2 : 4.4,
-              life: 0.38,
-            });
-            spawnSkillBurst(state.x, state.y + 0.85, state.z, 0xf43f5e, 24, 8.5, 0.44);
+            const snapWindow = 0.24;
+            const spinK =
+              t < activeAt + snapWindow
+                ? easeOutQuart((t - activeAt) / snapWindow)
+                : 1;
+            const returnK =
+              t >= activeAt + snapWindow
+                ? easeInOutQuad((t - activeAt - snapWindow) / (1 - activeAt - snapWindow))
+                : 0;
+            targetWaistYaw = -0.55 + spinK * (Math.PI * 2 + 0.55);
+            targetWaistLean = THREE.MathUtils.lerp(hk === 'bs_c5' ? 0.38 : 0.26, 0, returnK);
+            wpX = THREE.MathUtils.lerp(1.48, idleWpX, returnK);
+            wpY = THREE.MathUtils.lerp(-0.35, idleWpY, returnK);
+            wpZ = THREE.MathUtils.lerp(1.38, idleWpZ, returnK);
+            if (state.slashActive) {
+              slashVfx.rotation.y = -spinK * Math.PI * 2.2;
+              slashVfx2.rotation.y = -spinK * Math.PI * 2.2 + Math.PI;
+            }
+            state.inHitWindow = t <= 0.78;
           }
-          if (state.slashActive) {
-            slashVfx.rotation.y = -spin * Math.PI * 2.2;
-            slashVfx2.rotation.y = -spin * Math.PI * 2.2 + Math.PI;
-          }
-          state.inHitWindow = t >= activeAt && t <= 0.88;
         }
       }
       // -----------------------------------------------------------------
@@ -4201,9 +4688,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       // -----------------------------------------------------------------
       else if (hk.startsWith('kt_')) {
         if (hk === 'kt_c1' || hk === 'kt_c2') {
-          if (t < 0.24) {
-            // 壓低身形左手護鞘納刀蓄勢
-            const e = easeInOutQuad(t / 0.24);
+          if (curve.phase === 'windup') {
+            // 壓低身形左手護鞘納刀蓄勢 (0 ~ 25%)
+            const e = curve.windupE;
             useLeftGrip = false;
             freeLeftTargetX = 0.28;
             freeLeftTargetY = 0.32;
@@ -4216,15 +4703,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             wpZ = THREE.MathUtils.lerp(idleWpZ, 1.42, e);
             targetWaistYaw = THREE.MathUtils.lerp(0, -0.58, e);
             targetWaistLean = THREE.MathUtils.lerp(0, 0.28, e);
-          } else if (t < 0.64) {
-            const k = (t - 0.24) / 0.4;
-            const e = easeOutExpo(k);
-            if (prevT < 0.24) {
-              state.lungeVx = fwdX * (hk === 'kt_c1' ? 16.5 : 8.5);
-              state.lungeVz = fwdZ * (hk === 'kt_c1' ? 16.5 : 8.5);
-              state.slashActive = true;
-              state.slashFadeTimer = 0;
-              slashVfx.visible = true;
+          } else if (curve.phase === 'snap') {
+            const e = curve.snapE;
+            if (prevT < 0.25) {
+              triggerSlashReleaseLunge();
+              triggerSnapSlashEffects(0xe11d48, hk === 'kt_c1', false, 0.02);
               slashVfx.scale.setScalar(1.28);
               soundManager.playKatanaSlash(hk === 'kt_c1' ? 3 : 2);
               playerEffects.spawnWeaponSlash({
@@ -4281,30 +4764,33 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             slashVfx.rotation.y = THREE.MathUtils.lerp(-2.75, -0.25, e);
             state.inHitWindow = true;
           } else {
-            const k = (t - 0.64) / 0.36;
-            const e = easeInOutQuad(k);
+            const over = curve.followHoldOvershoot;
+            const e = curve.returnE;
+            targetPivotPosX = THREE.MathUtils.lerp(-0.38, weaponPivotBasePos.x, e);
+            targetPivotPosY = THREE.MathUtils.lerp(0.66, weaponPivotBasePos.y, e);
+            targetPivotPosZ = THREE.MathUtils.lerp(0.44, weaponPivotBasePos.z, e);
             wpX = THREE.MathUtils.lerp(0.28, idleWpX, e);
-            wpY = THREE.MathUtils.lerp(2.7, idleWpY, e);
+            wpY = THREE.MathUtils.lerp(2.7 + over * 1.4, idleWpY, e);
             wpZ = THREE.MathUtils.lerp(1.2, idleWpZ, e);
-            targetWaistYaw = THREE.MathUtils.lerp(0.68, 0, e);
-            useLeftGrip = k > 0.4;
+            targetWaistYaw = THREE.MathUtils.lerp(0.68 + over * 0.65, 0, e);
+            targetWaistLean = THREE.MathUtils.lerp(0.26, 0, e);
+            slashVfx.rotation.y = THREE.MathUtils.lerp(-0.25, -0.1, over * 10);
+            useLeftGrip = e > 0.4;
+            state.inHitWindow = t < 0.62;
           }
         } else if (hk === 'kt_c3') {
           useLeftGrip = true;
-          if (t < 0.24) {
-            const e = easeInOutQuad(t / 0.24);
+          if (curve.phase === 'windup') {
+            const e = curve.windupE;
             wpX = THREE.MathUtils.lerp(idleWpX, -0.82, e);
             wpY = THREE.MathUtils.lerp(idleWpY, 0.25, e);
             wpZ = THREE.MathUtils.lerp(idleWpZ, 0.38, e);
             targetWaistLean = THREE.MathUtils.lerp(0, -0.24, e);
-          } else if (t < 0.6) {
-            const e = easeOutExpo((t - 0.24) / 0.36);
-            if (prevT < 0.24) {
-              state.lungeVx = fwdX * 9.5;
-              state.lungeVz = fwdZ * 9.5;
-              state.slashActive = true;
-              state.slashFadeTimer = 0;
-              slashVfx.visible = true;
+          } else if (curve.phase === 'snap') {
+            const e = curve.snapE;
+            if (prevT < 0.25) {
+              triggerSlashReleaseLunge();
+              triggerSnapSlashEffects(0xe11d48, true, false, 0.024);
               slashVfx.scale.setScalar(1.38);
               soundManager.playKatanaSlash(3);
               soundManager.playBossSlam();
@@ -4354,10 +4840,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             slashVfx.rotation.y = THREE.MathUtils.lerp(-2.6, -0.4, e);
             state.inHitWindow = true;
           } else {
-            const e = easeInOutQuad((t - 0.6) / 0.4);
-            wpX = THREE.MathUtils.lerp(1.82, idleWpX, e);
+            const over = curve.followHoldOvershoot;
+            const e = curve.returnE;
+            wpX = THREE.MathUtils.lerp(1.82 + over * 0.45, idleWpX, e);
             wpY = THREE.MathUtils.lerp(0.14, idleWpY, e);
             wpZ = THREE.MathUtils.lerp(0.18, idleWpZ, e);
+            targetWaistLean = THREE.MathUtils.lerp(0.44, 0, e);
+            state.inHitWindow = t < 0.62;
           }
         } else if (hk === 'kt_c4') {
           useLeftGrip = false;
@@ -4382,8 +4871,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             while (state.stepBurstIndex < pulseTimes.length && t >= pulseTimes[state.stepBurstIndex]) {
               const idx = state.stepBurstIndex;
               state.stepBurstIndex += 1;
-              state.lungeVx = fwdX * 8.2;
-              state.lungeVz = fwdZ * 8.2;
+              triggerSlashReleaseLunge(state.pendingLungeSpeed, false);
+              state.snapFreezeTimer = Math.max(state.snapFreezeTimer, 0.01);
               emitRadialPulse(
                 state.x + fwdX * 1.1,
                 state.z + fwdZ * 1.1,
@@ -4417,10 +4906,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             targetWaistYaw = 0;
           }
         } else {
-          // kt_c5: 緋月次元切裂
+          // kt_c5: 緋月次元切裂（0~25% 納刀蓄勢 -> 25~55% 極速穿身居合閃 -> 55~100% 殘心收勢）
           useLeftGrip = false;
-          if (t < 0.22) {
-            const e = easeInOutQuad(t / 0.22);
+          if (curve.phase === 'windup') {
+            const e = curve.windupE;
             freeLeftTargetX = 0.28;
             freeLeftTargetY = 0.32;
             freeLeftTargetZ = 0.04;
@@ -4430,12 +4919,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             wpY = THREE.MathUtils.lerp(idleWpY, -0.68, e);
             wpZ = THREE.MathUtils.lerp(idleWpZ, 1.44, e);
             targetWaistYaw = THREE.MathUtils.lerp(0, -0.62, e);
-            targetWaistLean = 0.3;
-          } else if (t < 0.58) {
-            const dashSpd = 18.0;
+            targetWaistLean = THREE.MathUtils.lerp(0, 0.3, e);
+          } else if (t < 0.55) {
+            const dashSpd = 21.0;
             state.x += fwdX * dashSpd * dt;
             state.z += fwdZ * dashSpd * dt;
-            if (prevT < 0.22) {
+            if (prevT < 0.25) {
+              triggerSnapSlashEffects(0xe11d48, true, true, 0.024);
               playerEffects.spawnWeaponSlash({
                 kind: 'afterimage',
                 x: state.x,
@@ -4445,14 +4935,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                 colorHex: 0xe11d48,
               });
               soundManager.playKatanaSlash(4);
-              state.slashActive = true;
-              state.slashFadeTimer = 0;
-              slashVfx.visible = true;
-              slashVfx2.visible = true;
               slashVfx.scale.setScalar(1.55);
               slashVfx2.scale.setScalar(1.45);
             }
-            if (!state.stepEventFired && t >= 0.44) {
+            if (!state.stepEventFired && t >= 0.42) {
               state.stepEventFired = true;
               emitRadialPulse(
                 state.x,
@@ -4497,18 +4983,20 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               soundManager.playKatanaUltFlash(3);
             }
             forceImmediateWaistSpin = true;
-            const k = (t - 0.22) / 0.36;
-            targetWaistYaw = k * Math.PI * 2;
+            const k = easeOutQuart((t - 0.25) / 0.3);
+            targetWaistYaw = -0.62 + k * (Math.PI * 2 + 0.62);
+            targetWaistLean = 0.32;
             slashVfx.rotation.y = THREE.MathUtils.lerp(-2.8, -0.2, k);
             slashVfx2.rotation.y = THREE.MathUtils.lerp(-0.2, -2.8, k);
             state.inHitWindow = true;
           } else {
-            const k = (t - 0.58) / 0.42;
+            const k = (t - 0.55) / 0.45;
             const e = easeInOutQuad(k);
             wpX = THREE.MathUtils.lerp(0.3, idleWpX, e);
             wpY = THREE.MathUtils.lerp(2.6, idleWpY, e);
             wpZ = THREE.MathUtils.lerp(1.2, idleWpZ, e);
             targetWaistYaw = 0;
+            targetWaistLean = THREE.MathUtils.lerp(0.32, 0, e);
             useLeftGrip = k > 0.35;
           }
         }
@@ -4625,26 +5113,29 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       weaponPivot.rotation.set(wpX, wpY, wpZ);
       swordGroup.rotation.set(0, swordTwistY, 0);
 
-      // 強攻輸入緩衝可取消點（支援大劍連鎖重擊 C2~C5 與血月巨鐮交替「輕→重→輕→重」）
+      // 強攻輸入預讀緩衝可取消點（於判定窗口結束約 75% 處無縫銜接；支援大劍連鎖重擊與鐮刀交替）
       const cancelPoint =
         hk === 'ms_c4'
           ? 0.88
-          : hk.startsWith('kt_')
-            ? 0.66
-            : hk.startsWith('gs_') && state.heavyChainStep < (hk === 'gs_c5' ? 4 : 3)
-              ? 0.56
-              : 0.72;
-      if (state.queuedInput && t >= cancelPoint) {
-        const queued = state.queuedInput;
-        state.queuedInput = null;
+          : hk.startsWith('gs_') && state.heavyChainStep < (hk === 'gs_c5' ? 4 : 3)
+            ? 0.68
+            : 0.75;
+      if (state.queuedAction && t >= cancelPoint) {
+        const queued = state.queuedAction;
+        state.queuedAction = null;
         if (queued === 'heavy') {
           const next = resolveNextHeavyFromState();
           if (next) {
             startHeavyAction(next.kind, next.chainStep);
           }
-        } else if (queued === 'light' && isScythe) {
-          state.scytheAltCount += 1;
-          startLightStep(Math.min(4, Math.max(2, state.lightStep + 1)));
+        } else if (queued === 'light') {
+          if (isScythe) {
+            state.scytheAltCount += 1;
+            startLightStep(Math.min(4, Math.max(2, state.lightStep + 1)));
+          } else {
+            state.scytheAltCount = 0;
+            startLightStep(1);
+          }
         }
       } else if (t >= 1) {
         state.actionMode = 'idle';
@@ -4743,7 +5234,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       }
     }
 
-    // 劍氣弧線快速淡出
+    // 劍氣弧線快速淡出（揮斬初段維持高亮拖尾，後段迅速收斂消散）
     if (state.slashActive) {
       state.slashFadeTimer += dt;
       const ft = state.slashFadeTimer / state.slashFadeDuration;
@@ -4754,9 +5245,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         slashMat.opacity = 0;
         slashCoreMat.opacity = 0;
       } else {
-        const fade = Math.pow(1 - ft, 2);
-        slashMat.opacity = 0.92 * fade;
-        slashCoreMat.opacity = 0.98 * fade;
+        const fade = ft < 0.25 ? 1.0 : Math.pow(1 - (ft - 0.25) / 0.75, 2);
+        slashMat.opacity = 0.94 * fade;
+        slashCoreMat.opacity = 1.0 * fade;
       }
     }
 
