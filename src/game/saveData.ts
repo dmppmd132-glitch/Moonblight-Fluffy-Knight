@@ -238,11 +238,11 @@ export function getWeaponDamageMultiplier(data: SaveData, weaponId: WeaponId): n
 }
 
 export function getHpUpgradeCost(level: number): number {
-  return 30 + level * 25;
+  return 25 + level * 20;
 }
 
 export function getWeaponUpgradeCost(level: number): number {
-  return 25 + level * 20;
+  return 20 + level * 18;
 }
 
 function cloneSaveData(data: SaveData): SaveData {

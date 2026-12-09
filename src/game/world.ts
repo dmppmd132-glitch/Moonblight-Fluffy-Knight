@@ -299,8 +299,11 @@ function sampleMythicGroundHeight(x: number, z: number, hasNwFlankRamp = false):
   }
   if (z > RAMP2_Z_END) {
     // 位於中央神橋斜坡或第二關西北側翼斜坡廊道範圍內隨 Z 爬升
-    const onMainRamp2 = Math.abs(x) <= RAMP2_HALF_W + 2.5;
-    const onNwFlankRamp = hasNwFlankRamp && x >= -33.5 && x <= -20.5;
+    const onMainRamp2 = Math.abs(x) <= RAMP2_HALF_W + 0.35;
+    const onNwFlankRamp = hasNwFlankRamp && x >= -33.5 && x <= -18.5;
+    if (hasNwFlankRamp && x >= -32.2 && x <= -18.8 && z <= -28.9) {
+      return TIER3_Y;
+    }
     if (onMainRamp2 || onNwFlankRamp) {
       const t = THREE.MathUtils.clamp(
         (RAMP2_Z_START - z) / (RAMP2_Z_START - RAMP2_Z_END),
@@ -1671,8 +1674,8 @@ export function createWorld(
       ? [
           { zoneId: 'mid_relay_gate', x: 16.5, y: TIER2_Y, z: 12, width: 16.2, height: 3.6, yaw: Math.PI / 2 },
           { zoneId: 'altar_outpost_gate', x: 28.0, y: TIER2_Y, z: 1.8, width: 23.0, height: 3.6, yaw: 0 },
-          { zoneId: 'altar_outpost_gate', x: 16.2, y: TIER2_Y, z: -2.5, width: 13.0, height: 3.6, yaw: Math.PI / 2 },
-          { zoneId: 'altar_outpost_gate', x: 0, y: TIER2_Y, z: -4.5, width: 15.2, height: 3.6, yaw: 0 },
+          { zoneId: 'altar_outpost_gate', x: 16.2, y: TIER2_Y, z: -3.5, width: 16.5, height: 3.6, yaw: Math.PI / 2 },
+          { zoneId: 'altar_outpost_gate', x: 0, y: TIER2_Y, z: -4.5, width: 32.5, height: 3.6, yaw: 0 },
           { zoneId: 'sanctum_boss_gate', x: 0, y: TIER3_Y, z: -50.8, width: 21.0, height: 3.8, yaw: 0 },
         ]
       : STAGE2_CRIMSON_MIRE_EXPANSION.barriers;

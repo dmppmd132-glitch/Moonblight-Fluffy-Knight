@@ -56,7 +56,7 @@ export function createOutpostSystem(
   options: OutpostSystemOptions = {}
 ): OutpostSystem {
   const initialCapturedAll = Boolean(options.initialCapturedAll);
-  const contestedScale = Math.max(0, Math.min(1, options.contestedCaptureScale ?? 0.35));
+  const contestedScale = Math.max(0, Math.min(1, options.contestedCaptureScale ?? 0.48));
   const maxFrontline = Math.max(1, levelConfig.maxFrontline ?? 100);
 
   const outposts: OutpostRuntimeState[] = levelConfig.outposts.map((cfg) => ({

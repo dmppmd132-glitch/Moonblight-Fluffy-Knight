@@ -809,6 +809,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       slashCoreMat.color.setHex(
         overrideHex === 0xf43f5e || overrideHex === 0xe11d48 ? 0xffe4e6 : 0xe0f2fe
       );
+      slamRingMat.color.setHex(overrideHex);
       return;
     }
     if (weapon === 'blood_scythe') {
@@ -6895,8 +6896,17 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     earL.rotation.z = -0.14 + state.earRoll;
 
     updateVisuals(elapsed);
-    if (state.slashActive && state.customCosmetics.trailStyle === 'prism_nebula_trail') {
-      slashMat.color.setHSL((elapsed * 0.42) % 1, 0.9, 0.62);
+    if (
+      (state.slashActive || state.slamRingTimer > 0) &&
+      state.customCosmetics.trailStyle === 'prism_nebula_trail'
+    ) {
+      const h = (elapsed * 0.42) % 1;
+      if (state.slashActive) {
+        slashMat.color.setHSL(h, 0.9, 0.62);
+      }
+      if (state.slamRingTimer > 0) {
+        slamRingMat.color.setHSL(h, 0.9, 0.62);
+      }
     }
     playerEffects.update(dt, resolvedGroundY, {
       targets,

@@ -1659,6 +1659,8 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
   bossCrystalResonanceActive = false;
   syncPlayerHud();
   syncBossAndStageHud(combatSession);
+  battleHud.setEclipseActive(false);
+  battleHud.setBulletTimeActive(false);
   if (isBossRush) {
     const snap = bossRushManager.getSnapshot();
     battleHud.updateBossRushHud({ waveSpec: snap.currentWaveSpec, elapsedSec: snap.elapsedSec });
@@ -2190,8 +2192,12 @@ function tick(): void {
             }
           }
 
-          if (evt.healAmount > 0) {
-            session.player.heal(evt.healAmount);
+          const actualHeal =
+            evt.healAmount > 0
+              ? Math.max(evt.healAmount, Math.round(combatState.maxHp * 0.22))
+              : 0;
+          if (actualHeal > 0) {
+            session.player.heal(actualHeal);
             combatState.playerHp = session.player.getHealthState().hp;
           }
           if (evt.awakeningGain > 0 && combatState.ultimateCooldownTimer > 0) {
@@ -2206,8 +2212,8 @@ function tick(): void {
             evt.unlockedZoneIds.length > 0 || evt.suppressSpawnIds.length > 0;
           battleHud.showFloatingMessage(
             hasUnlockOrSuppress
-              ? `🚩 ${evt.outpostName}壓制！切斷增援·通路解鎖·HP+${evt.healAmount}·覺醒充能`
-              : `🚩 ${evt.outpostName}壓制成功！HP +${evt.healAmount} · 覺醒充能`,
+              ? `🚩 ${evt.outpostName}壓制！切斷增援·通路解鎖·HP+${actualHeal}·覺醒充能`
+              : `🚩 ${evt.outpostName}壓制成功！HP +${actualHeal} · 覺醒充能`,
             2800
           );
         }

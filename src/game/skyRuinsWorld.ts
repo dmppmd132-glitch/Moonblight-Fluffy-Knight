@@ -493,14 +493,14 @@ export function createSkyRuinsWorld(
     // 繞背動線 3-B：中島北翼雙側繞背坡橋 → 東西翼北後方高台（繞入據點 2、3 北側後方）
     { kind: 'rect', minX: -18.5, maxX: -14.0, minZ: -9.5, maxZ: -1.5, y: ISLAND2_Y },
     { kind: 'rect', minX: -27.5, maxX: -18.5, minZ: -9.5, maxZ: -1.5, y: WING_Y },
-    { kind: 'rect', minX: -36.5, maxX: -27.0, minZ: -9.5, maxZ: 2.0, y: WING_Y },
+    { kind: 'rect', minX: -36.5, maxX: -27.0, minZ: -10.2, maxZ: 2.0, y: WING_Y },
     { kind: 'rect', minX: 14.0, maxX: 18.5, minZ: -9.5, maxZ: -1.5, y: ISLAND2_Y },
     { kind: 'rect', minX: 18.5, maxX: 27.5, minZ: -9.5, maxZ: -1.5, y: WING_Y },
-    { kind: 'rect', minX: 27.0, maxX: 36.5, minZ: -9.5, maxZ: 2.0, y: WING_Y },
+    { kind: 'rect', minX: 27.0, maxX: 36.5, minZ: -10.2, maxZ: 2.0, y: WING_Y },
     // 繞背動線 3-C：雙翼北側懸空側翼光橋 → 月蝕終焉前哨左右包抄臂（繞入據點 4 兩側）
-    { kind: 'rect', minX: -35.5, maxX: -28.5, minZ: -39.5, maxZ: -9.0, y: ISLAND3_Y },
+    { kind: 'rect', minX: -35.5, maxX: -28.5, minZ: -39.5, maxZ: -10.0, y: ISLAND3_Y },
     { kind: 'rect', minX: -35.5, maxX: -9.5, minZ: -39.5, maxZ: -31.5, y: ISLAND3_Y },
-    { kind: 'rect', minX: 28.5, maxX: 35.5, minZ: -39.5, maxZ: -9.0, y: ISLAND3_Y },
+    { kind: 'rect', minX: 28.5, maxX: 35.5, minZ: -39.5, maxZ: -10.0, y: ISLAND3_Y },
     { kind: 'rect', minX: 9.5, maxX: 35.5, minZ: -39.5, maxZ: -31.5, y: ISLAND3_Y },
     // 斷橋 2 南端起跳殘橋面
     { kind: 'rect', minX: -4.5, maxX: 4.5, minZ: STUB2_SOUTH_Z_TOP, maxZ: -2.8, y: STUB2_SOUTH_TOP_Y },
@@ -599,7 +599,7 @@ export function createSkyRuinsWorld(
     }
 
     // 3-A：南側起跳斜坡跳台
-    if (z >= 49.5 && z <= 57.0 && Math.abs(x) >= 11.5 && Math.abs(x) <= 18.0) {
+    if (z >= 49.5 && z <= 57.5 && Math.abs(x) >= 11.5 && Math.abs(x) <= 18.0) {
       const t = THREE.MathUtils.clamp((57.0 - z) / 7.5, 0, 1);
       return THREE.MathUtils.lerp(ISLAND1_Y, 0.55, t);
     }

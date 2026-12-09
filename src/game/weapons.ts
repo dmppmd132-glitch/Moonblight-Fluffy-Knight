@@ -62,7 +62,7 @@ export const WEAPON_CONFIGS: Record<WeaponId, WeaponConfig> = {
     styleTag: '遠程切換法術',
     skillName: '星隕審判',
     skillCooldown: 6.5,
-    unlockCost: 60,
+    unlockCost: 50,
     themeColor: 0xa855f7,
     mechanicTip: '輕攻追蹤法球積攢環繞星晶（L4雙發），強攻切換控場／轟炸法術型態',
     combos: [
@@ -78,7 +78,7 @@ export const WEAPON_CONFIGS: Record<WeaponId, WeaponConfig> = {
     styleTag: '聚怪吸血橫掃',
     skillName: '猩紅收割',
     skillCooldown: 6.0,
-    unlockCost: 120,
+    unlockCost: 100,
     themeColor: 0xf43f5e,
     mechanicTip: '強攻命中即吸血；支援「聚怪鉤鐮→狂風血輪」連按與「輕重交替」死神舞步',
     combos: [
@@ -94,7 +94,7 @@ export const WEAPON_CONFIGS: Record<WeaponId, WeaponConfig> = {
     styleTag: '走射狙擊箭雨',
     skillName: '流星箭雨',
     skillCooldown: 6.5,
-    unlockCost: 150,
+    unlockCost: 130,
     themeColor: 0xfacc15,
     mechanicTip: '輕攻全速移動走射不減速，強攻可從五連散射一氣呵成轉狙擊與箭雨',
     combos: [

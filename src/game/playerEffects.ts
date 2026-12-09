@@ -105,6 +105,9 @@ interface StarfallZone {
   duration: number;
   pulseIndex: number;
   bonusDamage: number;
+  hasCustomColor: boolean;
+  primaryColor: number;
+  accentColor: number;
 }
 
 interface BlackHoleZone {
@@ -120,6 +123,9 @@ interface BlackHoleZone {
   pullTickTimer: number;
   detonated: boolean;
   bonusDamage: number;
+  hasCustomColor: boolean;
+  primaryColor: number;
+  accentColor: number;
 }
 
 export interface BeamZoneHandle {
@@ -164,6 +170,8 @@ interface ArrowRainZone {
   spawnedCount: number;
   totalArrows: number;
   arrows: FallingArrow[];
+  primaryColor: number;
+  accentColor: number;
 }
 
 interface UltMeteorZone {
@@ -182,6 +190,8 @@ interface UltMeteorZone {
   slamTime: number;
   duration: number;
   impactDone: boolean;
+  primaryColor: number;
+  accentColor: number;
 }
 
 interface UltSlashArc {
@@ -218,6 +228,7 @@ interface UltCoronaZone {
   elapsed: number;
   duration: number;
   secondBurstDone: boolean;
+  accentColor: number;
 }
 
 interface UltScytheZone {
@@ -250,6 +261,8 @@ interface UltStarlightArrowRainZone {
   totalArrows: number;
   pulseIndex: number;
   arrows: FallingArrow[];
+  primaryColor: number;
+  accentColor: number;
 }
 
 interface UltKatanaSlash {
@@ -1017,9 +1030,21 @@ export function createPlayerEffects(
     customSlashIridescent = primaryColor !== null && iridescent;
     if (primaryColor !== null) {
       sharedMats.customWaveOuter.color.setHex(primaryColor);
+      sharedMats.orbRing.color.setHex(primaryColor);
+      sharedMats.arrowShaft.color.setHex(primaryColor);
+    } else {
+      sharedMats.customWaveOuter.color.setHex(0x38bdf8);
+      sharedMats.orbRing.color.setHex(0xa855f7);
+      sharedMats.arrowShaft.color.setHex(0xfacc15);
     }
     if (coreColor !== null) {
       sharedMats.customWaveCore.color.setHex(coreColor);
+      sharedMats.orbCore.color.setHex(coreColor);
+      sharedMats.arrowTip.color.setHex(coreColor);
+    } else {
+      sharedMats.customWaveCore.color.setHex(0xe0f2fe);
+      sharedMats.orbCore.color.setHex(0xf3e8ff);
+      sharedMats.arrowTip.color.setHex(0xfef9c3);
     }
   }
 
@@ -1452,6 +1477,8 @@ export function createPlayerEffects(
       const attackId = callbacks.allocAttackId();
       const orbCrit = callbacks.rollExtraHitCrit(false);
       const scaledDamage = callbacks.scaleDamage(Math.round(spec.damage * orbCrit.damageMult));
+      const orbPrimary = customSlashPrimary ?? 0xa855f7;
+      const orbAccent = customSlashCore ?? 0xc084fc;
       const proj: ActiveProjectile = {
         kind: 'magic_orb',
         mesh: group,
@@ -1470,7 +1497,7 @@ export function createPlayerEffects(
         consumed: false,
         attackId,
         trailTimer: 0,
-        trailColor: 0xa855f7,
+        trailColor: orbPrimary,
         hitbox: {
           active: true,
           comboStep: 1,
@@ -1494,8 +1521,8 @@ export function createPlayerEffects(
         if (proj.consumed) return;
         proj.consumed = true;
         proj.hitbox.active = false;
-        spawnBurstParticles(hitX, proj.pos.y, hitZ, 0xa855f7, 12, 5.2, 0.32);
-        spawnImpactRing(hitX, hitZ, 0xc084fc, 0.35, 1.45, 0.22, Math.max(0.05, proj.pos.y - 0.9));
+        spawnBurstParticles(hitX, proj.pos.y, hitZ, orbPrimary, 12, 5.2, 0.32);
+        spawnImpactRing(hitX, hitZ, orbAccent, 0.35, 1.45, 0.22, Math.max(0.05, proj.pos.y - 0.9));
       };
       projectiles.push(proj);
       return;
@@ -1561,6 +1588,8 @@ export function createPlayerEffects(
       const homing = spec.homing ?? false;
       const radius = spec.radius ?? 0.4;
 
+      const arrowTrailColor = customSlashPrimary ?? spec.colorHex ?? (piercing ? 0xfef08a : 0xfacc15);
+      const arrowHitColor = customSlashPrimary ?? 0xfacc15;
       const proj: ActiveProjectile = {
         kind: piercing ? 'piercing_arrow' : 'starlight_arrow',
         mesh: group,
@@ -1579,7 +1608,7 @@ export function createPlayerEffects(
         consumed: false,
         attackId,
         trailTimer: 0,
-        trailColor: spec.colorHex ?? (piercing ? 0xfef08a : 0xfacc15),
+        trailColor: arrowTrailColor,
         hitbox: {
           active: true,
           comboStep: piercing ? 3 : 1,
@@ -1605,7 +1634,7 @@ export function createPlayerEffects(
         },
       };
       proj.hitbox.onHit = (hitX, hitZ) => {
-        spawnBurstParticles(hitX, proj.pos.y, hitZ, 0xfacc15, piercing ? 14 : 10, 5.5, 0.28);
+        spawnBurstParticles(hitX, proj.pos.y, hitZ, arrowHitColor, piercing ? 14 : 10, 5.5, 0.28);
         if (!piercing && !proj.consumed) {
           proj.consumed = true;
           proj.hitbox.active = false;
@@ -1734,6 +1763,10 @@ export function createPlayerEffects(
   }
 
   function spawnZoneEffect(spec: ZoneEffectSpec): void {
+    const hasCustomSlash = customSlashPrimary !== null;
+    const customPrimary = customSlashPrimary ?? 0x38bdf8;
+    const customAccent = customSlashCore ?? 0xe0f2fe;
+
     if (spec.kind === 'starfall') {
       const { x, z, groundY } = spec;
       const bonusDamage = spec.bonusDamage ?? 0;
@@ -1741,7 +1774,7 @@ export function createPlayerEffects(
       group.position.set(x, groundY, z);
 
       const pillarMat = new THREE.MeshBasicMaterial({
-        color: 0xa855f7,
+        color: hasCustomSlash ? customPrimary : 0xa855f7,
         transparent: true,
         opacity: 0.56,
         side: THREE.DoubleSide,
@@ -1753,7 +1786,7 @@ export function createPlayerEffects(
       group.add(pillar);
 
       const coreMat = new THREE.MeshBasicMaterial({
-        color: 0xf3e8ff,
+        color: hasCustomSlash ? customAccent : 0xf3e8ff,
         transparent: true,
         opacity: 0.85,
         blending: THREE.AdditiveBlending,
@@ -1764,7 +1797,7 @@ export function createPlayerEffects(
       group.add(core);
 
       const ringMat = new THREE.MeshBasicMaterial({
-        color: 0xd8b4fe,
+        color: hasCustomSlash ? customPrimary : 0xd8b4fe,
         transparent: true,
         opacity: 0.9,
         side: THREE.DoubleSide,
@@ -1780,8 +1813,8 @@ export function createPlayerEffects(
       group.add(ring);
 
       scene.add(group);
-      spawnImpactRing(x, z, 0xa855f7, 0.7, 3.8, 0.42, groundY + 0.08);
-      spawnBurstParticles(x, groundY + 1.0, z, 0xc084fc, 20, 7.5, 0.5);
+      spawnImpactRing(x, z, hasCustomSlash ? customPrimary : 0xa855f7, 0.7, 3.8, 0.42, groundY + 0.08);
+      spawnBurstParticles(x, groundY + 1.0, z, hasCustomSlash ? customAccent : 0xc084fc, 20, 7.5, 0.5);
 
       starfallZones.push({
         mesh: group,
@@ -1795,6 +1828,9 @@ export function createPlayerEffects(
         duration: 1.05,
         pulseIndex: 0,
         bonusDamage,
+        hasCustomColor: hasCustomSlash,
+        primaryColor: customPrimary,
+        accentColor: customAccent,
       });
       return;
     }
@@ -1816,7 +1852,7 @@ export function createPlayerEffects(
       group.add(core);
 
       const diskMat = new THREE.MeshBasicMaterial({
-        color: 0x9333ea,
+        color: hasCustomSlash ? customPrimary : 0x9333ea,
         transparent: true,
         opacity: 0.78,
         side: THREE.DoubleSide,
@@ -1832,7 +1868,7 @@ export function createPlayerEffects(
       group.add(disk);
 
       const outerRingMat = new THREE.MeshBasicMaterial({
-        color: 0xc084fc,
+        color: hasCustomSlash ? customAccent : 0xc084fc,
         transparent: true,
         opacity: 0.9,
         side: THREE.DoubleSide,
@@ -1848,8 +1884,8 @@ export function createPlayerEffects(
       group.add(outerRing);
 
       scene.add(group);
-      spawnImpactRing(x, z, 0x9333ea, 4.2, 0.6, 0.45, groundY + 0.05);
-      spawnBurstParticles(x, groundY + 1.0, z, 0xa855f7, 22, 7.0, 0.48);
+      spawnImpactRing(x, z, hasCustomSlash ? customPrimary : 0x9333ea, 4.2, 0.6, 0.45, groundY + 0.05);
+      spawnBurstParticles(x, groundY + 1.0, z, hasCustomSlash ? customAccent : 0xa855f7, 22, 7.0, 0.48);
 
       blackHoleZones.push({
         mesh: group,
@@ -1864,17 +1900,22 @@ export function createPlayerEffects(
         pullTickTimer: 0,
         detonated: false,
         bonusDamage,
+        hasCustomColor: hasCustomSlash,
+        primaryColor: customPrimary,
+        accentColor: customAccent,
       });
       return;
     }
 
     // arrow_rain
     const { x: centerX, z: centerZ, groundY } = spec;
+    const rainPrimary = hasCustomSlash ? customPrimary : 0xfacc15;
+    const rainAccent = hasCustomSlash ? customAccent : 0xfef08a;
     const ringGroup = new THREE.Group();
     ringGroup.position.set(centerX, groundY + 0.045, centerZ);
 
     const outerMat = new THREE.MeshBasicMaterial({
-      color: 0xfacc15,
+      color: rainPrimary,
       transparent: true,
       opacity: 0.85,
       side: THREE.DoubleSide,
@@ -1890,7 +1931,7 @@ export function createPlayerEffects(
     ringGroup.add(outer);
 
     const fillMat = new THREE.MeshBasicMaterial({
-      color: 0xfef08a,
+      color: rainAccent,
       transparent: true,
       opacity: 0.16,
       side: THREE.DoubleSide,
@@ -1921,6 +1962,8 @@ export function createPlayerEffects(
       spawnedCount: 0,
       totalArrows: 14,
       arrows: [],
+      primaryColor: rainPrimary,
+      accentColor: rainAccent,
     });
   }
 
@@ -1935,6 +1978,10 @@ export function createPlayerEffects(
     damagePerTick: number
   ): BeamZoneHandle {
     const isOrbital = kind === 'orbital_cannon';
+    const hasCustomSlash = customSlashPrimary !== null;
+    const beamOuterColor = hasCustomSlash ? customSlashPrimary! : (isOrbital ? 0xfacc15 : 0xa855f7);
+    const beamCoreColor = customSlashCore ?? (isOrbital ? 0xfef9c3 : 0xe0f2fe);
+    const beamHitColor = hasCustomSlash ? customSlashPrimary! : (isOrbital ? 0xfacc15 : 0xc084fc);
     const length = isOrbital ? 16.0 : 14.0;
     const radius = isOrbital ? 1.15 : 0.85;
     const group = new THREE.Group();
@@ -1942,7 +1989,7 @@ export function createPlayerEffects(
     group.rotation.y = Math.atan2(dirX, dirZ);
 
     const outerMat = new THREE.MeshBasicMaterial({
-      color: isOrbital ? 0xfacc15 : 0xa855f7,
+      color: beamOuterColor,
       transparent: true,
       opacity: 0.68,
       side: THREE.DoubleSide,
@@ -1956,7 +2003,7 @@ export function createPlayerEffects(
     group.add(outerCyl);
 
     const coreMat = new THREE.MeshBasicMaterial({
-      color: isOrbital ? 0xfef9c3 : 0xe0f2fe,
+      color: beamCoreColor,
       transparent: true,
       opacity: 0.94,
       blending: THREE.AdditiveBlending,
@@ -2011,7 +2058,7 @@ export function createPlayerEffects(
         isUlt: isOrbital,
         isCrit: beamCrit.isCrit,
         onHit: (hitX, hitZ) => {
-          spawnBurstParticles(hitX, startY, hitZ, isOrbital ? 0xfacc15 : 0xc084fc, 8, 5.2, 0.25);
+          spawnBurstParticles(hitX, startY, hitZ, beamHitColor, 8, 5.2, 0.25);
         },
       },
     };
@@ -2086,6 +2133,10 @@ export function createPlayerEffects(
   }
 
   function spawnUltEffect(spec: UltEffectSpec): void {
+    const hasCustomSlash = customSlashPrimary !== null;
+    const customPrimary = customSlashPrimary ?? 0x38bdf8;
+    const customAccent = customSlashCore ?? 0xe0f2fe;
+
     if (spec.kind === 'katana_thunder') {
       const tx = spec.isVertical ? spec.x + (Math.random() - 0.5) * 0.8 : (spec.targetX ?? spec.x);
       const ty = spec.isVertical ? spec.y + 11.5 : (spec.targetY ?? spec.y + 0.9);
@@ -2098,7 +2149,7 @@ export function createPlayerEffects(
         ty,
         tz,
         spec.scale ?? 1.0,
-        spec.colorHex ?? 0xe11d48,
+        hasCustomSlash ? customPrimary : (spec.colorHex ?? 0xe11d48),
         spec.isVertical ? 0.34 : 0.25
       );
       return;
@@ -2114,13 +2165,17 @@ export function createPlayerEffects(
         slot.maxLife = 0.24;
         slot.startScale = 1.4;
         slot.endScale = 2.85;
-        const color = spec.crimsonAccent
+        const color = hasCustomSlash
           ? k === 0
-            ? 0xfb7185
-            : 0xfde047
-          : k === 0
-            ? 0x38bdf8
-            : 0x2dd4bf;
+            ? customPrimary
+            : customAccent
+          : spec.crimsonAccent
+            ? k === 0
+              ? 0xfb7185
+              : 0xfde047
+            : k === 0
+              ? 0x38bdf8
+              : 0x2dd4bf;
         slot.mesh.material.color.setHex(color);
         slot.mesh.material.opacity = 0.92;
         slot.mesh.position.set(
@@ -2144,7 +2199,9 @@ export function createPlayerEffects(
       const fwdZ = Math.cos(spec.facingYaw);
       const cx = spec.x + fwdX * 1.1;
       const cz = spec.z + fwdZ * 1.1;
-      const colors = [0x38bdf8, 0x2dd4bf, 0xfb7185, 0xfde047];
+      const colors = hasCustomSlash
+        ? [customPrimary, customAccent, customPrimary, customAccent]
+        : [0x38bdf8, 0x2dd4bf, 0xfb7185, 0xfde047];
       for (let k = 0; k < 4; k++) {
         const slot = acquireSlashArcSlot();
         slot.active = true;
@@ -2163,9 +2220,9 @@ export function createPlayerEffects(
         slot.mesh.scale.setScalar(1.65);
         slot.mesh.visible = true;
       }
-      spawnImpactRing(cx, cz, 0x2dd4bf, 0.8, 6.2, 0.38, spec.groundY + 0.055);
-      spawnImpactRing(cx, cz, 0xfb7185, 0.5, 5.2, 0.34, spec.groundY + 0.078);
-      spawnImpactRing(cx, cz, 0xfef08a, 0.35, 3.8, 0.28, spec.groundY + 0.098);
+      spawnImpactRing(cx, cz, hasCustomSlash ? customPrimary : 0x2dd4bf, 0.8, 6.2, 0.38, spec.groundY + 0.055);
+      spawnImpactRing(cx, cz, hasCustomSlash ? customAccent : 0xfb7185, 0.5, 5.2, 0.34, spec.groundY + 0.078);
+      spawnImpactRing(cx, cz, hasCustomSlash ? customAccent : 0xfef08a, 0.35, 3.8, 0.28, spec.groundY + 0.098);
       return;
     }
 
@@ -2179,7 +2236,7 @@ export function createPlayerEffects(
 
       const arcGeo = createCrescentWaveGeometry(isFinale ? 2.2 : 1.5, isFinale ? 5.6 : 4.2);
       const arcMat = new THREE.MeshBasicMaterial({
-        color: isFinale ? 0xfacc15 : 0xa855f7,
+        color: hasCustomSlash ? customPrimary : (isFinale ? 0xfacc15 : 0xa855f7),
         transparent: true,
         opacity: 0.94,
         side: THREE.DoubleSide,
@@ -2196,7 +2253,7 @@ export function createPlayerEffects(
       const rMax = isFinale ? 7.6 : 6.2;
       const r1Geo = new THREE.RingGeometry(rMax - 0.75, rMax, 48);
       const ring1Mat = new THREE.MeshBasicMaterial({
-        color: 0x9333ea,
+        color: hasCustomSlash ? customPrimary : 0x9333ea,
         transparent: true,
         opacity: 0.88,
         side: THREE.DoubleSide,
@@ -2215,7 +2272,7 @@ export function createPlayerEffects(
 
       const r2Geo = new THREE.RingGeometry(rMax * 0.55, rMax * 0.68, 42);
       const ring2Mat = new THREE.MeshBasicMaterial({
-        color: isFinale ? 0xfde047 : 0xe11d48,
+        color: hasCustomSlash ? customAccent : (isFinale ? 0xfde047 : 0xe11d48),
         transparent: true,
         opacity: 0.9,
         side: THREE.DoubleSide,
@@ -2260,7 +2317,7 @@ export function createPlayerEffects(
 
       const fillGeo = new THREE.CircleGeometry(radius * 0.96, 48);
       const fillMat = new THREE.MeshBasicMaterial({
-        color: 0x4c1d95,
+        color: hasCustomSlash ? customPrimary : 0x4c1d95,
         transparent: true,
         opacity: 0.18,
         side: THREE.DoubleSide,
@@ -2279,7 +2336,7 @@ export function createPlayerEffects(
 
       const outerGeo = new THREE.RingGeometry(radius - 0.42, radius, 54);
       const outerMat = new THREE.MeshBasicMaterial({
-        color: 0xfacc15,
+        color: hasCustomSlash ? customPrimary : 0xfacc15,
         transparent: true,
         opacity: 0.9,
         side: THREE.DoubleSide,
@@ -2298,7 +2355,7 @@ export function createPlayerEffects(
 
       const innerGeo = new THREE.RingGeometry(radius * 0.52, radius * 0.62, 6);
       const innerMat = new THREE.MeshBasicMaterial({
-        color: 0xf43f5e,
+        color: hasCustomSlash ? customAccent : 0xf43f5e,
         transparent: true,
         opacity: 0.85,
         side: THREE.DoubleSide,
@@ -2316,7 +2373,7 @@ export function createPlayerEffects(
       materials.push(innerMat);
 
       const prismMat = new THREE.MeshBasicMaterial({
-        color: 0xfef08a,
+        color: hasCustomSlash ? customAccent : 0xfef08a,
         transparent: true,
         opacity: 0.92,
         blending: THREE.AdditiveBlending,
@@ -2363,7 +2420,7 @@ export function createPlayerEffects(
 
       const bladeGeo = new THREE.BoxGeometry(0.92, 4.6, 0.26);
       const bladeMat = new THREE.MeshBasicMaterial({
-        color: 0x6b21a8,
+        color: hasCustomSlash ? customPrimary : 0x6b21a8,
         transparent: true,
         opacity: 0.94,
       });
@@ -2375,7 +2432,7 @@ export function createPlayerEffects(
 
       const tipGeo = new THREE.ConeGeometry(0.65, 1.35, 4);
       const tipMat = new THREE.MeshBasicMaterial({
-        color: 0xfacc15,
+        color: hasCustomSlash ? customAccent : 0xfacc15,
         transparent: true,
         opacity: 0.96,
         blending: THREE.AdditiveBlending,
@@ -2391,7 +2448,7 @@ export function createPlayerEffects(
 
       const fullerGeo = new THREE.BoxGeometry(0.24, 4.4, 0.34);
       const fullerMat = new THREE.MeshBasicMaterial({
-        color: 0xfde047,
+        color: hasCustomSlash ? customAccent : 0xfde047,
         transparent: true,
         opacity: 0.95,
         blending: THREE.AdditiveBlending,
@@ -2415,7 +2472,7 @@ export function createPlayerEffects(
 
       const ringGeo = new THREE.RingGeometry(5.6, 6.45, 48);
       const ringMat = new THREE.MeshBasicMaterial({
-        color: 0xc084fc,
+        color: hasCustomSlash ? customPrimary : 0xc084fc,
         transparent: true,
         opacity: 0.82,
         side: THREE.DoubleSide,
@@ -2434,7 +2491,7 @@ export function createPlayerEffects(
 
       const pillarGeo = new THREE.CylinderGeometry(2.8, 4.8, 12.0, 24, 1, true);
       const pillarMat = new THREE.MeshBasicMaterial({
-        color: 0xa855f7,
+        color: hasCustomSlash ? customPrimary : 0xa855f7,
         transparent: true,
         opacity: 0,
         side: THREE.DoubleSide,
@@ -2465,6 +2522,8 @@ export function createPlayerEffects(
         slamTime: 0.22,
         duration: 0.95,
         impactDone: false,
+        primaryColor: hasCustomSlash ? customPrimary : 0xa855f7,
+        accentColor: hasCustomSlash ? customAccent : 0xfacc15,
       });
       return;
     }
@@ -2478,7 +2537,7 @@ export function createPlayerEffects(
 
       const outerGeo = new THREE.CylinderGeometry(3.2, 4.6, 14.0, 28, 1, true);
       const outerMat = new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
+        color: hasCustomSlash ? customPrimary : 0x38bdf8,
         transparent: true,
         opacity: 0.72,
         side: THREE.DoubleSide,
@@ -2493,7 +2552,7 @@ export function createPlayerEffects(
 
       const coreGeo = new THREE.CylinderGeometry(1.35, 2.0, 14.0, 18);
       const coreMat = new THREE.MeshBasicMaterial({
-        color: 0xfef9c3,
+        color: hasCustomSlash ? customAccent : 0xfef9c3,
         transparent: true,
         opacity: 0.92,
         blending: THREE.AdditiveBlending,
@@ -2507,7 +2566,7 @@ export function createPlayerEffects(
 
       const ringGeo1 = new THREE.RingGeometry(0.8, 1.35, 42);
       const ringMat1 = new THREE.MeshBasicMaterial({
-        color: 0xfacc15,
+        color: hasCustomSlash ? customAccent : 0xfacc15,
         transparent: true,
         opacity: 0.92,
         side: THREE.DoubleSide,
@@ -2526,7 +2585,7 @@ export function createPlayerEffects(
 
       const ringGeo2 = new THREE.RingGeometry(0.6, 1.15, 42);
       const ringMat2 = new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
+        color: hasCustomSlash ? customPrimary : 0x38bdf8,
         transparent: true,
         opacity: 0.88,
         side: THREE.DoubleSide,
@@ -2573,6 +2632,7 @@ export function createPlayerEffects(
         elapsed: 0,
         duration: 0.92,
         secondBurstDone: false,
+        accentColor: hasCustomSlash ? customAccent : 0xfef08a,
       });
       return;
     }
@@ -2588,7 +2648,7 @@ export function createPlayerEffects(
 
       const geo1 = new THREE.TorusGeometry(4.4 * sc, isFinale ? 0.34 : 0.24, 8, 48, Math.PI * (isFinale ? 1.92 : 1.65));
       const mat1 = new THREE.MeshBasicMaterial({
-        color: 0xf43f5e,
+        color: hasCustomSlash ? customPrimary : 0xf43f5e,
         transparent: true,
         opacity: 0.94,
         blending: THREE.AdditiveBlending,
@@ -2603,7 +2663,7 @@ export function createPlayerEffects(
 
       const geo2 = new THREE.TorusGeometry(5.5 * sc, isFinale ? 0.26 : 0.18, 8, 48, Math.PI * (isFinale ? 1.85 : 1.5));
       const mat2 = new THREE.MeshBasicMaterial({
-        color: isFinale ? 0xfde047 : 0xfda4af,
+        color: hasCustomSlash ? customAccent : (isFinale ? 0xfde047 : 0xfda4af),
         transparent: true,
         opacity: 0.9,
         blending: THREE.AdditiveBlending,
@@ -2618,7 +2678,7 @@ export function createPlayerEffects(
 
       const groundGeo = new THREE.RingGeometry(4.8 * sc, 6.2 * sc, 48);
       const groundMat = new THREE.MeshBasicMaterial({
-        color: 0xe11d48,
+        color: hasCustomSlash ? customPrimary : 0xe11d48,
         transparent: true,
         opacity: 0.86,
         side: THREE.DoubleSide,
@@ -2657,6 +2717,8 @@ export function createPlayerEffects(
     const radius = spec.radius ?? 8.4;
     const totalArrows = spec.totalArrows ?? 28;
     const isEclipse = Boolean(spec.eclipsePalette);
+    const rainPrimary = hasCustomSlash ? customPrimary : (isEclipse ? 0xf43f5e : 0xfacc15);
+    const rainAccent = hasCustomSlash ? customAccent : (isEclipse ? 0xfacc15 : 0x38bdf8);
     const geometries: THREE.BufferGeometry[] = [];
     const materials: THREE.Material[] = [];
 
@@ -2665,7 +2727,7 @@ export function createPlayerEffects(
 
     const outerGeo = new THREE.RingGeometry(radius - 0.38, radius, 54);
     const outerMat = new THREE.MeshBasicMaterial({
-      color: isEclipse ? 0xf43f5e : 0xfacc15,
+      color: rainPrimary,
       transparent: true,
       opacity: 0.9,
       side: THREE.DoubleSide,
@@ -2684,7 +2746,7 @@ export function createPlayerEffects(
 
     const fillGeo = new THREE.CircleGeometry(radius - 0.12, 48);
     const fillMat = new THREE.MeshBasicMaterial({
-      color: isEclipse ? 0xfacc15 : 0x38bdf8,
+      color: rainAccent,
       transparent: true,
       opacity: 0.15,
       side: THREE.DoubleSide,
@@ -2718,6 +2780,8 @@ export function createPlayerEffects(
       totalArrows,
       pulseIndex: 0,
       arrows: [],
+      primaryColor: rainPrimary,
+      accentColor: rainAccent,
     });
   }
 
@@ -2746,6 +2810,8 @@ export function createPlayerEffects(
       _iridColor.setHSL(h, 0.88, 0.62);
       sharedMats.customWaveOuter.color.copy(_iridColor);
       sharedMats.glideRibbonOuter.color.copy(_iridColor);
+      sharedMats.orbRing.color.copy(_iridColor);
+      sharedMats.arrowShaft.color.copy(_iridColor);
       customSlashPrimary = _iridColor.getHex();
       currentTrailColor = customSlashPrimary;
       _iridColor.setHSL((h + 0.18) % 1, 0.92, 0.74);
@@ -2896,7 +2962,7 @@ export function createPlayerEffects(
         spawnImpactRing(
           z.x,
           z.z,
-          isFinalPulse ? 0xfacc15 : 0xc084fc,
+          z.hasCustomColor ? z.primaryColor : (isFinalPulse ? 0xfacc15 : 0xc084fc),
           0.55,
           isFinalPulse ? 4.0 : 3.5,
           0.28,
@@ -2906,7 +2972,7 @@ export function createPlayerEffects(
           z.x,
           z.groundY + 1.1,
           z.z,
-          isFinalPulse ? 0xfacc15 : 0xe9d5ff,
+          z.hasCustomColor ? z.accentColor : (isFinalPulse ? 0xfacc15 : 0xe9d5ff),
           isFinalPulse ? 14 : 10,
           6.8,
           0.34
@@ -2950,12 +3016,28 @@ export function createPlayerEffects(
             16,
             -1.15,
             (hx, hz) => {
-              spawnBurstParticles(hx, bh.groundY + 0.9, hz, 0xc084fc, 4, 3.2, 0.2);
+              spawnBurstParticles(
+                hx,
+                bh.groundY + 0.9,
+                hz,
+                bh.hasCustomColor ? bh.accentColor : 0xc084fc,
+                4,
+                3.2,
+                0.2
+              );
             },
             3,
             bh.groundY
           );
-          spawnImpactRing(bh.x, bh.z, 0x9333ea, 4.4, 0.7, 0.22, bh.groundY + 0.05);
+          spawnImpactRing(
+            bh.x,
+            bh.z,
+            bh.hasCustomColor ? bh.primaryColor : 0x9333ea,
+            4.4,
+            0.7,
+            0.22,
+            bh.groundY + 0.05
+          );
         }
 
         if (bh.elapsed >= bh.pullDuration) {
@@ -2967,7 +3049,15 @@ export function createPlayerEffects(
             96 + bh.bonusDamage,
             1.9,
             (hx, hz) => {
-              spawnBurstParticles(hx, bh.groundY + 1.0, hz, 0xe9d5ff, 12, 7.2, 0.36);
+              spawnBurstParticles(
+                hx,
+                bh.groundY + 1.0,
+                hz,
+                bh.hasCustomColor ? bh.accentColor : 0xe9d5ff,
+                12,
+                7.2,
+                0.36
+              );
             },
             3,
             bh.groundY,
@@ -2979,8 +3069,24 @@ export function createPlayerEffects(
             false,
             4.5
           );
-          spawnImpactRing(bh.x, bh.z, 0xc084fc, 0.5, 5.0, 0.38, bh.groundY + 0.1);
-          spawnBurstParticles(bh.x, bh.groundY + 1.0, bh.z, 0xf3e8ff, 28, 9.5, 0.45);
+          spawnImpactRing(
+            bh.x,
+            bh.z,
+            bh.hasCustomColor ? bh.primaryColor : 0xc084fc,
+            0.5,
+            5.0,
+            0.38,
+            bh.groundY + 0.1
+          );
+          spawnBurstParticles(
+            bh.x,
+            bh.groundY + 1.0,
+            bh.z,
+            bh.hasCustomColor ? bh.accentColor : 0xf3e8ff,
+            28,
+            9.5,
+            0.45
+          );
           soundManager.playBossSlam();
         }
       } else {
@@ -3078,7 +3184,7 @@ export function createPlayerEffects(
             a.x,
             zone.groundY + 0.28,
             a.z,
-            0xfacc15,
+            zone.primaryColor,
             isFinalArrow ? 14 : 8,
             isFinalArrow ? 6.8 : 5.2,
             0.26
@@ -3086,7 +3192,7 @@ export function createPlayerEffects(
           spawnImpactRing(
             a.x,
             a.z,
-            0xfef08a,
+            zone.accentColor,
             0.28,
             isFinalArrow ? 3.2 : 1.85,
             0.24,
@@ -3186,7 +3292,7 @@ export function createPlayerEffects(
             220,
             2.3,
             (hx, hz) => {
-              spawnBurstParticles(hx, m.groundY + 0.9, hz, 0xfacc15, 10, 6.6, 0.36);
+              spawnBurstParticles(hx, m.groundY + 0.9, hz, m.accentColor, 10, 6.6, 0.36);
             },
             3,
             m.groundY,
@@ -3197,10 +3303,10 @@ export function createPlayerEffects(
             true,
             true
           );
-          spawnImpactRing(m.tx, m.tz, 0xa855f7, 0.8, 6.5, 0.44, m.groundY + 0.08);
-          spawnImpactRing(m.tx, m.tz, 0xfacc15, 0.5, 5.4, 0.38, m.groundY + 0.085);
-          spawnBurstParticles(m.tx, m.groundY + 0.9, m.tz, 0xfacc15, 26, 10.2, 0.46);
-          spawnBurstParticles(m.tx, m.groundY + 0.9, m.tz, 0xa855f7, 22, 9.0, 0.44);
+          spawnImpactRing(m.tx, m.tz, m.primaryColor, 0.8, 6.5, 0.44, m.groundY + 0.08);
+          spawnImpactRing(m.tx, m.tz, m.accentColor, 0.5, 5.4, 0.38, m.groundY + 0.085);
+          spawnBurstParticles(m.tx, m.groundY + 0.9, m.tz, m.accentColor, 26, 10.2, 0.46);
+          spawnBurstParticles(m.tx, m.groundY + 0.9, m.tz, m.primaryColor, 22, 9.0, 0.44);
           soundManager.playBossSlam();
         }
       } else {
@@ -3276,7 +3382,7 @@ export function createPlayerEffects(
           true,
           true
         );
-        spawnBurstParticles(c.x, c.groundY + 1.2, c.z, 0xfef08a, 24, 9.6, 0.44);
+        spawnBurstParticles(c.x, c.groundY + 1.2, c.z, c.accentColor, 24, 9.6, 0.44);
       }
       c.group.rotation.y += dt * 3.8;
       c.outerMat.opacity = 0.72 * fade;
@@ -3371,8 +3477,8 @@ export function createPlayerEffects(
         if (a.y <= rz.groundY + 0.18) {
           scene.remove(a.mesh);
           rz.arrows.splice(j, 1);
-          spawnBurstParticles(a.x, rz.groundY + 0.3, a.z, 0xfacc15, 6, 5.0, 0.24);
-          spawnImpactRing(a.x, a.z, 0x38bdf8, 0.3, 1.9, 0.2, rz.groundY + 0.08);
+          spawnBurstParticles(a.x, rz.groundY + 0.3, a.z, rz.primaryColor, 6, 5.0, 0.24);
+          spawnImpactRing(a.x, a.z, rz.accentColor, 0.3, 1.9, 0.2, rz.groundY + 0.08);
         }
       }
 
