@@ -660,6 +660,9 @@ function createLockOnReticle(scene: THREE.Scene): LockOnReticle {
     opacity: 0.92,
     side: THREE.DoubleSide,
     depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
   });
   const outerRing = new THREE.Mesh(outerGeo, outerMat);
   outerRing.rotation.x = -Math.PI / 2;
@@ -672,10 +675,13 @@ function createLockOnReticle(scene: THREE.Scene): LockOnReticle {
     opacity: 0.88,
     side: THREE.DoubleSide,
     depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
   });
   const innerRing = new THREE.Mesh(innerGeo, innerMat);
   innerRing.rotation.x = -Math.PI / 2;
-  innerRing.position.y = 0.02;
+  innerRing.position.y = 0.03;
   group.add(innerRing);
 
   scene.add(group);
@@ -863,8 +869,25 @@ function triggerUltimate(): void {
 
   const pos = combatSession.player.mesh.position;
   const cfg = WEAPON_CONFIGS[combatSession.player.getCurrentWeapon()];
-  spawnBurst(pos.x, pos.y + 1.0, pos.z, 0xfacc15, 18, 6.0, 0.48);
-  spawnBurst(pos.x, pos.y + 0.85, pos.z, cfg.themeColor, 14, 5.2, 0.42);
+  const customTrail = resolveCustomTrailPalette(saveData.equippedCosmetics.trailStyle);
+  spawnBurst(
+    pos.x,
+    pos.y + 1.0,
+    pos.z,
+    customTrail ? customTrail.accentColor : 0xfacc15,
+    18,
+    6.0,
+    0.48
+  );
+  spawnBurst(
+    pos.x,
+    pos.y + 0.85,
+    pos.z,
+    customTrail ? customTrail.primaryColor : cfg.themeColor,
+    14,
+    5.2,
+    0.42
+  );
   battleHud.syncUltimate(combatState.ultimateCooldownTimer, ULTIMATE_COOLDOWN_SEC, true);
   battleHud.setEclipseActive(true);
 }
@@ -1221,6 +1244,7 @@ function spawnBossRushWaveBoss(session: CombatSession, spec: BossRushWaveSpec): 
     session.boss.dispose();
     session.boss = null;
   }
+  clearBurstParticles();
   bossCrystalResonanceActive = false;
   combatState.bossShielded = false;
   combatState.lockedTarget = null;
@@ -1875,7 +1899,7 @@ function tick(): void {
         const pulse = 1 + Math.sin(elapsed * 5.2) * 0.05;
         const lockGroundY = session.world.getGroundHeight(lockedPos.x, lockedPos.z);
         session.lockReticle.group.visible = true;
-        session.lockReticle.group.position.set(lockedPos.x, lockGroundY + 0.08, lockedPos.z);
+        session.lockReticle.group.position.set(lockedPos.x, lockGroundY + 0.11, lockedPos.z);
         session.lockReticle.group.scale.setScalar((isBossLock ? 1.65 : 1.02) * pulse);
         session.lockReticle.outerRing.rotation.z += rawDt * 1.6;
         session.lockReticle.innerRing.rotation.z -= rawDt * 2.4;

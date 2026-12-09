@@ -4480,6 +4480,9 @@ export function buildRabbitModel(
       transparent: true,
       opacity: 0.48,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     })
   );
   const contactShadow = new THREE.Mesh(
@@ -4487,7 +4490,7 @@ export function buildRabbitModel(
     contactShadowMat
   );
   contactShadow.rotation.x = -Math.PI / 2;
-  contactShadow.position.y = 0.015;
+  contactShadow.position.y = 0.082;
   root.add(contactShadow);
 
   const slashPivot = new THREE.Group();
@@ -4536,8 +4539,8 @@ export function buildRabbitModel(
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     })
   );
   const slamRing = new THREE.Mesh(
@@ -4545,7 +4548,7 @@ export function buildRabbitModel(
     slamRingMat
   );
   slamRing.rotation.x = -Math.PI / 2;
-  slamRing.position.y = 0.06;
+  slamRing.position.y = 0.12;
   slamRing.visible = false;
   scene.add(slamRing);
 

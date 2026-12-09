@@ -582,9 +582,6 @@ export function createWorld(
       roughness: 0.78,
       metalness: 0.14,
       side: THREE.FrontSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
     })
   );
 
@@ -661,6 +658,7 @@ export function createWorld(
       roughness: 0.26,
       metalness: 0.88,
       side: THREE.FrontSide,
+      depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
@@ -697,6 +695,7 @@ export function createWorld(
       transparent: true,
       opacity: 0.78,
       side: THREE.FrontSide,
+      depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
@@ -722,9 +721,10 @@ export function createWorld(
       roughness: 0.2,
       metalness: 0.25,
       side: THREE.FrontSide,
+      depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     })
   );
 
@@ -741,16 +741,21 @@ export function createWorld(
 
   const runeDeckGlowMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x0c4a6e,
+      color: mapConfig.crystalColor,
       emissive: mapConfig.crystalColor,
       emissiveMap: runeTex,
-      emissiveIntensity: 1.65,
-      roughness: 0.35,
-      metalness: 0.2,
+      alphaMap: runeTex,
+      emissiveIntensity: 1.85,
+      roughness: 0.32,
+      metalness: 0.15,
+      transparent: true,
+      opacity: 0.94,
       side: THREE.FrontSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     })
   );
 
@@ -954,23 +959,23 @@ export function createWorld(
     14
   );
 
-  // 微反光青藍色神聖淺水鏡面（高出地面 +0.035）
+  // 微反光青藍色神聖淺水鏡面（高出地面 +0.085，半徑退讓斜坡起點）
   const waterMirror = new THREE.Mesh(
-    trackGeo(new THREE.CircleGeometry(activeTier1Radius - 1.1, 64)),
+    trackGeo(new THREE.CircleGeometry(activeTier1Radius - 2.3, 64)),
     sacredWaterMat
   );
   waterMirror.rotation.x = -Math.PI / 2;
-  waterMirror.position.set(TIER1_CENTER_X, TIER1_Y + 0.035, TIER1_CENTER_Z);
+  waterMirror.position.set(TIER1_CENTER_X, TIER1_Y + 0.085, TIER1_CENTER_Z);
   waterMirror.receiveShadow = true;
   addToScene(waterMirror);
 
-  // 水面同心圓月神法陣微光環（高出地面 +0.055，錯開水鏡高度）
+  // 水面同心圓月神法陣微光環（高出地面 +0.115，錯開水鏡高度）
   const mirrorRuneRing = new THREE.Mesh(
     trackGeo(new THREE.RingGeometry(8.2, 8.65, 64)),
     runeDeckGlowMat
   );
   mirrorRuneRing.rotation.x = -Math.PI / 2;
-  mirrorRuneRing.position.set(TIER1_CENTER_X, TIER1_Y + 0.055, TIER1_CENTER_Z);
+  mirrorRuneRing.position.set(TIER1_CENTER_X, TIER1_Y + 0.115, TIER1_CENTER_Z);
   addToScene(mirrorRuneRing);
 
   // 水鏡前庭四周點綴 4 座神聖石燈火盆（保持中央戰場開闊）
@@ -1098,35 +1103,35 @@ export function createWorld(
   centerSubFoundation.position.set(0, TIER2_Y - 9.4, 13.5);
   addToScene(centerSubFoundation);
 
-  // 中央平台四方位發光符文軸線（高出地面 +0.038）
+  // 中央平台四方位發光符文軸線（高出地面 +0.095）
   const midRuneStrip = new THREE.Mesh(
     trackGeo(new THREE.PlaneGeometry(2.2, 34)),
     runeDeckGlowMat
   );
   midRuneStrip.rotation.x = -Math.PI / 2;
-  midRuneStrip.position.set(0, TIER2_Y + 0.038, 13.4);
+  midRuneStrip.position.set(0, TIER2_Y + 0.095, 13.4);
   addToScene(midRuneStrip);
 
-  // 5B. 東西向寬闊石橋（第 1 關向右延伸、第 2 關向左延伸，橋頂微降至 Y = 3.97）
+  // 5B. 東西向寬闊石橋（橋頂降至 Y = 3.95 與中央廣場明確錯層）
   const ewBridgeSpan = isExpandedTierStage ? 58 : 48;
   const ewBridgeCenterX = isStage1 ? 4 : isStage2 ? -4 : 0;
   const ewBridgeDeck = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(ewBridgeSpan, 1.4, 16.4)),
     bridgeFloorMat
   );
-  ewBridgeDeck.position.set(ewBridgeCenterX, TIER2_Y - 0.73, 12);
+  ewBridgeDeck.position.set(ewBridgeCenterX, TIER2_Y - 0.75, 12);
   ewBridgeDeck.receiveShadow = true;
   ewBridgeDeck.castShadow = true;
   addToScene(ewBridgeDeck);
 
-  // 東西橋面發光符文帶（高出標準地面 +0.056，與中央符文條錯開高度）
+  // 東西橋面發光符文帶（高出標準地面 +0.125，與中央符文條錯開高度）
   const ewBridgeRune = new THREE.Mesh(
     trackGeo(new THREE.PlaneGeometry(1.8, 36)),
     runeDeckGlowMat
   );
   ewBridgeRune.rotation.x = -Math.PI / 2;
   ewBridgeRune.rotation.z = Math.PI / 2;
-  ewBridgeRune.position.set(0, TIER2_Y + 0.056, 12);
+  ewBridgeRune.position.set(0, TIER2_Y + 0.125, 12);
   addToScene(ewBridgeRune);
 
   // 石橋南北兩側矮石欄與橋墩
@@ -1155,7 +1160,7 @@ export function createWorld(
   // 5C. 西側「朱紅鳥居神社據點」
   buildPlatformWithCliff(
     activeWestX,
-    TIER2_Y,
+    TIER2_Y - 0.02,
     WEST_OUTPOST_Z,
     activeWestRadius + 0.6,
     shrineFloorMat,
@@ -1255,12 +1260,12 @@ export function createWorld(
   }
 
   if (isStage2) {
-    // 第二關專屬：西北腐沼捷徑石橋（X∈[-38, 6.5], Z∈[-11, 2], Y=3.97），連接西祠北端與第二段神橋
+    // 第二關專屬：西北腐沼捷徑石橋（X∈[-38, 6.5], Z∈[-11, 2], 頂面 Y=3.92）
     const nwCausewayDeck = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(44.5, 1.4, 13.0)),
       bridgeFloorMat
     );
-    nwCausewayDeck.position.set(-15.75, TIER2_Y - 0.73, -4.5);
+    nwCausewayDeck.position.set(-15.75, TIER2_Y - 0.78, -4.5);
     nwCausewayDeck.receiveShadow = true;
     nwCausewayDeck.castShadow = true;
     addToScene(nwCausewayDeck);
@@ -1270,7 +1275,7 @@ export function createWorld(
       runeDeckGlowMat
     );
     nwCausewayRune.rotation.x = -Math.PI / 2;
-    nwCausewayRune.position.set(-17.0, TIER2_Y + 0.052, -4.5);
+    nwCausewayRune.position.set(-17.0, TIER2_Y + 0.115, -4.5);
     addToScene(nwCausewayRune);
 
     for (const pierX of [-14, -28]) {
@@ -1309,7 +1314,7 @@ export function createWorld(
       trackGeo(new THREE.BoxGeometry(11.2, 1.4, 21.4)),
       bridgeFloorMat
     );
-    eastFlankCorridor.position.set(27.5, TIER2_Y - 0.73, 22.5);
+    eastFlankCorridor.position.set(27.5, TIER2_Y - 0.79, 22.5);
     eastFlankCorridor.receiveShadow = true;
     eastFlankCorridor.castShadow = true;
     addToScene(eastFlankCorridor);
@@ -1319,7 +1324,7 @@ export function createWorld(
       runeDeckGlowMat
     );
     eastFlankRune.rotation.x = -Math.PI / 2;
-    eastFlankRune.position.set(27.5, TIER2_Y + 0.052, 22.5);
+    eastFlankRune.position.set(27.5, TIER2_Y + 0.105, 22.5);
     addToScene(eastFlankRune);
 
     const eastFlankPier = new THREE.Mesh(
@@ -1334,7 +1339,7 @@ export function createWorld(
       trackGeo(new THREE.BoxGeometry(26.4, 1.4, 9.2)),
       bridgeFloorMat
     );
-    swFlankBridge.position.set(-27.0, TIER2_Y - 0.73, 28.0);
+    swFlankBridge.position.set(-27.0, TIER2_Y - 0.77, 28.0);
     swFlankBridge.receiveShadow = true;
     swFlankBridge.castShadow = true;
     addToScene(swFlankBridge);
@@ -1343,7 +1348,7 @@ export function createWorld(
       trackGeo(new THREE.BoxGeometry(12.2, 1.4, 19.6)),
       bridgeFloorMat
     );
-    westRearConnector.position.set(-37.0, TIER2_Y - 0.74, 21.8);
+    westRearConnector.position.set(-37.0, TIER2_Y - 0.80, 21.8);
     westRearConnector.receiveShadow = true;
     westRearConnector.castShadow = true;
     addToScene(westRearConnector);
@@ -1353,7 +1358,7 @@ export function createWorld(
       runeDeckGlowMat
     );
     swFlankRune.rotation.x = -Math.PI / 2;
-    swFlankRune.position.set(-27.0, TIER2_Y + 0.052, 28.0);
+    swFlankRune.position.set(-27.0, TIER2_Y + 0.105, 28.0);
     addToScene(swFlankRune);
 
     for (const [px, pz] of [[-27.0, 28.0], [-37.0, 24.5]] as const) {
@@ -1376,7 +1381,7 @@ export function createWorld(
     addToScene(nwFlankRamp);
 
     const nwFlankStrip = new THREE.Mesh(
-      createTuckedSlopeGeometry(1.2, 0.06, -30.0, 9.015, -5.0, 4.015, 0.6, 0.16, 0.6, 0.16, 24),
+      createTuckedSlopeGeometry(1.2, 0.04, -30.0, 9.11, -5.0, 4.11, 0.6, 0.24, 0.6, 0.24, 24),
       rampStripMat
     );
     nwFlankStrip.position.x = -27.0;
@@ -1393,7 +1398,7 @@ export function createWorld(
       trackGeo(new THREE.BoxGeometry(13.4, 1.4, 19.6)),
       slateFloorMat
     );
-    nwTier3Terrace.position.set(-25.5, TIER3_Y - 0.72, -38.75);
+    nwTier3Terrace.position.set(-25.5, TIER3_Y - 0.76, -38.75);
     nwTier3Terrace.receiveShadow = true;
     nwTier3Terrace.castShadow = true;
     addToScene(nwTier3Terrace);
@@ -1402,7 +1407,7 @@ export function createWorld(
       trackGeo(new THREE.BoxGeometry(23.2, 1.4, 10.2)),
       bridgeFloorMat
     );
-    westAltarTurnIn.position.set(-18.5, TIER3_Y - 0.73, -43.5);
+    westAltarTurnIn.position.set(-18.5, TIER3_Y - 0.79, -43.5);
     westAltarTurnIn.receiveShadow = true;
     westAltarTurnIn.castShadow = true;
     addToScene(westAltarTurnIn);
@@ -1412,7 +1417,7 @@ export function createWorld(
       runeDeckGlowMat
     );
     nwTier3Rune.rotation.x = -Math.PI / 2;
-    nwTier3Rune.position.set(-19.0, TIER3_Y + 0.052, -43.5);
+    nwTier3Rune.position.set(-19.0, TIER3_Y + 0.105, -43.5);
     addToScene(nwTier3Rune);
 
     const nwTier3Pier = new THREE.Mesh(
@@ -1426,7 +1431,7 @@ export function createWorld(
   // 5D. 東側「白玉星象台據點／中繼補給陣地」
   buildPlatformWithCliff(
     activeEastX,
-    TIER2_Y,
+    TIER2_Y - 0.02,
     EAST_OUTPOST_Z,
     activeEastRadius + 0.6,
     marbleFloorMat,
@@ -1434,12 +1439,12 @@ export function createWorld(
   );
 
   if (isStage1) {
-    // 第一關專屬：東北星象捷徑石橋（X∈[-6.5, 38], Z∈[-11, 2], Y=3.97），免除打完中繼點後走回頭路
+    // 第一關專屬：東北星象捷徑石橋（X∈[-6.5, 38], Z∈[-11, 2], 頂面 Y=3.92），免除打完中繼點後走回頭路
     const neCausewayDeck = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(44.5, 1.4, 13.0)),
       bridgeFloorMat
     );
-    neCausewayDeck.position.set(15.75, TIER2_Y - 0.73, -4.5);
+    neCausewayDeck.position.set(15.75, TIER2_Y - 0.78, -4.5);
     neCausewayDeck.receiveShadow = true;
     neCausewayDeck.castShadow = true;
     addToScene(neCausewayDeck);
@@ -1449,7 +1454,7 @@ export function createWorld(
       runeDeckGlowMat
     );
     neCausewayRune.rotation.x = -Math.PI / 2;
-    neCausewayRune.position.set(17.0, TIER2_Y + 0.052, -4.5);
+    neCausewayRune.position.set(17.0, TIER2_Y + 0.115, -4.5);
     addToScene(neCausewayRune);
 
     for (const pierX of [14, 28]) {
@@ -1462,13 +1467,13 @@ export function createWorld(
     }
   }
 
-  // 星象台地面暗金色天文星盤環（高出地面 +0.036 與 +0.048，啟用 polygonOffset）
+  // 星象台地面暗金色天文星盤環（高出地面 +0.085 與 +0.115，啟用 depthWrite:false 與 polygonOffset）
   const astroRingOuter = new THREE.Mesh(
     trackGeo(new THREE.RingGeometry(10.8, 11.4, 64)),
     groundGoldTrimMat
   );
   astroRingOuter.rotation.x = -Math.PI / 2;
-  astroRingOuter.position.set(activeEastX, TIER2_Y + 0.036, EAST_OUTPOST_Z);
+  astroRingOuter.position.set(activeEastX, TIER2_Y + 0.085, EAST_OUTPOST_Z);
   addToScene(astroRingOuter);
 
   const astroRingInner = new THREE.Mesh(
@@ -1476,7 +1481,7 @@ export function createWorld(
     groundGoldTrimMat
   );
   astroRingInner.rotation.x = -Math.PI / 2;
-  astroRingInner.position.set(activeEastX, TIER2_Y + 0.048, EAST_OUTPOST_Z);
+  astroRingInner.position.set(activeEastX, TIER2_Y + 0.115, EAST_OUTPOST_Z);
   addToScene(astroRingInner);
 
   // 建立希臘凹槽白石柱幾何（可重複用於東側星象台與北側奧林帕斯神殿）
@@ -1610,10 +1615,13 @@ export function createWorld(
         emissiveIntensity: 1.4,
         roughness: 0.3,
         metalness: 0.3,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
         side: THREE.FrontSide,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       })
     );
 
@@ -1636,7 +1644,7 @@ export function createWorld(
       runeRingMat
     );
     groundZoneRing.rotation.x = -Math.PI / 2;
-    groundZoneRing.position.y = 0.045;
+    groundZoneRing.position.y = 0.105;
     grp.add(groundZoneRing);
 
     const floatingCrown = new THREE.Mesh(obeliskCrownGeo, crystalMat);
@@ -1731,9 +1739,9 @@ export function createWorld(
   ramp2Deck.castShadow = true;
   addToScene(ramp2Deck);
 
-  // 神橋中央聖光符文導引帶（高出橋面 +0.045 並斜收進接縫內部）
+  // 神橋中央聖光符文導引帶（高出橋面 +0.11 並斜收進接縫內部）
   const ramp2CenterStrip = new THREE.Mesh(
-    createTuckedSlopeGeometry(1.5, 0.06, -30.0, 9.015, -5.0, 4.015, 0.6, 0.16, 0.6, 0.16, 24),
+    createTuckedSlopeGeometry(1.5, 0.04, -30.0, 9.11, -5.0, 4.11, 0.6, 0.24, 0.6, 0.24, 24),
     rampStripMat
   );
   addToScene(ramp2CenterStrip);
@@ -1794,7 +1802,7 @@ export function createWorld(
   // 7. 第三層最高台 (Y = 9)：第 1、2 關前置祭壇前哨 + 北側神殿本陣
   // =========================================================================
   if (isExpandedTierStage) {
-    buildPlatformWithCliff(0, TIER3_Y, -41, 12.1, slateFloorMat, 20);
+    buildPlatformWithCliff(0, TIER3_Y - 0.02, -41, 12.1, slateFloorMat, 20);
   }
   buildPlatformWithCliff(
     TIER3_CENTER_X,
@@ -1805,13 +1813,13 @@ export function createWorld(
     22
   );
 
-  // 神殿中央暗金與青藍雙環月蝕法陣（分別高出地面 +0.038 與 +0.054）
+  // 神殿中央暗金與青藍雙環月蝕法陣（分別高出地面 +0.095 與 +0.125）
   const templeOuterRing = new THREE.Mesh(
     trackGeo(new THREE.RingGeometry(15.6, 16.4, 72)),
     groundGoldTrimMat
   );
   templeOuterRing.rotation.x = -Math.PI / 2;
-  templeOuterRing.position.set(TIER3_CENTER_X, TIER3_Y + 0.038, activeTier3CenterZ);
+  templeOuterRing.position.set(TIER3_CENTER_X, TIER3_Y + 0.095, activeTier3CenterZ);
   addToScene(templeOuterRing);
 
   const templeInnerRune = new THREE.Mesh(
@@ -1819,7 +1827,7 @@ export function createWorld(
     runeDeckGlowMat
   );
   templeInnerRune.rotation.x = -Math.PI / 2;
-  templeInnerRune.position.set(TIER3_CENTER_X, TIER3_Y + 0.054, activeTier3CenterZ);
+  templeInnerRune.position.set(TIER3_CENTER_X, TIER3_Y + 0.125, activeTier3CenterZ);
   addToScene(templeInnerRune);
 
   // 後方半圓形希臘神殿柱廊（9 根高大凹槽白玉柱 + 弧形神殿橫樑頂冠）
@@ -2118,7 +2126,7 @@ export function createWorld(
     });
     const haloRing = new THREE.Mesh(pillarHaloGeo, haloMat);
     haloRing.rotation.x = -Math.PI / 2;
-    haloRing.position.y = 0.06;
+    haloRing.position.y = 0.1;
     group.add(haloRing);
 
     scene.add(group);
@@ -2433,13 +2441,13 @@ export function createWorld(
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       })
     );
     const coreDisc = new THREE.Mesh(resCoreDiscGeo, coreMat);
     coreDisc.rotation.x = -Math.PI / 2;
-    coreDisc.position.y = 0.055;
+    coreDisc.position.y = 0.09;
     rGroup.add(coreDisc);
 
     const outerMat = trackMat(
@@ -2451,13 +2459,13 @@ export function createWorld(
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       })
     );
     const outerRing = new THREE.Mesh(resOuterRingGeo, outerMat);
     outerRing.rotation.x = -Math.PI / 2;
-    outerRing.position.y = 0.06;
+    outerRing.position.y = 0.115;
     rGroup.add(outerRing);
 
     const innerMat = trackMat(
@@ -2469,13 +2477,13 @@ export function createWorld(
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         polygonOffset: true,
-        polygonOffsetFactor: -3,
-        polygonOffsetUnits: -3,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
       })
     );
     const innerRing = new THREE.Mesh(resInnerRingGeo, innerMat);
     innerRing.rotation.x = -Math.PI / 2;
-    innerRing.position.y = 0.075;
+    innerRing.position.y = 0.14;
     rGroup.add(innerRing);
 
     addToScene(rGroup);
@@ -2558,6 +2566,12 @@ export function createWorld(
       color: 0x1e1922,
       roughness: 0.72,
       metalness: 0.68,
+      transparent: true,
+      opacity: 0.98,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     })
   );
   const trapWarnOuterGeo = trackGeo(new THREE.RingGeometry(0.92, 1.0, 40));
@@ -2576,7 +2590,7 @@ export function createWorld(
 
     const rimMesh = new THREE.Mesh(trapRimGeo, trapRimMat);
     rimMesh.rotation.x = -Math.PI / 2;
-    rimMesh.position.y = 0.03;
+    rimMesh.position.y = 0.095;
     tGroup.add(rimMesh);
 
     const grateMat = trackMat(
@@ -2586,11 +2600,17 @@ export function createWorld(
         emissiveIntensity: 0.45,
         roughness: 0.45,
         metalness: 0.35,
+        transparent: true,
+        opacity: 0.96,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       })
     );
     const grateMesh = new THREE.Mesh(trapGrateGeo, grateMat);
     grateMesh.rotation.x = -Math.PI / 2;
-    grateMesh.position.y = 0.024;
+    grateMesh.position.y = 0.085;
     tGroup.add(grateMesh);
 
     const warnOuterMat = trackMat(
@@ -2601,13 +2621,13 @@ export function createWorld(
         side: THREE.DoubleSide,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       })
     );
     const warnOuterRing = new THREE.Mesh(trapWarnOuterGeo, warnOuterMat);
     warnOuterRing.rotation.x = -Math.PI / 2;
-    warnOuterRing.position.y = 0.06;
+    warnOuterRing.position.y = 0.125;
     warnOuterRing.scale.setScalar(tp.radius);
     warnOuterRing.visible = false;
     tGroup.add(warnOuterRing);
@@ -2626,7 +2646,7 @@ export function createWorld(
     );
     const warnBaseDisc = new THREE.Mesh(trapWarnDiscGeo, warnBaseMat);
     warnBaseDisc.rotation.x = -Math.PI / 2;
-    warnBaseDisc.position.y = 0.06;
+    warnBaseDisc.position.y = 0.105;
     warnBaseDisc.scale.setScalar(tp.radius);
     warnBaseDisc.visible = false;
     tGroup.add(warnBaseDisc);
@@ -2639,13 +2659,13 @@ export function createWorld(
         side: THREE.DoubleSide,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -3,
-        polygonOffsetUnits: -3,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
       })
     );
     const warnFillDisc = new THREE.Mesh(trapWarnDiscGeo, warnFillMat);
     warnFillDisc.rotation.x = -Math.PI / 2;
-    warnFillDisc.position.y = 0.08;
+    warnFillDisc.position.y = 0.145;
     warnFillDisc.scale.setScalar(0.05);
     warnFillDisc.visible = false;
     tGroup.add(warnFillDisc);
@@ -2729,7 +2749,7 @@ export function createWorld(
   }
 
   function spawnCrystalShatterEffects(px: number, py: number, pz: number): void {
-    // 1. 貼地紫金能量衝擊波（y + 0.06 / y + 0.08 與 polygonOffset 防止 Z-fighting）
+    // 1. 貼地紫金能量衝擊波（y + 0.10 / y + 0.13 與 polygonOffset 防止 Z-fighting）
     const outerMat = new THREE.MeshBasicMaterial({
       color: 0xc084fc,
       transparent: true,
@@ -2743,7 +2763,7 @@ export function createWorld(
     });
     const outerMesh = new THREE.Mesh(sharedShockOuterGeo, outerMat);
     outerMesh.rotation.x = -Math.PI / 2;
-    outerMesh.position.set(px, py + 0.06, pz);
+    outerMesh.position.set(px, py + 0.1, pz);
     scene.add(outerMesh);
 
     const innerMat = new THREE.MeshBasicMaterial({
@@ -2759,7 +2779,7 @@ export function createWorld(
     });
     const innerMesh = new THREE.Mesh(sharedShockInnerGeo, innerMat);
     innerMesh.rotation.x = -Math.PI / 2;
-    innerMesh.position.set(px, py + 0.08, pz);
+    innerMesh.position.set(px, py + 0.13, pz);
     scene.add(innerMesh);
 
     crystalShockwaves.push({
@@ -2852,7 +2872,7 @@ export function createWorld(
       });
       const outerMesh = new THREE.Mesh(sharedShockOuterGeo, outerMat);
       outerMesh.rotation.x = -Math.PI / 2;
-      outerMesh.position.set(px, py + 0.06, pz);
+      outerMesh.position.set(px, py + 0.1, pz);
       scene.add(outerMesh);
 
       const innerMat = new THREE.MeshBasicMaterial({
@@ -2868,7 +2888,7 @@ export function createWorld(
       });
       const innerMesh = new THREE.Mesh(sharedShockInnerGeo, innerMat);
       innerMesh.rotation.x = -Math.PI / 2;
-      innerMesh.position.set(px, py + 0.08, pz);
+      innerMesh.position.set(px, py + 0.13, pz);
       scene.add(innerMesh);
 
       crystalShockwaves.push({

@@ -348,9 +348,6 @@ export function createSkyRuinsWorld(
       roughness: 0.68,
       metalness: 0.14,
       side: THREE.FrontSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
     })
   );
 
@@ -392,6 +389,7 @@ export function createSkyRuinsWorld(
       roughness: 0.26,
       metalness: 0.88,
       side: THREE.FrontSide,
+      depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
@@ -420,19 +418,21 @@ export function createSkyRuinsWorld(
 
   const groundRuneMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x0c4a6e,
+      color: 0x38bdf8,
       emissive: 0x38bdf8,
       emissiveMap: runeTex,
-      emissiveIntensity: 1.7,
-      roughness: 0.34,
-      metalness: 0.2,
+      alphaMap: runeTex,
+      emissiveIntensity: 1.85,
+      roughness: 0.3,
+      metalness: 0.15,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.94,
       side: THREE.FrontSide,
       depthWrite: false,
+      blending: THREE.AdditiveBlending,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     })
   );
 
@@ -903,7 +903,7 @@ export function createSkyRuinsWorld(
     groundGoldTrimMat
   );
   forecourtRing.rotation.x = -Math.PI / 2;
-  forecourtRing.position.set(ISLAND1_X, ISLAND1_Y + 0.038, ISLAND1_Z);
+  forecourtRing.position.set(ISLAND1_X, ISLAND1_Y + 0.095, ISLAND1_Z);
   addToScene(forecourtRing);
 
   buildTempleColumn(-11.2, ISLAND1_Y, 58.2, 1.0, false);
@@ -939,15 +939,15 @@ export function createSkyRuinsWorld(
     glideGuideMat
   );
   stub1LipGlow.rotation.x = -Math.PI / 2;
-  stub1LipGlow.position.set(0, STUB1_SOUTH_TOP_Y + 0.05, STUB1_SOUTH_Z_TOP + 0.45);
+  stub1LipGlow.position.set(0, STUB1_SOUTH_TOP_Y + 0.1, STUB1_SOUTH_Z_TOP + 0.45);
   addToScene(stub1LipGlow);
 
-  // 斷橋 1 北端接橋殘面 (z = 36.5 -> 29.0, y = 1.0)
+  // 斷橋 1 北端接橋殘面 (z = 36.5 -> 29.0, 頂面略低於中島 Y=0.97 防共面)
   const stub1North = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(9.2, 1.15, 8.2)),
     stubFloorMat
   );
-  stub1North.position.set(0, ISLAND2_Y - 0.575, 32.8);
+  stub1North.position.set(0, ISLAND2_Y - 0.605, 32.8);
   stub1North.receiveShadow = true;
   stub1North.castShadow = enableShadows;
   addToScene(stub1North);
@@ -975,7 +975,7 @@ export function createSkyRuinsWorld(
     groundRuneMat
   );
   centralRuneStrip.rotation.x = -Math.PI / 2;
-  centralRuneStrip.position.set(0, ISLAND2_Y + 0.042, 13.0);
+  centralRuneStrip.position.set(0, ISLAND2_Y + 0.095, 13.0);
   addToScene(centralRuneStrip);
 
   const centralCrossStrip = new THREE.Mesh(
@@ -983,7 +983,7 @@ export function createSkyRuinsWorld(
     groundRuneMat
   );
   centralCrossStrip.rotation.x = -Math.PI / 2;
-  centralCrossStrip.position.set(0, ISLAND2_Y + 0.056, WING_Z);
+  centralCrossStrip.position.set(0, ISLAND2_Y + 0.125, WING_Z);
   addToScene(centralCrossStrip);
 
   // 中央神殿四角與側翼掩護殘破石柱（提供遠程火力掩護並構成繞背切入視覺軸線）
@@ -1012,7 +1012,7 @@ export function createSkyRuinsWorld(
       glideGuideMat
     );
     launchLipGlow.rotation.x = -Math.PI / 2;
-    launchLipGlow.position.set(side * 14.75, 0.6, 49.95);
+    launchLipGlow.position.set(side * 14.75, 0.65, 49.95);
     addToScene(launchLipGlow);
 
     buildFloatingRoundIsland(side * 15.5, 0.6, 42.0, 4.9, stubFloorMat, 6.5);
@@ -1022,14 +1022,14 @@ export function createSkyRuinsWorld(
       glideGuideMat
     );
     stepPadGlow.rotation.x = -Math.PI / 2;
-    stepPadGlow.position.set(side * 15.5, 0.64, 42.0);
+    stepPadGlow.position.set(side * 15.5, 0.7, 42.0);
     addToScene(stepPadGlow);
 
     const southBalcony = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(6.5, 1.15, 4.6)),
       stubFloorMat
     );
-    southBalcony.position.set(side * 14.35, ISLAND2_Y - 0.59, 32.0);
+    southBalcony.position.set(side * 14.35, ISLAND2_Y - 0.615, 32.0);
     southBalcony.receiveShadow = true;
     southBalcony.castShadow = enableShadows;
     addToScene(southBalcony);
@@ -1063,7 +1063,7 @@ export function createSkyRuinsWorld(
       trackGeo(new THREE.BoxGeometry(5.2, 1.15, 8.0)),
       stubFloorMat
     );
-    northLandingPad.position.set(side * 16.25, ISLAND2_Y - 0.59, -5.5);
+    northLandingPad.position.set(side * 16.25, ISLAND2_Y - 0.615, -5.5);
     northLandingPad.receiveShadow = true;
     northLandingPad.castShadow = enableShadows;
     addToScene(northLandingPad);
@@ -1083,7 +1083,7 @@ export function createSkyRuinsWorld(
       trackGeo(new THREE.BoxGeometry(9.6, 1.15, 12.0)),
       stubFloorMat
     );
-    wingNorthDeck.position.set(side * 31.75, WING_Y - 0.59, -3.5);
+    wingNorthDeck.position.set(side * 31.75, WING_Y - 0.615, -3.5);
     wingNorthDeck.receiveShadow = true;
     wingNorthDeck.castShadow = enableShadows;
     addToScene(wingNorthDeck);
@@ -1098,7 +1098,7 @@ export function createSkyRuinsWorld(
     addToScene(wingNorthBridgeSlope);
 
     const wingNorthRune = new THREE.Mesh(
-      createTuckedSlopeZ(1.4, 0.05, -28.0, ISLAND3_Y + 0.045, -10.0, WING_Y + 0.045, 0.5, 0.12, 16),
+      createTuckedSlopeZ(1.4, 0.04, -28.0, ISLAND3_Y + 0.11, -10.0, WING_Y + 0.11, 0.5, 0.22, 16),
       groundRuneMat
     );
     wingNorthRune.position.x = side * 32.0;
@@ -1108,7 +1108,7 @@ export function createSkyRuinsWorld(
       trackGeo(new THREE.BoxGeometry(7.2, 1.15, 11.8)),
       stubFloorMat
     );
-    northCornerLanding.position.set(side * 32.0, ISLAND3_Y - 0.59, -33.75);
+    northCornerLanding.position.set(side * 32.0, ISLAND3_Y - 0.605, -33.75);
     northCornerLanding.receiveShadow = true;
     northCornerLanding.castShadow = enableShadows;
     addToScene(northCornerLanding);
@@ -1117,7 +1117,7 @@ export function createSkyRuinsWorld(
       trackGeo(new THREE.BoxGeometry(26.2, 1.15, 8.0)),
       stubFloorMat
     );
-    altarFlankArm.position.set(side * 22.5, ISLAND3_Y - 0.595, -35.5);
+    altarFlankArm.position.set(side * 22.5, ISLAND3_Y - 0.635, -35.5);
     altarFlankArm.receiveShadow = true;
     altarFlankArm.castShadow = enableShadows;
     addToScene(altarFlankArm);
@@ -1127,7 +1127,7 @@ export function createSkyRuinsWorld(
       groundRuneMat
     );
     altarArmRune.rotation.x = -Math.PI / 2;
-    altarArmRune.position.set(side * 21.5, ISLAND3_Y + 0.04, -35.5);
+    altarArmRune.position.set(side * 21.5, ISLAND3_Y + 0.095, -35.5);
     addToScene(altarArmRune);
 
     buildTempleColumn(side * 32.0, WING_Y, 1.2, 0.92, true);
@@ -1148,27 +1148,27 @@ export function createSkyRuinsWorld(
     glideGuideMat
   );
   stub2LipGlow.rotation.x = -Math.PI / 2;
-  stub2LipGlow.position.set(0, STUB2_SOUTH_TOP_Y + 0.05, STUB2_SOUTH_Z_TOP + 0.45);
+  stub2LipGlow.position.set(0, STUB2_SOUTH_TOP_Y + 0.1, STUB2_SOUTH_Z_TOP + 0.45);
   addToScene(stub2LipGlow);
 
-  // 斷橋 2 北端接橋台面 (z = -19.5 -> -26.5, y = 2.0)
+  // 斷橋 2 北端接橋台面 (z = -19.5 -> -26.5, 頂面 Y=1.95 錯開前哨島)
   const stub2North = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(10.4, 1.25, 7.6)),
     stubFloorMat
   );
-  stub2North.position.set(0, ISLAND3_Y - 0.625, -22.8);
+  stub2North.position.set(0, ISLAND3_Y - 0.675, -22.8);
   stub2North.receiveShadow = true;
   stub2North.castShadow = enableShadows;
   addToScene(stub2North);
 
   // 5C. 北側前哨平台「月蝕終焉前哨 3A」與連接聖壇的寬闊神道
-  buildFloatingRoundIsland(0, ISLAND3_Y - 0.015, ISLAND3A_Z, ISLAND3A_R + 0.4, stubFloorMat, 12);
+  buildFloatingRoundIsland(0, ISLAND3_Y - 0.025, ISLAND3A_Z, ISLAND3A_R + 0.4, stubFloorMat, 12);
 
   const causeway3 = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(15.0, 1.25, 9.2)),
     stubFloorMat
   );
-  causeway3.position.set(0, ISLAND3_Y - 0.632, -42.5);
+  causeway3.position.set(0, ISLAND3_Y - 0.665, -42.5);
   causeway3.receiveShadow = true;
   causeway3.castShadow = enableShadows;
   addToScene(causeway3);
@@ -1178,7 +1178,7 @@ export function createSkyRuinsWorld(
     groundRuneMat
   );
   causewayRuneStrip.rotation.x = -Math.PI / 2;
-  causewayRuneStrip.position.set(0, ISLAND3_Y + 0.042, -42.5);
+  causewayRuneStrip.position.set(0, ISLAND3_Y + 0.095, -42.5);
   addToScene(causewayRuneStrip);
 
   // 5D. 北側決戰島「月蝕終焉聖壇 3B」(Boss Altar)
@@ -1189,7 +1189,7 @@ export function createSkyRuinsWorld(
     groundGoldTrimMat
   );
   altarOuterRing.rotation.x = -Math.PI / 2;
-  altarOuterRing.position.set(0, ISLAND3_Y + 0.04, ISLAND3_Z);
+  altarOuterRing.position.set(0, ISLAND3_Y + 0.095, ISLAND3_Z);
   addToScene(altarOuterRing);
 
   const altarInnerRune = new THREE.Mesh(
@@ -1197,7 +1197,7 @@ export function createSkyRuinsWorld(
     groundRuneMat
   );
   altarInnerRune.rotation.x = -Math.PI / 2;
-  altarInnerRune.position.set(0, ISLAND3_Y + 0.06, ISLAND3_Z);
+  altarInnerRune.position.set(0, ISLAND3_Y + 0.125, ISLAND3_Z);
   addToScene(altarInnerRune);
 
   // 聖壇後方碎裂希臘白玉神殿柱廊
@@ -1255,7 +1255,7 @@ export function createSkyRuinsWorld(
     const deckMesh = new THREE.Mesh(deckGeo, deckMat);
     group.add(deckMesh);
 
-    const runeGeo = createTuckedSlopeZ(2.2, 0.06, zNorth, yNorth + 0.045, zSouth, ySouth + 0.045, 0.3, 0.08, 12);
+    const runeGeo = createTuckedSlopeZ(2.2, 0.06, zNorth, yNorth + 0.105, zSouth, ySouth + 0.105, 0.3, 0.08, 12);
     const runeMat = trackMat(
       new THREE.MeshBasicMaterial({
         color: 0xe0f2fe,
@@ -1272,7 +1272,7 @@ export function createSkyRuinsWorld(
     const runeStripMesh = new THREE.Mesh(runeGeo, runeMat);
     group.add(runeStripMesh);
 
-    const railGeoL = createTuckedSlopeZ(0.24, 0.18, zNorth, yNorth + 0.06, zSouth, ySouth + 0.06, 0.3, 0.08, 10);
+    const railGeoL = createTuckedSlopeZ(0.24, 0.18, zNorth, yNorth + 0.115, zSouth, ySouth + 0.115, 0.3, 0.08, 10);
     const railLMat = trackMat(
       new THREE.MeshBasicMaterial({
         color: 0xfde047,
@@ -1281,8 +1281,8 @@ export function createSkyRuinsWorld(
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -3,
-        polygonOffsetUnits: -3,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
       })
     );
     const railL = new THREE.Mesh(railGeoL, railLMat);
@@ -1413,7 +1413,7 @@ export function createSkyRuinsWorld(
     );
     const haloRing = new THREE.Mesh(pylonHaloGeo, haloMat);
     haloRing.rotation.x = -Math.PI / 2;
-    haloRing.position.y = 0.05;
+    haloRing.position.y = 0.1;
     group.add(haloRing);
 
     addToScene(group);
@@ -1551,13 +1551,13 @@ export function createSkyRuinsWorld(
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       })
     );
     const coreDisc = new THREE.Mesh(resCoreGeo, coreMat);
     coreDisc.rotation.x = -Math.PI / 2;
-    coreDisc.position.y = 0.05;
+    coreDisc.position.y = 0.09;
     rGroup.add(coreDisc);
 
     const outerMat = trackMat(
@@ -1569,13 +1569,13 @@ export function createSkyRuinsWorld(
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       })
     );
     const outerRing = new THREE.Mesh(resOuterGeo, outerMat);
     outerRing.rotation.x = -Math.PI / 2;
-    outerRing.position.y = 0.06;
+    outerRing.position.y = 0.115;
     rGroup.add(outerRing);
 
     const innerMat = trackMat(
@@ -1587,13 +1587,13 @@ export function createSkyRuinsWorld(
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         polygonOffset: true,
-        polygonOffsetFactor: -3,
-        polygonOffsetUnits: -3,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
       })
     );
     const innerRing = new THREE.Mesh(resInnerGeo, innerMat);
     innerRing.rotation.x = -Math.PI / 2;
-    innerRing.position.y = 0.075;
+    innerRing.position.y = 0.14;
     rGroup.add(innerRing);
 
     addToScene(rGroup);
@@ -1622,7 +1622,14 @@ export function createSkyRuinsWorld(
   const pylonShockwaves: PylonShockwaveVfx[] = [];
   const sharedRingGeo = trackGeo(new THREE.RingGeometry(0.65, 1.0, 36));
 
-  function spawnPylonWaveVfx(x: number, y: number, z: number, colorHex: number): void {
+  function spawnPylonWaveVfx(
+    x: number,
+    y: number,
+    z: number,
+    colorHex: number,
+    offsetLayer = 0
+  ): void {
+    const offset = -2 - offsetLayer;
     const mat = new THREE.MeshBasicMaterial({
       color: colorHex,
       transparent: true,
@@ -1631,12 +1638,12 @@ export function createSkyRuinsWorld(
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       polygonOffset: true,
-      polygonOffsetFactor: -3,
-      polygonOffsetUnits: -3,
+      polygonOffsetFactor: offset,
+      polygonOffsetUnits: offset,
     });
     const mesh = new THREE.Mesh(sharedRingGeo, mat);
     mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(x, y + 0.08, z);
+    mesh.position.set(x, y + 0.1 + offsetLayer * 0.025, z);
     scene.add(mesh);
     pylonShockwaves.push({ mesh, mat, life: 0.52, maxLife: 0.52 });
   }
@@ -1937,8 +1944,8 @@ export function createSkyRuinsWorld(
           grantedSkyResonanceBuff = true;
 
           hb.onHit?.(rp.data.x, rp.data.z);
-          spawnPylonWaveVfx(rp.data.x, rp.data.y, rp.data.z, 0x38bdf8);
-          spawnPylonWaveVfx(rp.data.x, rp.data.y + 0.02, rp.data.z, 0xfde047);
+          spawnPylonWaveVfx(rp.data.x, rp.data.y, rp.data.z, 0x38bdf8, 0);
+          spawnPylonWaveVfx(rp.data.x, rp.data.y, rp.data.z, 0xfde047, 1);
           soundManager.playMagicCast();
           soundManager.playPickupShard();
           break;

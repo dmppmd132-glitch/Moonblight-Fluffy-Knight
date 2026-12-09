@@ -1,6 +1,6 @@
 /**
  * 《月蝕之刃：絨毛騎士》豪華版多部位外觀搭配商城 — 純資料設定表與型別定義
- * 涵蓋 4 大部位分類（頭飾 / 背飾披風 / 毛色塗裝 / 刀光殘影），每類 9 款共 36 款，
+ * 涵蓋 4 大部位分類（頭飾 / 背飾披風 / 毛色塗裝 / 刀光殘影），每類 13 款共 52 款（含 4 大主題系列套裝），
  * 支援與現有造型、披風、武器自由混搭，並提供分層定價梯度（0 💎 預設至高階傳說稀有款）。
  */
 
@@ -17,7 +17,11 @@ export type HeadgearCosmeticId =
   | 'oni_twin_horns'
   | 'golden_laurel_wreath'
   | 'starlight_halo_ring'
-  | 'eclipse_mini_crown';
+  | 'eclipse_mini_crown'
+  | 'bloodmoon_crescent_crown'
+  | 'astral_holo_visor'
+  | 'kitsune_thunder_crest'
+  | 'abyssal_ghostfire_horns';
 
 export type BackCosmeticId =
   | 'starlight_ribbon_scarf'
@@ -28,7 +32,11 @@ export type BackCosmeticId =
   | 'platinum_royal_cape'
   | 'obsidian_dark_wings'
   | 'seraph_holy_wings'
-  | 'eclipse_back_halo';
+  | 'eclipse_back_halo'
+  | 'bloodmoon_dharma_wheel'
+  | 'astral_thruster_wings'
+  | 'nine_tail_thunder_tails'
+  | 'abyssal_tattered_shroud';
 
 export type FurColorCosmeticId =
   | 'snow_knight_fur'
@@ -39,7 +47,11 @@ export type FurColorCosmeticId =
   | 'obsidian_shadow_fur'
   | 'bloodmoon_crimson_fur'
   | 'abyss_violet_fur'
-  | 'platinum_radiance_fur';
+  | 'platinum_radiance_fur'
+  | 'hierophant_crimson_fur'
+  | 'titanium_starblue_fur'
+  | 'thunder_white_gold_fur'
+  | 'abyss_mist_violet_fur';
 
 export type TrailStyleCosmeticId =
   | 'default_moon_silver'
@@ -50,7 +62,11 @@ export type TrailStyleCosmeticId =
   | 'crimson_eclipse_trail'
   | 'violet_thunder_trail'
   | 'starlight_gold_trail'
-  | 'prism_nebula_trail';
+  | 'prism_nebula_trail'
+  | 'bloodmoon_crack_trail'
+  | 'cyber_plasma_trail'
+  | 'violet_lightning_trail'
+  | 'abyssal_cyan_flame_trail';
 
 export type AnyCosmeticId =
   | HeadgearCosmeticId
@@ -74,7 +90,11 @@ export type HeadgearTemplateKind =
   | 'oni_horns'
   | 'laurel_wreath'
   | 'starlight_halo'
-  | 'eclipse_crown';
+  | 'eclipse_crown'
+  | 'bloodmoon_crown'
+  | 'holo_visor'
+  | 'kitsune_crest'
+  | 'ghostfire_crown';
 
 export type BackTemplateKind =
   | 'ribbon_scarf'
@@ -85,7 +105,11 @@ export type BackTemplateKind =
   | 'royal_cape'
   | 'dark_wings'
   | 'holy_wings'
-  | 'eclipse_wheel';
+  | 'eclipse_wheel'
+  | 'bloodmoon_wheel'
+  | 'mecha_wings'
+  | 'nine_tails'
+  | 'phantom_cloak';
 
 export interface CosmeticBaseMeta {
   id: AnyCosmeticId;
@@ -97,6 +121,8 @@ export interface CosmeticBaseMeta {
   rarity: CosmeticRarity;
   accentHex: string;
   swatchHex: string;
+  /** 所屬主題套裝名稱（若為四大主題套裝單品則顯示標籤與篩選） */
+  themeSet?: string;
 }
 
 export interface HeadgearCosmeticItem extends CosmeticBaseMeta {
@@ -344,6 +370,70 @@ export const HEADGEAR_CATALOG: readonly HeadgearCosmeticItem[] = [
     secondaryColor: 0xe2e8f0,
     glowColor: 0xf43f5e,
   },
+  {
+    id: 'bloodmoon_crescent_crown',
+    category: 'headgear',
+    name: '彎月神冠',
+    subtitle: 'Bloodmoon Hierophant Crown',
+    summary: '血月神官專屬赤金神冠，懸浮血蝕彎月映照赤晶神徽',
+    price: 135,
+    rarity: 'epic',
+    accentHex: '#f87171',
+    swatchHex: '#b91c1c',
+    themeSet: '血月神官',
+    template: 'bloodmoon_crown',
+    primaryColor: 0x7f1d1d,
+    secondaryColor: 0xfbbf24,
+    glowColor: 0xef4444,
+  },
+  {
+    id: 'astral_holo_visor',
+    category: 'headgear',
+    name: '全息護目面甲',
+    subtitle: 'Astral Mecha Holo-Visor',
+    summary: '星界機甲鈦銀額箍搭流線全息青藍光幕護目鏡與雙翼天線',
+    price: 150,
+    rarity: 'epic',
+    accentHex: '#38bdf8',
+    swatchHex: '#0ea5e9',
+    themeSet: '星界機甲',
+    template: 'holo_visor',
+    primaryColor: 0xcbd5e1,
+    secondaryColor: 0x334155,
+    glowColor: 0x22d3ee,
+  },
+  {
+    id: 'kitsune_thunder_crest',
+    category: 'headgear',
+    name: '靈狐額飾',
+    subtitle: 'Thunder Kitsune Brow Crest',
+    summary: '雷鳴妖狐鎏金狐面額飾配閃耀紫電靈紋與御神勾玉',
+    price: 160,
+    rarity: 'epic',
+    accentHex: '#c084fc',
+    swatchHex: '#9333ea',
+    themeSet: '雷鳴妖狐',
+    template: 'kitsune_crest',
+    primaryColor: 0xf8fafc,
+    secondaryColor: 0xfacc15,
+    glowColor: 0xa855f7,
+  },
+  {
+    id: 'abyssal_ghostfire_horns',
+    category: 'headgear',
+    name: '幽火角冠',
+    subtitle: 'Abyssal Ghostfire Crown',
+    summary: '深淵幽靈冥鐵枯角冠，角尖燃起漂浮不滅的幽冥青魂火',
+    price: 95,
+    rarity: 'rare',
+    accentHex: '#2dd4bf',
+    swatchHex: '#0f766e',
+    themeSet: '深淵幽靈',
+    template: 'ghostfire_crown',
+    primaryColor: 0x1e1b2e,
+    secondaryColor: 0x64748b,
+    glowColor: 0x2dd4bf,
+  },
 ];
 
 export const BACK_CATALOG: readonly BackCosmeticItem[] = [
@@ -489,6 +579,74 @@ export const BACK_CATALOG: readonly BackCosmeticItem[] = [
     primaryColor: 0xfbbf24,
     secondaryColor: 0x1e293b,
     glowColor: 0x38bdf8,
+    replacesBaseCape: true,
+  },
+  {
+    id: 'bloodmoon_dharma_wheel',
+    category: 'back',
+    name: '血月浮游法輪背飾',
+    subtitle: 'Bloodmoon Floating Dharma Wheel',
+    summary: '雙層逆旋的血蝕赤金法輪與六枚祭司星珠，威嚴壓迫感十足',
+    price: 225,
+    rarity: 'legendary',
+    accentHex: '#ef4444',
+    swatchHex: '#991b1b',
+    themeSet: '血月神官',
+    template: 'bloodmoon_wheel',
+    primaryColor: 0x991b1b,
+    secondaryColor: 0xfbbf24,
+    glowColor: 0xf87171,
+    replacesBaseCape: true,
+  },
+  {
+    id: 'astral_thruster_wings',
+    category: 'back',
+    name: '光翼推進器背飾',
+    subtitle: 'Astral Plasma Thruster Wings',
+    summary: '鈦銀推進背包展開六片電漿全息能量光翼，高速機動姿態滿點',
+    price: 240,
+    rarity: 'legendary',
+    accentHex: '#22d3ee',
+    swatchHex: '#0284c7',
+    themeSet: '星界機甲',
+    template: 'mecha_wings',
+    primaryColor: 0x94a3b8,
+    secondaryColor: 0x1e293b,
+    glowColor: 0x38bdf8,
+    replacesBaseCape: true,
+  },
+  {
+    id: 'nine_tail_thunder_tails',
+    category: 'back',
+    name: '九尾雷光狐尾背飾',
+    subtitle: 'Nine-Tail Thunder Kitsune Tails',
+    summary: '九道雷白金紋狐尾於身後扇形搖曳，尾尖躍動璀璨紫電弧光',
+    price: 260,
+    rarity: 'legendary',
+    accentHex: '#d8b4fe',
+    swatchHex: '#7e22ce',
+    themeSet: '雷鳴妖狐',
+    template: 'nine_tails',
+    primaryColor: 0xf8fafc,
+    secondaryColor: 0xfacc15,
+    glowColor: 0xa855f7,
+    replacesBaseCape: true,
+  },
+  {
+    id: 'abyssal_tattered_shroud',
+    category: 'back',
+    name: '幽冥殘破披風',
+    subtitle: 'Abyssal Phantom Tattered Shroud',
+    summary: '霧紫鋸齒殘破冥衣伴隨兩縷懸浮幽冥青焰鬼火，隱現深淵鬼影',
+    price: 165,
+    rarity: 'epic',
+    accentHex: '#5eead4',
+    swatchHex: '#3b0764',
+    themeSet: '深淵幽靈',
+    template: 'phantom_cloak',
+    primaryColor: 0x2e1065,
+    secondaryColor: 0x475569,
+    glowColor: 0x14b8a6,
     replacesBaseCape: true,
   },
 ];
@@ -665,6 +823,86 @@ export const FUR_COLOR_CATALOG: readonly FurColorCosmeticItem[] = [
     blushColor: 0xfde047,
     noseColor: 0xfbbf24,
   },
+  {
+    id: 'hierophant_crimson_fur',
+    category: 'furColor',
+    name: '赤蝕暗紅毛色',
+    subtitle: 'Bloodmoon Hierophant Crimson',
+    summary: '深邃赤蝕暗紅絨毛配黑金祭司戰甲，彰顯血月神官肅穆莊嚴',
+    price: 145,
+    rarity: 'epic',
+    accentHex: '#ef4444',
+    swatchHex: '#7f1d1d',
+    themeSet: '血月神官',
+    furColor: 0x6b1420,
+    innerEarColor: 0xfca5a5,
+    sheenColor: 0xf87171,
+    rimRgb: [0.95, 0.28, 0.28],
+    armorColor: 0x1c1917,
+    trimColor: 0xfbbf24,
+    blushColor: 0xf87171,
+    noseColor: 0xfef08a,
+  },
+  {
+    id: 'titanium_starblue_fur',
+    category: 'furColor',
+    name: '鈦銀星藍毛色',
+    subtitle: 'Astral Titanium Star-Blue',
+    summary: '精密鈦銀星藍塗裝絨毛搭冷鋼機甲與電光藍邊飾，星際戰甲質感',
+    price: 155,
+    rarity: 'epic',
+    accentHex: '#38bdf8',
+    swatchHex: '#64748b',
+    themeSet: '星界機甲',
+    furColor: 0xcbd5e1,
+    innerEarColor: 0x38bdf8,
+    sheenColor: 0x7dd3fc,
+    rimRgb: [0.22, 0.78, 0.98],
+    armorColor: 0x1e293b,
+    trimColor: 0x38bdf8,
+    blushColor: 0x7dd3fc,
+    noseColor: 0x0ea5e9,
+  },
+  {
+    id: 'thunder_white_gold_fur',
+    category: 'furColor',
+    name: '雷白金紋毛色',
+    subtitle: 'Thunder Kitsune White-Gold',
+    summary: '雷鳴潔白柔毛綴鎏金護甲紋路與紫電耳內暈光，妖狐神使之姿',
+    price: 170,
+    rarity: 'legendary',
+    accentHex: '#facc15',
+    swatchHex: '#fef3c7',
+    themeSet: '雷鳴妖狐',
+    furColor: 0xfafaf9,
+    innerEarColor: 0xc084fc,
+    sheenColor: 0xfef08a,
+    rimRgb: [0.85, 0.58, 1.0],
+    armorColor: 0x312e81,
+    trimColor: 0xfacc15,
+    blushColor: 0xe9d5ff,
+    noseColor: 0xc084fc,
+  },
+  {
+    id: 'abyss_mist_violet_fur',
+    category: 'furColor',
+    name: '冥夜霧紫毛色',
+    subtitle: 'Abyssal Mist Violet',
+    summary: '冥夜霧紫暗絨配幽冥青飾甲邊與冷灰護具，如幽影漫步深淵',
+    price: 105,
+    rarity: 'rare',
+    accentHex: '#2dd4bf',
+    swatchHex: '#4c1d95',
+    themeSet: '深淵幽靈',
+    furColor: 0x3b2667,
+    innerEarColor: 0x2dd4bf,
+    sheenColor: 0x5eead4,
+    rimRgb: [0.18, 0.85, 0.75],
+    armorColor: 0x0f172a,
+    trimColor: 0x2dd4bf,
+    blushColor: 0x5eead4,
+    noseColor: 0x14b8a6,
+  },
 ];
 
 export const TRAIL_STYLE_CATALOG: readonly TrailStyleCosmeticItem[] = [
@@ -803,6 +1041,70 @@ export const TRAIL_STYLE_CATALOG: readonly TrailStyleCosmeticItem[] = [
     glideColor: 0xe879f9,
     accentColor: 0x38bdf8,
     iridescent: true,
+  },
+  {
+    id: 'bloodmoon_crack_trail',
+    category: 'trailStyle',
+    name: '血月赤金裂痕刀光',
+    subtitle: 'Bloodmoon Crimson-Gold Rift',
+    summary: '深赤血月外弧鑲嵌璀璨赤金核心，無雙與法陣皆綻放神官血金裂痕',
+    price: 190,
+    rarity: 'legendary',
+    accentHex: '#f87171',
+    swatchHex: '#dc2626',
+    themeSet: '血月神官',
+    primaryColor: 0xdc2626,
+    coreColor: 0xfef08a,
+    glideColor: 0xef4444,
+    accentColor: 0xfacc15,
+  },
+  {
+    id: 'cyber_plasma_trail',
+    category: 'trailStyle',
+    name: '賽博電漿刀光',
+    subtitle: 'Cybernetic Plasma Arc',
+    summary: '高壓電漿星藍刀弧配冰青高頻核心，全武器彈道化作數位光刃',
+    price: 210,
+    rarity: 'legendary',
+    accentHex: '#22d3ee',
+    swatchHex: '#0ea5e9',
+    themeSet: '星界機甲',
+    primaryColor: 0x0ea5e9,
+    coreColor: 0xa5f3fc,
+    glideColor: 0x38bdf8,
+    accentColor: 0x22d3ee,
+  },
+  {
+    id: 'violet_lightning_trail',
+    category: 'trailStyle',
+    name: '紫電雷鳴刀光',
+    subtitle: 'Violet Thunder Kitsune Arc',
+    summary: '狂暴紫電弧光包裹耀眼雷金核心，斬擊與箭雨閃耀妖狐神雷',
+    price: 230,
+    rarity: 'legendary',
+    accentHex: '#c084fc',
+    swatchHex: '#9333ea',
+    themeSet: '雷鳴妖狐',
+    primaryColor: 0x9333ea,
+    coreColor: 0xfde047,
+    glideColor: 0xa855f7,
+    accentColor: 0xfacc15,
+  },
+  {
+    id: 'abyssal_cyan_flame_trail',
+    category: 'trailStyle',
+    name: '幽冥青焰刀光',
+    subtitle: 'Abyssal Cyan Soulfire Arc',
+    summary: '幽深青碧魂焰外芒配冷螢青火核心，連段與大招瀰漫幽冥鬼火',
+    price: 180,
+    rarity: 'epic',
+    accentHex: '#2dd4bf',
+    swatchHex: '#0d9488',
+    themeSet: '深淵幽靈',
+    primaryColor: 0x0d9488,
+    coreColor: 0x99f6e4,
+    glideColor: 0x14b8a6,
+    accentColor: 0x5eead4,
   },
 ];
 

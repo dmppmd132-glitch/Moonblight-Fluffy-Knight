@@ -51,6 +51,7 @@ interface BarrierNode {
   curtain: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   beamTop: THREE.Mesh;
   beamMid: THREE.Mesh;
+  floorStrip: THREE.Mesh;
   floorStripMat: THREE.MeshBasicMaterial;
   curtainMat: THREE.MeshBasicMaterial;
   pylonCrystalMat: THREE.MeshStandardMaterial;
@@ -151,7 +152,7 @@ export function createOutpostVisualManager(
     const grp = new THREE.Group();
     grp.position.set(cfg.position.x, cfg.position.y, cfg.position.z);
 
-    // 1. 地面佔領範圍外圈（嚴格錯開 Y=+0.042 與 polygonOffset 防 Z-fighting）
+    // 1. 地面佔領範圍外圈（抬升 Y=+0.115 與錯層 polygonOffset 徹底杜絕 Z-fighting）
     const perimeterGeo = trackGeo(
       new THREE.RingGeometry(Math.max(1, cfg.captureRadius - 0.36), cfg.captureRadius, 56)
     );
@@ -163,16 +164,16 @@ export function createOutpostVisualManager(
         side: THREE.DoubleSide,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       })
     );
     const perimeterMesh = new THREE.Mesh(perimeterGeo, perimeterMat);
     perimeterMesh.rotation.x = -Math.PI / 2;
-    perimeterMesh.position.y = 0.042;
+    perimeterMesh.position.y = 0.115;
     grp.add(perimeterMesh);
 
-    // 2. 地面進度擴張柔光圓盤（Y=+0.035，隨 progress 0~100 由內向外擴張）
+    // 2. 地面進度擴張柔光圓盤（Y=+0.09，隨 progress 0~100 由內向外擴張）
     const fillGeo = trackGeo(new THREE.CircleGeometry(Math.max(1, cfg.captureRadius - 0.42), 48));
     const fillDiscMat = trackMat(
       new THREE.MeshBasicMaterial({
@@ -183,23 +184,23 @@ export function createOutpostVisualManager(
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       })
     );
     const fillDisc = new THREE.Mesh(fillGeo, fillDiscMat);
     fillDisc.rotation.x = -Math.PI / 2;
-    fillDisc.position.y = 0.035;
+    fillDisc.position.y = 0.09;
     fillDisc.scale.setScalar(0.06);
     grp.add(fillDisc);
 
-    // 3. 內圈 12 格分段壓制進度環（Y=+0.068）
+    // 3. 內圈 12 格分段壓制進度環（Y=+0.14）
     const segments: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>[] = [];
     for (let s = 0; s < SEGMENT_COUNT; s++) {
       const seg = new THREE.Mesh(segGeo, unlitSegMat);
       seg.rotation.x = -Math.PI / 2;
       seg.rotation.z = (s / SEGMENT_COUNT) * Math.PI * 2;
-      seg.position.y = 0.068;
+      seg.position.y = 0.14;
       grp.add(seg);
       segments.push(seg);
     }
@@ -369,7 +370,7 @@ export function createOutpostVisualManager(
       floorStripMat
     );
     floorStrip.rotation.x = -Math.PI / 2;
-    floorStrip.position.y = 0.052;
+    floorStrip.position.y = 0.11;
     grp.add(floorStrip);
 
     addObj(grp);
@@ -380,6 +381,7 @@ export function createOutpostVisualManager(
       curtain,
       beamTop,
       beamMid,
+      floorStrip,
       floorStripMat,
       curtainMat,
       pylonCrystalMat,
@@ -474,6 +476,7 @@ export function createOutpostVisualManager(
         b.curtain.visible = true;
         b.beamTop.visible = true;
         b.beamMid.visible = true;
+        b.floorStrip.visible = true;
         b.curtain.scale.y = 1;
         b.curtainMat.opacity = 0.34;
         b.floorStripMat.opacity = 0.62;
@@ -514,6 +517,7 @@ export function createOutpostVisualManager(
           b.curtain.visible = false;
           b.beamTop.visible = false;
           b.beamMid.visible = false;
+          b.floorStrip.visible = false;
           b.floorStripMat.opacity = 0;
           b.pylonCrystalMat.emissiveIntensity = 0.35;
         }

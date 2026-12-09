@@ -779,11 +779,14 @@ export function createBoss(
         transparent: true,
         opacity: 0.5,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       })
     )
   );
   contactShadow.rotation.x = -Math.PI / 2;
-  contactShadow.position.y = 0.02;
+  contactShadow.position.y = 0.082;
   if (isDirewolf) {
     contactShadow.scale.set(0.86, 1.38, 1);
   }
@@ -2391,7 +2394,7 @@ export function createBoss(
   // 2. 動態填充地面紅圈／直線紅毯預警系統（隨 Boss 類型自動套用對應尺寸）
   // =========================================================================
   const telegraphRoot = addObj(new THREE.Group());
-  telegraphRoot.position.y = root.position.y + 0.06;
+  telegraphRoot.position.y = root.position.y + 0.095;
 
   const borderMat = trackMat(
     new THREE.MeshBasicMaterial({
@@ -2401,8 +2404,8 @@ export function createBoss(
       side: THREE.DoubleSide,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
     })
   );
   const baseDangerMat = trackMat(
@@ -2425,8 +2428,8 @@ export function createBoss(
       side: THREE.DoubleSide,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     })
   );
 
@@ -2440,6 +2443,7 @@ export function createBoss(
     borderMat
   );
   slamOuterRing.rotation.x = -Math.PI / 2;
+  slamOuterRing.position.y = 0.035;
   slamTelegraphGroup.add(slamOuterRing);
 
   const slamBaseCircle = new THREE.Mesh(
@@ -2477,6 +2481,7 @@ export function createBoss(
     borderMat
   );
   cleaveOuterArc.rotation.x = -Math.PI / 2;
+  cleaveOuterArc.position.y = 0.035;
   cleaveTelegraphGroup.add(cleaveOuterArc);
 
   const cleaveBaseSector = new THREE.Mesh(
@@ -2502,7 +2507,7 @@ export function createBoss(
     edge.rotation.z = angle;
     edge.position.set(
       Math.sin(angle) * (CLEAVE_RADIUS * 0.5),
-      0.02,
+      0.035,
       Math.cos(angle) * (CLEAVE_RADIUS * 0.5)
     );
     cleaveTelegraphGroup.add(edge);
@@ -2534,17 +2539,17 @@ export function createBoss(
   for (let side = -1; side <= 1; side += 2) {
     const borderSide = new THREE.Mesh(chargeSideGeo, borderMat);
     borderSide.rotation.x = -Math.PI / 2;
-    borderSide.position.set(side * (CHARGE_WIDTH * 0.5), 0.02, CHARGE_LENGTH * 0.5);
+    borderSide.position.set(side * (CHARGE_WIDTH * 0.5), 0.035, CHARGE_LENGTH * 0.5);
     chargeTelegraphGroup.add(borderSide);
   }
   const chargeFrontCap = new THREE.Mesh(chargeEndGeo, borderMat);
   chargeFrontCap.rotation.x = -Math.PI / 2;
-  chargeFrontCap.position.set(0, 0.02, CHARGE_LENGTH);
+  chargeFrontCap.position.set(0, 0.035, CHARGE_LENGTH);
   chargeTelegraphGroup.add(chargeFrontCap);
 
   const chargeBackCap = new THREE.Mesh(chargeEndGeo, borderMat);
   chargeBackCap.rotation.x = -Math.PI / 2;
-  chargeBackCap.position.set(0, 0.02, 0);
+  chargeBackCap.position.set(0, 0.035, 0);
   chargeTelegraphGroup.add(chargeBackCap);
 
   // --- 2D. 猩紅處刑者專屬大招動態紅圈預警（y + 0.06 外框 / y + 0.08 動態填充，結束立即移除釋放） ---
@@ -2585,15 +2590,15 @@ export function createBoss(
       side: THREE.DoubleSide,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
     const outerRing = new THREE.Mesh(
       new THREE.RingGeometry(EXECUTIONER_ULT_RADIUS - 0.22, EXECUTIONER_ULT_RADIUS, 64),
       outerRingMat
     );
     outerRing.rotation.x = -Math.PI / 2;
-    outerRing.position.y = 0.06;
+    outerRing.position.y = 0.115;
     group.add(outerRing);
 
     const baseCircleMat = new THREE.MeshBasicMaterial({
@@ -2611,7 +2616,7 @@ export function createBoss(
       baseCircleMat
     );
     baseCircle.rotation.x = -Math.PI / 2;
-    baseCircle.position.y = 0.06;
+    baseCircle.position.y = 0.095;
     group.add(baseCircle);
 
     const fillCircleMat = new THREE.MeshBasicMaterial({
@@ -2621,15 +2626,15 @@ export function createBoss(
       side: THREE.DoubleSide,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
     const fillCircle = new THREE.Mesh(
       new THREE.CircleGeometry(EXECUTIONER_ULT_RADIUS, 64),
       fillCircleMat
     );
     fillCircle.rotation.x = -Math.PI / 2;
-    fillCircle.position.y = 0.08;
+    fillCircle.position.y = 0.135;
     fillCircle.scale.set(0.01, 0.01, 1);
     group.add(fillCircle);
 
@@ -2640,15 +2645,15 @@ export function createBoss(
       side: THREE.DoubleSide,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
     });
     const innerRuneRing = new THREE.Mesh(
       new THREE.RingGeometry(EXECUTIONER_ULT_RADIUS * 0.42, EXECUTIONER_ULT_RADIUS * 0.48, 8),
       innerRuneMat
     );
     innerRuneRing.rotation.x = -Math.PI / 2;
-    innerRuneRing.position.y = 0.08;
+    innerRuneRing.position.y = 0.148;
     group.add(innerRuneRing);
 
     scene.add(group);
@@ -2669,8 +2674,8 @@ export function createBoss(
       side: THREE.DoubleSide,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
     })
   );
   const safeRingGuideMat = trackMat(
@@ -2681,8 +2686,8 @@ export function createBoss(
       side: THREE.DoubleSide,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     })
   );
 
@@ -2696,6 +2701,7 @@ export function createBoss(
     borderMat
   );
   starInnerBorder.rotation.x = -Math.PI / 2;
+  starInnerBorder.position.y = 0.038;
   starRingTelegraphGroup.add(starInnerBorder);
 
   const starInnerBase = new THREE.Mesh(
@@ -2710,7 +2716,7 @@ export function createBoss(
     fillDangerMat
   );
   starInnerFill.rotation.x = -Math.PI / 2;
-  starInnerFill.position.y = 0.02;
+  starInnerFill.position.y = 0.025;
   starRingTelegraphGroup.add(starInnerFill);
 
   const starSafeGuideRing = new THREE.Mesh(
@@ -2726,7 +2732,7 @@ export function createBoss(
     silverBorderMat
   );
   starOuterInnerBorder.rotation.x = -Math.PI / 2;
-  starOuterInnerBorder.position.y = 0.02;
+  starOuterInnerBorder.position.y = 0.038;
   starRingTelegraphGroup.add(starOuterInnerBorder);
 
   const starOuterBaseRing = new THREE.Mesh(
@@ -2744,8 +2750,8 @@ export function createBoss(
       side: THREE.DoubleSide,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     })
   );
   const starOuterFillRing = new THREE.Mesh(
@@ -2753,7 +2759,7 @@ export function createBoss(
     starOuterFillMat
   );
   starOuterFillRing.rotation.x = -Math.PI / 2;
-  starOuterFillRing.position.y = 0.02;
+  starOuterFillRing.position.y = 0.025;
   starRingTelegraphGroup.add(starOuterFillRing);
 
   const starOuterSweepWave = new THREE.Mesh(
@@ -2761,7 +2767,7 @@ export function createBoss(
     silverBorderMat
   );
   starOuterSweepWave.rotation.x = -Math.PI / 2;
-  starOuterSweepWave.position.y = 0.04;
+  starOuterSweepWave.position.y = 0.052;
   starRingTelegraphGroup.add(starOuterSweepWave);
 
   const starOuterBorder = new THREE.Mesh(
@@ -2769,7 +2775,7 @@ export function createBoss(
     borderMat
   );
   starOuterBorder.rotation.x = -Math.PI / 2;
-  starOuterBorder.position.y = 0.03;
+  starOuterBorder.position.y = 0.038;
   starRingTelegraphGroup.add(starOuterBorder);
 
   // 幻影月光射線直線預警
@@ -2797,7 +2803,7 @@ export function createBoss(
   for (let side = -1; side <= 1; side += 2) {
     const bSide = new THREE.Mesh(beamSideGeo, silverBorderMat);
     bSide.rotation.x = -Math.PI / 2;
-    bSide.position.set(side * (SAINTESS_BEAM_WIDTH * 0.5), 0.03, SAINTESS_BEAM_LENGTH * 0.5);
+    bSide.position.set(side * (SAINTESS_BEAM_WIDTH * 0.5), 0.035, SAINTESS_BEAM_LENGTH * 0.5);
     beamTelegraphGroup.add(bSide);
   }
   const beamEndCap = new THREE.Mesh(
@@ -2805,7 +2811,7 @@ export function createBoss(
     borderMat
   );
   beamEndCap.rotation.x = -Math.PI / 2;
-  beamEndCap.position.set(0, 0.03, SAINTESS_BEAM_LENGTH);
+  beamEndCap.position.set(0, 0.035, SAINTESS_BEAM_LENGTH);
   beamTelegraphGroup.add(beamEndCap);
 
   // 幻影貫穿月光射線光束實體（預先配置並重複利用）
@@ -2839,8 +2845,8 @@ export function createBoss(
       depthWrite: false,
       side: THREE.DoubleSide,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     })
   );
   const beamCoreMesh = new THREE.Mesh(
@@ -2864,7 +2870,7 @@ export function createBoss(
     beamGroundMat
   );
   beamGroundStrip.rotation.x = -Math.PI / 2;
-  beamGroundStrip.position.set(0, 0.08, SAINTESS_BEAM_LENGTH * 0.5);
+  beamGroundStrip.position.set(0, 0.125, SAINTESS_BEAM_LENGTH * 0.5);
   phantomBeamGroup.add(beamGroundStrip);
 
   // 月蝕新星扇形方向預警
@@ -2887,7 +2893,7 @@ export function createBoss(
     silverBorderMat
   );
   novaArcEdge.rotation.x = -Math.PI / 2;
-  novaArcEdge.position.y = 0.02;
+  novaArcEdge.position.y = 0.025;
   novaTelegraphGroup.add(novaArcEdge);
 
   // 月蝕新星追蹤光球物件池
@@ -3025,13 +3031,13 @@ export function createBoss(
           depthWrite: false,
           blending: THREE.AdditiveBlending,
           polygonOffset: true,
-          polygonOffsetFactor: -2,
-          polygonOffsetUnits: -2,
+          polygonOffsetFactor: -3,
+          polygonOffsetUnits: -3,
         })
       );
       const groundRing = new THREE.Mesh(cGroundRingGeo, groundRingMat);
       groundRing.rotation.x = -Math.PI / 2;
-      groundRing.position.y = 0.06;
+      groundRing.position.y = 0.12;
       grp.add(groundRing);
 
       const groundDiscMat = trackMat(
@@ -3043,13 +3049,13 @@ export function createBoss(
           depthWrite: false,
           blending: THREE.AdditiveBlending,
           polygonOffset: true,
-          polygonOffsetFactor: -1,
-          polygonOffsetUnits: -1,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
         })
       );
       const groundDisc = new THREE.Mesh(cGroundDiscGeo, groundDiscMat);
       groundDisc.rotation.x = -Math.PI / 2;
-      groundDisc.position.y = 0.04;
+      groundDisc.position.y = 0.095;
       grp.add(groundDisc);
 
       phaseCrystals.push({
@@ -3123,8 +3129,8 @@ export function createBoss(
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       })
     );
     const mesh = addObj(new THREE.Mesh(sharedShockGeo, mat));
@@ -3229,7 +3235,7 @@ export function createBoss(
     }
     sw.active = true;
     sw.mesh.visible = true;
-    sw.mesh.position.set(x, sampleGroundY(x, z) + 0.08, z);
+    sw.mesh.position.set(x, sampleGroundY(x, z) + 0.11, z);
     sw.mesh.scale.setScalar(0.6);
     sw.mesh.material.color.setHex(colorHex);
     sw.mesh.material.opacity = 0.9;
@@ -3399,7 +3405,7 @@ export function createBoss(
       }
     }
     root.position.y = sampleGroundY(root.position.x, root.position.z);
-    telegraphRoot.position.y = root.position.y + 0.06;
+    telegraphRoot.position.y = root.position.y + 0.095;
   }
 
   function activateSaintessPhase2(): void {
@@ -3430,7 +3436,7 @@ export function createBoss(
   }
 
   function beginAttackTelegraph(type: BossAttackType, playerPos: THREE.Vector3): void {
-    telegraphRoot.position.y = root.position.y + 0.06;
+    telegraphRoot.position.y = root.position.y + 0.095;
     currentAttack = type;
     phaseState = 'telegraph';
     stateTimer = 0;
@@ -5127,6 +5133,14 @@ export function createBoss(
     if (!nextActive) {
       hideAllTelegraphs();
       clearSaintessOrbs();
+      for (let i = 0; i < shockwaves.length; i++) {
+        shockwaves[i].active = false;
+        shockwaves[i].mesh.visible = false;
+      }
+      for (let i = 0; i < sparks.length; i++) {
+        sparks[i].active = false;
+        sparks[i].mesh.visible = false;
+      }
       for (let i = 0; i < phaseCrystals.length; i++) {
         phaseCrystals[i].group.visible = false;
       }
@@ -5137,6 +5151,7 @@ export function createBoss(
       if (wardenParts) wardenParts.coreLight.intensity = 0;
       if (wolfParts) wolfParts.backLight.intensity = 0;
     } else {
+      telegraphRoot.position.y = root.position.y + 0.095;
       if (saintessParts) {
         saintessParts.coreLight.intensity = bossCoreLightBaseIntensity;
         saintessParts.shieldGroup.visible = false;

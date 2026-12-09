@@ -1161,7 +1161,7 @@ export function createPlayerEffects(
     startScale: number,
     endScale: number,
     life: number,
-    y = lastGroundY + 0.08
+    y = lastGroundY + 0.11
   ): void {
     let ir: ImpactRing | null = null;
     for (let i = 0; i < impactRings.length; i++) {
@@ -1198,7 +1198,8 @@ export function createPlayerEffects(
     pitch: number,
     roll: number,
     maxLife = 0.34,
-    outerColorHex = 0xe11d48
+    outerColorHex = 0xe11d48,
+    coreColorHex = 0xffe4e6
   ): void {
     let slot: UltKatanaSlash | null = null;
     for (let i = 0; i < KATANA_FLASH_POOL_SIZE; i++) {
@@ -1220,6 +1221,7 @@ export function createPlayerEffects(
     slot.startScaleX = 1.65;
     slot.endScaleX = 0.14;
     slot.outerMat.color.setHex(outerColorHex);
+    slot.coreMat.color.setHex(coreColorHex);
     slot.outerMat.opacity = 0.94;
     slot.coreMat.opacity = 0.98;
     slot.outerMesh.scale.set(1, 1, length);
@@ -1293,7 +1295,8 @@ export function createPlayerEffects(
         spec.pitch,
         spec.roll,
         spec.maxLife,
-        hasCustomSlash ? customPrimary : spec.colorHex
+        hasCustomSlash ? customPrimary : spec.colorHex,
+        hasCustomSlash ? customAccent : 0xffe4e6
       );
       return;
     }
@@ -1338,8 +1341,8 @@ export function createPlayerEffects(
         0.26,
         secondary
       );
-      spawnImpactRing(fx, fz, color, 0.38, 2.75, 0.24, spec.groundY + 0.065);
-      spawnImpactRing(fx, fz, secondary, 0.28, 2.15, 0.2, spec.groundY + 0.085);
+      spawnImpactRing(fx, fz, color, 0.38, 2.75, 0.24, spec.groundY + 0.095);
+      spawnImpactRing(fx, fz, secondary, 0.28, 2.15, 0.2, spec.groundY + 0.125);
       spawnBurstParticles(fx, spec.y + 0.9, fz, secondary, 12, 7.6, 0.28);
       return;
     }
@@ -1369,7 +1372,7 @@ export function createPlayerEffects(
         slot.mesh.scale.setScalar(slot.startScale);
         slot.mesh.visible = true;
       }
-      spawnImpactRing(cx, cz, color, 0.42, 2.85, 0.26, spec.groundY + 0.06);
+      spawnImpactRing(cx, cz, color, 0.42, 2.85, 0.26, spec.groundY + 0.1);
       spawnBurstParticles(cx, spec.y + 0.85, cz, color, 10, 6.2, 0.34);
       spawnBurstParticles(cx, spec.y + 1.35, cz, secondary, 8, 7.4, 0.38);
       return;
@@ -1397,8 +1400,8 @@ export function createPlayerEffects(
         slot.mesh.scale.setScalar(slot.startScale);
         slot.mesh.visible = true;
       }
-      spawnImpactRing(spec.x, spec.z, color, 0.55, r * 1.05, 0.3, spec.groundY + 0.07);
-      spawnImpactRing(spec.x, spec.z, secondary, 0.35, r * 0.85, 0.25, spec.groundY + 0.09);
+      spawnImpactRing(spec.x, spec.z, color, 0.55, r * 1.05, 0.3, spec.groundY + 0.1);
+      spawnImpactRing(spec.x, spec.z, secondary, 0.35, r * 0.85, 0.25, spec.groundY + 0.13);
       spawnBurstParticles(spec.x, spec.y + 0.95, spec.z, secondary, 16, 8.0, 0.34);
       return;
     }
@@ -1407,8 +1410,8 @@ export function createPlayerEffects(
       const color = hasCustomSlash ? customPrimary : (spec.colorHex ?? 0xf43f5e);
       const secondary = hasCustomSlash ? customAccent : 0xfda4af;
       const r = spec.radius ?? 4.2;
-      spawnImpactRing(spec.x, spec.z, color, r, 0.45, 0.3, spec.groundY + 0.065);
-      spawnImpactRing(spec.x, spec.z, secondary, r * 0.72, 0.3, 0.24, spec.groundY + 0.085);
+      spawnImpactRing(spec.x, spec.z, color, r, 0.45, 0.3, spec.groundY + 0.095);
+      spawnImpactRing(spec.x, spec.z, secondary, r * 0.72, 0.3, 0.24, spec.groundY + 0.125);
       for (let k = 0; k < 2; k++) {
         const slot = acquireSlashArcSlot();
         slot.active = true;
@@ -1431,8 +1434,8 @@ export function createPlayerEffects(
       const color = hasCustomSlash ? customPrimary : (spec.colorHex ?? 0xa855f7);
       const secondary = hasCustomSlash ? customAccent : 0xe9d5ff;
       const r = spec.radius ?? 2.8;
-      spawnImpactRing(spec.x, spec.z, color, 0.45, r, 0.34, spec.groundY + 0.07);
-      spawnImpactRing(spec.x, spec.z, secondary, r * 0.72, r * 1.12, 0.28, spec.groundY + 0.09);
+      spawnImpactRing(spec.x, spec.z, color, 0.45, r, 0.34, spec.groundY + 0.1);
+      spawnImpactRing(spec.x, spec.z, secondary, r * 0.72, r * 1.12, 0.28, spec.groundY + 0.13);
       spawnBurstParticles(spec.x, spec.y + 0.9, spec.z, secondary, 14, 6.2, 0.36);
       return;
     }
@@ -1455,8 +1458,8 @@ export function createPlayerEffects(
       slot.mesh.scale.setScalar(slot.startScale);
       slot.mesh.visible = true;
     }
-    spawnImpactRing(spec.x, spec.z, color, 0.7, r * 1.12, 0.34, spec.groundY + 0.065);
-    spawnImpactRing(spec.x, spec.z, secondary, 0.45, r * 0.88, 0.28, spec.groundY + 0.088);
+    spawnImpactRing(spec.x, spec.z, color, 0.7, r * 1.12, 0.34, spec.groundY + 0.095);
+    spawnImpactRing(spec.x, spec.z, secondary, 0.45, r * 0.88, 0.28, spec.groundY + 0.125);
     spawnBurstParticles(spec.x, spec.y + 0.9, spec.z, color, 20, 9.2, 0.38);
   }
 
@@ -1522,7 +1525,7 @@ export function createPlayerEffects(
         proj.consumed = true;
         proj.hitbox.active = false;
         spawnBurstParticles(hitX, proj.pos.y, hitZ, orbPrimary, 12, 5.2, 0.32);
-        spawnImpactRing(hitX, hitZ, orbAccent, 0.35, 1.45, 0.22, Math.max(0.05, proj.pos.y - 0.9));
+        spawnImpactRing(hitX, hitZ, orbAccent, 0.35, 1.45, 0.22, Math.max(0.11, proj.pos.y - 0.85));
       };
       projectiles.push(proj);
       return;
@@ -1804,16 +1807,16 @@ export function createPlayerEffects(
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       });
       const ring = new THREE.Mesh(sharedGeos.pillarRing, ringMat);
       ring.rotation.x = -Math.PI * 0.5;
-      ring.position.y = 0.06;
+      ring.position.y = 0.1;
       group.add(ring);
 
       scene.add(group);
-      spawnImpactRing(x, z, hasCustomSlash ? customPrimary : 0xa855f7, 0.7, 3.8, 0.42, groundY + 0.08);
+      spawnImpactRing(x, z, hasCustomSlash ? customPrimary : 0xa855f7, 0.7, 3.8, 0.42, groundY + 0.125);
       spawnBurstParticles(x, groundY + 1.0, z, hasCustomSlash ? customAccent : 0xc084fc, 20, 7.5, 0.5);
 
       starfallZones.push({
@@ -1859,12 +1862,12 @@ export function createPlayerEffects(
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       });
       const disk = new THREE.Mesh(sharedGeos.blackHoleDisk, diskMat);
       disk.rotation.x = -Math.PI * 0.5;
-      disk.position.y = 0.065;
+      disk.position.y = 0.095;
       group.add(disk);
 
       const outerRingMat = new THREE.MeshBasicMaterial({
@@ -1875,16 +1878,16 @@ export function createPlayerEffects(
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       });
       const outerRing = new THREE.Mesh(sharedGeos.blackHoleOuter, outerRingMat);
       outerRing.rotation.x = -Math.PI * 0.5;
-      outerRing.position.y = 0.085;
+      outerRing.position.y = 0.125;
       group.add(outerRing);
 
       scene.add(group);
-      spawnImpactRing(x, z, hasCustomSlash ? customPrimary : 0x9333ea, 4.2, 0.6, 0.45, groundY + 0.05);
+      spawnImpactRing(x, z, hasCustomSlash ? customPrimary : 0x9333ea, 4.2, 0.6, 0.45, groundY + 0.105);
       spawnBurstParticles(x, groundY + 1.0, z, hasCustomSlash ? customAccent : 0xa855f7, 22, 7.0, 0.48);
 
       blackHoleZones.push({
@@ -1912,7 +1915,7 @@ export function createPlayerEffects(
     const rainPrimary = hasCustomSlash ? customPrimary : 0xfacc15;
     const rainAccent = hasCustomSlash ? customAccent : 0xfef08a;
     const ringGroup = new THREE.Group();
-    ringGroup.position.set(centerX, groundY + 0.045, centerZ);
+    ringGroup.position.set(centerX, groundY + 0.095, centerZ);
 
     const outerMat = new THREE.MeshBasicMaterial({
       color: rainPrimary,
@@ -1922,12 +1925,12 @@ export function createPlayerEffects(
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
     const outer = new THREE.Mesh(sharedGeos.rainRing, outerMat);
     outer.rotation.x = -Math.PI * 0.5;
-    outer.position.y = 0.02;
+    outer.position.y = 0.025;
     ringGroup.add(outer);
 
     const fillMat = new THREE.MeshBasicMaterial({
@@ -1938,12 +1941,12 @@ export function createPlayerEffects(
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     const fill = new THREE.Mesh(sharedGeos.rainFill, fillMat);
     fill.rotation.x = -Math.PI * 0.5;
-    fill.position.y = 0.008;
+    fill.position.y = 0;
     ringGroup.add(fill);
 
     scene.add(ringGroup);
@@ -2084,7 +2087,8 @@ export function createPlayerEffects(
     z2: number,
     scale = 1.0,
     colorHex = 0xe11d48,
-    maxLife = 0.26
+    maxLife = 0.26,
+    coreColorHex = 0xfef08a
   ): void {
     let slot: UltKatanaThunder | null = null;
     for (let i = 0; i < KATANA_THUNDER_POOL_SIZE; i++) {
@@ -2104,6 +2108,7 @@ export function createPlayerEffects(
     slot.life = maxLife;
     slot.maxLife = maxLife;
     slot.outerMat.color.setHex(colorHex);
+    slot.coreMat.color.setHex(coreColorHex);
     slot.outerMat.opacity = 0.92;
     slot.coreMat.opacity = 0.98;
     slot.group.position.set(0, 0, 0);
@@ -2150,7 +2155,8 @@ export function createPlayerEffects(
         tz,
         spec.scale ?? 1.0,
         hasCustomSlash ? customPrimary : (spec.colorHex ?? 0xe11d48),
-        spec.isVertical ? 0.34 : 0.25
+        spec.isVertical ? 0.34 : 0.25,
+        hasCustomSlash ? customAccent : 0xfef08a
       );
       return;
     }
@@ -2220,9 +2226,9 @@ export function createPlayerEffects(
         slot.mesh.scale.setScalar(1.65);
         slot.mesh.visible = true;
       }
-      spawnImpactRing(cx, cz, hasCustomSlash ? customPrimary : 0x2dd4bf, 0.8, 6.2, 0.38, spec.groundY + 0.055);
-      spawnImpactRing(cx, cz, hasCustomSlash ? customAccent : 0xfb7185, 0.5, 5.2, 0.34, spec.groundY + 0.078);
-      spawnImpactRing(cx, cz, hasCustomSlash ? customAccent : 0xfef08a, 0.35, 3.8, 0.28, spec.groundY + 0.098);
+      spawnImpactRing(cx, cz, hasCustomSlash ? customPrimary : 0x2dd4bf, 0.8, 6.2, 0.38, spec.groundY + 0.095);
+      spawnImpactRing(cx, cz, hasCustomSlash ? customAccent : 0xfb7185, 0.5, 5.2, 0.34, spec.groundY + 0.12);
+      spawnImpactRing(cx, cz, hasCustomSlash ? customAccent : 0xfef08a, 0.35, 3.8, 0.28, spec.groundY + 0.145);
       return;
     }
 
@@ -2260,12 +2266,12 @@ export function createPlayerEffects(
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       });
       const ring1 = new THREE.Mesh(r1Geo, ring1Mat);
       ring1.rotation.x = -Math.PI * 0.5;
-      ring1.position.y = 0.055;
+      ring1.position.y = 0.095;
       group.add(ring1);
       geometries.push(r1Geo);
       materials.push(ring1Mat);
@@ -2279,12 +2285,12 @@ export function createPlayerEffects(
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       });
       const ring2 = new THREE.Mesh(r2Geo, ring2Mat);
       ring2.rotation.x = -Math.PI * 0.5;
-      ring2.position.y = 0.082;
+      ring2.position.y = 0.125;
       group.add(ring2);
       geometries.push(r2Geo);
       materials.push(ring2Mat);
@@ -2324,12 +2330,12 @@ export function createPlayerEffects(
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       });
       const fill = new THREE.Mesh(fillGeo, fillMat);
       fill.rotation.x = -Math.PI * 0.5;
-      fill.position.y = 0.045;
+      fill.position.y = 0.09;
       group.add(fill);
       geometries.push(fillGeo);
       materials.push(fillMat);
@@ -2343,12 +2349,12 @@ export function createPlayerEffects(
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       });
       const outerRing = new THREE.Mesh(outerGeo, outerMat);
       outerRing.rotation.x = -Math.PI * 0.5;
-      outerRing.position.y = 0.065;
+      outerRing.position.y = 0.115;
       group.add(outerRing);
       geometries.push(outerGeo);
       materials.push(outerMat);
@@ -2362,12 +2368,12 @@ export function createPlayerEffects(
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -3,
-        polygonOffsetUnits: -3,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
       });
       const innerRing = new THREE.Mesh(innerGeo, innerMat);
       innerRing.rotation.x = -Math.PI * 0.5;
-      innerRing.position.y = 0.088;
+      innerRing.position.y = 0.14;
       group.add(innerRing);
       geometries.push(innerGeo);
       materials.push(innerMat);
@@ -2479,12 +2485,12 @@ export function createPlayerEffects(
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       });
       const ringMesh = new THREE.Mesh(ringGeo, ringMat);
       ringMesh.rotation.x = -Math.PI * 0.5;
-      ringMesh.position.set(tx, groundY + 0.08, tz);
+      ringMesh.position.set(tx, groundY + 0.105, tz);
       group.add(ringMesh);
       geometries.push(ringGeo);
       materials.push(ringMat);
@@ -2573,12 +2579,12 @@ export function createPlayerEffects(
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       });
       const ringMesh1 = new THREE.Mesh(ringGeo1, ringMat1);
       ringMesh1.rotation.x = -Math.PI * 0.5;
-      ringMesh1.position.y = 0.08;
+      ringMesh1.position.y = 0.1;
       group.add(ringMesh1);
       geometries.push(ringGeo1);
       materials.push(ringMat1);
@@ -2592,12 +2598,12 @@ export function createPlayerEffects(
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       });
       const ringMesh2 = new THREE.Mesh(ringGeo2, ringMat2);
       ringMesh2.rotation.x = -Math.PI * 0.5;
-      ringMesh2.position.y = 0.09;
+      ringMesh2.position.y = 0.128;
       group.add(ringMesh2);
       geometries.push(ringGeo2);
       materials.push(ringMat2);
@@ -2685,12 +2691,12 @@ export function createPlayerEffects(
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       });
       const groundRing = new THREE.Mesh(groundGeo, groundMat);
       groundRing.rotation.x = -Math.PI * 0.5;
-      groundRing.position.y = isFinale ? 0.092 : 0.068;
+      groundRing.position.y = isFinale ? 0.13 : 0.105;
       group.add(groundRing);
       geometries.push(groundGeo);
       materials.push(groundMat);
@@ -2723,7 +2729,7 @@ export function createPlayerEffects(
     const materials: THREE.Material[] = [];
 
     const ringGroup = new THREE.Group();
-    ringGroup.position.set(cx, groundY + 0.055, cz);
+    ringGroup.position.set(cx, groundY + 0.095, cz);
 
     const outerGeo = new THREE.RingGeometry(radius - 0.38, radius, 54);
     const outerMat = new THREE.MeshBasicMaterial({
@@ -2734,8 +2740,8 @@ export function createPlayerEffects(
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
     const outer = new THREE.Mesh(outerGeo, outerMat);
     outer.rotation.x = -Math.PI * 0.5;
@@ -2753,12 +2759,12 @@ export function createPlayerEffects(
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     const fill = new THREE.Mesh(fillGeo, fillMat);
     fill.rotation.x = -Math.PI * 0.5;
-    fill.position.y = 0.008;
+    fill.position.y = 0;
     ringGroup.add(fill);
     geometries.push(fillGeo);
     materials.push(fillMat);
@@ -2842,7 +2848,9 @@ export function createPlayerEffects(
       p.life -= dt;
       if (p.life <= 0) {
         if (p.kind === 'signal_arrow') {
-          spawnBurstParticles(p.pos.x, p.pos.y, p.pos.z, 0xfacc15, 16, 6.2, 0.36);
+          const signalBurstColor =
+            customSlashPrimary !== null ? (customSlashCore ?? customSlashPrimary) : 0xfacc15;
+          spawnBurstParticles(p.pos.x, p.pos.y, p.pos.z, signalBurstColor, 16, 6.2, 0.36);
         }
         if (
           p.kind === 'starlight_arrow' ||
@@ -2966,7 +2974,7 @@ export function createPlayerEffects(
           0.55,
           isFinalPulse ? 4.0 : 3.5,
           0.28,
-          z.groundY + (isFinalPulse ? 0.095 : 0.08)
+          z.groundY + (isFinalPulse ? 0.13 : 0.105)
         );
         spawnBurstParticles(
           z.x,
@@ -3036,7 +3044,7 @@ export function createPlayerEffects(
             4.4,
             0.7,
             0.22,
-            bh.groundY + 0.05
+            bh.groundY + 0.095
           );
         }
 
@@ -3076,7 +3084,7 @@ export function createPlayerEffects(
             0.5,
             5.0,
             0.38,
-            bh.groundY + 0.1
+            bh.groundY + 0.125
           );
           spawnBurstParticles(
             bh.x,
@@ -3196,7 +3204,7 @@ export function createPlayerEffects(
             0.28,
             isFinalArrow ? 3.2 : 1.85,
             0.24,
-            zone.groundY + 0.075
+            zone.groundY + 0.11
           );
           callbacks.emitRadialPulse(
             isFinalArrow ? zone.centerX : a.x,
@@ -3303,8 +3311,8 @@ export function createPlayerEffects(
             true,
             true
           );
-          spawnImpactRing(m.tx, m.tz, m.primaryColor, 0.8, 6.5, 0.44, m.groundY + 0.08);
-          spawnImpactRing(m.tx, m.tz, m.accentColor, 0.5, 5.4, 0.38, m.groundY + 0.085);
+          spawnImpactRing(m.tx, m.tz, m.primaryColor, 0.8, 6.5, 0.44, m.groundY + 0.11);
+          spawnImpactRing(m.tx, m.tz, m.accentColor, 0.5, 5.4, 0.38, m.groundY + 0.135);
           spawnBurstParticles(m.tx, m.groundY + 0.9, m.tz, m.accentColor, 26, 10.2, 0.46);
           spawnBurstParticles(m.tx, m.groundY + 0.9, m.tz, m.primaryColor, 22, 9.0, 0.44);
           soundManager.playBossSlam();
@@ -3478,7 +3486,7 @@ export function createPlayerEffects(
           scene.remove(a.mesh);
           rz.arrows.splice(j, 1);
           spawnBurstParticles(a.x, rz.groundY + 0.3, a.z, rz.primaryColor, 6, 5.0, 0.24);
-          spawnImpactRing(a.x, a.z, rz.accentColor, 0.3, 1.9, 0.2, rz.groundY + 0.08);
+          spawnImpactRing(a.x, a.z, rz.accentColor, 0.3, 1.9, 0.2, rz.groundY + 0.11);
         }
       }
 

@@ -906,7 +906,34 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
   }
 
-  const spawnSkillBurst = playerEffects.spawnBurstParticles;
+  const spawnSkillBurst = (
+    x: number,
+    y: number,
+    z: number,
+    colorHex: number,
+    count: number,
+    speed: number,
+    life: number
+  ): void => {
+    const customTrail = resolveCustomTrailPalette(state.customCosmetics.trailStyle);
+    let resolvedColor = colorHex;
+    // 保留治療回血綠光（0x34d399），其餘連段、重劈與 9 種無雙爆發粒子同步套用自訂刀光色票
+    if (customTrail && colorHex !== 0x34d399) {
+      if (customTrail.iridescent) {
+        resolvedColor = slashMat.color.getHex();
+      } else {
+        const useCoreTone =
+          colorHex === 0xfacc15 ||
+          colorHex === 0xfef08a ||
+          colorHex === 0xffe4e6 ||
+          colorHex === 0xfda4af ||
+          colorHex === 0xe0f2fe ||
+          colorHex === 0xc084fc;
+        resolvedColor = useCoreTone ? customTrail.coreColor : customTrail.primaryColor;
+      }
+    }
+    playerEffects.spawnBurstParticles(x, y, z, resolvedColor, count, speed, life);
+  };
 
   function emitRadialPulse(
     x: number,
@@ -4128,7 +4155,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     const heightAboveGround = Math.max(0, state.y - resolvedGroundY);
     const shadowScale = Math.max(0.45, 1 - heightAboveGround * 0.25);
     contactShadow.scale.setScalar(shadowScale);
-    contactShadow.position.y = -(state.y - resolvedGroundY) + 0.015;
+    contactShadow.position.y = -(state.y - resolvedGroundY) + 0.082;
 
     // 待機呼吸與奔跑彈跳（弓箭全速走射亦維持流暢奔跑腳步！）
     let targetWaistYaw = 0;
@@ -4946,7 +4973,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                 state.slamRingTimer = 0.26;
                 slamRing.position.set(
                   state.x + fwdX * 1.15,
-                  resolvedGroundY + 0.04,
+                  resolvedGroundY + 0.12,
                   state.z + fwdZ * 1.15
                 );
                 slamRing.scale.setScalar(0.5);
@@ -4959,7 +4986,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
                 state.slamRingTimer = 0.26;
                 slamRing.position.set(
                   state.x + fwdX * 1.15,
-                  resolvedGroundY + 0.04,
+                  resolvedGroundY + 0.12,
                   state.z + fwdZ * 1.15
                 );
                 slamRing.scale.setScalar(0.5);
@@ -7185,7 +7212,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         startScale: 0.4,
         endScale: 2.6,
         life: 0.3,
-        y: y + 0.08,
+        y: y + 0.11,
       });
     },
     setPosition: (x: number, y: number, z: number, facingYaw = Math.PI) => {

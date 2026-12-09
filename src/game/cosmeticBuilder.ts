@@ -24,7 +24,9 @@ interface AnimatedTarget {
     | 'wing_l'
     | 'wing_r'
     | 'banner_flutter'
-    | 'scarf_sway';
+    | 'scarf_sway'
+    | 'float_y'
+    | 'tail_sway';
   obj: THREE.Object3D;
   base: number;
   speed: number;
@@ -125,36 +127,61 @@ export function createCosmeticAttachmentsController(
 
   const builtHeadgearCache = new Map<HeadgearCosmeticId, THREE.Group>();
   const builtBackCache = new Map<BackCosmeticId, THREE.Group>();
+  const materialCache = new Map<string, THREE.MeshStandardMaterial>();
   const animatedTargets: AnimatedTarget[] = [];
+
+  // 共用基礎幾何體工廠（重複部位如九尾、光翼片、寶石、火焰皆共用同一份 BufferGeometry）
+  const sharedUnitGeos = {
+    octaGem: trackGeo(new THREE.OctahedronGeometry(1, 0)),
+    boxUnit: trackGeo(new THREE.BoxGeometry(1, 1, 1)),
+    coneSpike: trackGeo(new THREE.ConeGeometry(1, 1, 6)),
+    sphereUnit: trackGeo(new THREE.SphereGeometry(1, 10, 8)),
+    torusThin: trackGeo(new THREE.TorusGeometry(1, 0.055, 8, 28)),
+    crescentArc: trackGeo(new THREE.TorusGeometry(0.145, 0.02, 8, 22, Math.PI * 1.25)),
+    browBand: trackGeo(new THREE.CylinderGeometry(0.416, 0.422, 0.054, 24, 1, true)),
+    foxTailSegment: trackGeo(createHornGeometry(0.56, 0.088, 0.16)),
+    mechaWingBlade: trackGeo(createWingFeatherGeometry(0.56, 0.11)),
+    phantomCapeGeo: trackGeo(createCapePanelGeometry(0.4, 0.72, 0.64, 0.2, true)),
+  };
+
+  const getCachedMat = (
+    color: number,
+    roughness: number,
+    metalness: number,
+    emissive = 0,
+    emissiveIntensity = 0,
+    opacity = 1,
+    side: THREE.Side = THREE.FrontSide
+  ): THREE.MeshStandardMaterial => {
+    const key = `${color}_${roughness}_${metalness}_${emissive}_${emissiveIntensity}_${opacity}_${side}`;
+    let mat = materialCache.get(key);
+    if (!mat) {
+      mat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color,
+          roughness,
+          metalness,
+          emissive,
+          emissiveIntensity,
+          transparent: opacity < 1,
+          opacity,
+          side,
+        })
+      );
+      materialCache.set(key, mat);
+    }
+    return mat;
+  };
 
   let activeHeadgearId: HeadgearCosmeticId | null = null;
   let activeBackId: BackCosmeticId | null = null;
 
   function buildHeadgearGroup(item: HeadgearCosmeticItem): THREE.Group {
     const group = new THREE.Group();
-    const primaryMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: item.primaryColor,
-        roughness: 0.36,
-        metalness: item.template === 'bunny_band' || item.template === 'samurai_band' ? 0.08 : 0.72,
-      })
-    );
-    const secondaryMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: item.secondaryColor,
-        roughness: 0.28,
-        metalness: 0.8,
-      })
-    );
-    const glowMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: item.glowColor,
-        emissive: item.glowColor,
-        emissiveIntensity: 1.85,
-        roughness: 0.16,
-        metalness: 0.15,
-      })
-    );
+    const isClothHead = item.template === 'bunny_band' || item.template === 'samurai_band';
+    const primaryMat = getCachedMat(item.primaryColor, 0.36, isClothHead ? 0.08 : 0.72);
+    const secondaryMat = getCachedMat(item.secondaryColor, 0.28, 0.8);
+    const glowMat = getCachedMat(item.glowColor, 0.16, 0.15, item.glowColor, 1.85);
 
     switch (item.template) {
       case 'bunny_band': {
@@ -446,6 +473,154 @@ export function createCosmeticAttachmentsController(
         crownGroup.add(gem);
         break;
       }
+
+      case 'bloodmoon_crown': {
+        const crownBase = new THREE.Mesh(sharedUnitGeos.torusThin, secondaryMat);
+        crownBase.scale.setScalar(0.175);
+        crownBase.rotation.x = Math.PI * 0.5 - 0.12;
+        crownBase.position.set(0, 0.295, 0.06);
+        group.add(crownBase);
+
+        for (const side of [-1, 1]) {
+          const prong = new THREE.Mesh(sharedUnitGeos.coneSpike, primaryMat);
+          prong.scale.set(0.028, 0.14, 0.028);
+          prong.position.set(side * 0.145, 0.365, 0.09);
+          prong.rotation.z = side * -0.22;
+          group.add(prong);
+        }
+
+        const floatPivot = new THREE.Group();
+        floatPivot.position.set(0, 0.44, 0.12);
+        group.add(floatPivot);
+
+        const crescent = new THREE.Mesh(sharedUnitGeos.crescentArc, secondaryMat);
+        crescent.rotation.z = Math.PI * 0.88;
+        floatPivot.add(crescent);
+
+        const bloodGem = new THREE.Mesh(sharedUnitGeos.octaGem, glowMat);
+        bloodGem.scale.set(0.036, 0.056, 0.036);
+        bloodGem.position.set(0, -0.02, 0.02);
+        floatPivot.add(bloodGem);
+
+        animatedTargets.push({
+          rootGroup: group,
+          type: 'float_y',
+          obj: floatPivot,
+          base: 0.44,
+          speed: 2.6,
+          amp: 0.022,
+          phase: 0,
+        });
+        break;
+      }
+
+      case 'holo_visor': {
+        const brow = new THREE.Mesh(sharedUnitGeos.browBand, primaryMat);
+        brow.position.set(0, 0.14, 0.01);
+        brow.scale.set(1.04, 1, 0.96);
+        group.add(brow);
+
+        const visorMat = getCachedMat(
+          item.glowColor,
+          0.12,
+          0.25,
+          item.glowColor,
+          1.45,
+          0.74,
+          THREE.DoubleSide
+        );
+        const visor = new THREE.Mesh(
+          trackGeo(
+            new THREE.CylinderGeometry(0.435, 0.442, 0.105, 18, 1, true, -0.58, 1.16)
+          ),
+          visorMat
+        );
+        visor.position.set(0, 0.078, 0.01);
+        group.add(visor);
+
+        for (const side of [-1, 1]) {
+          const fin = new THREE.Mesh(sharedUnitGeos.boxUnit, secondaryMat);
+          fin.scale.set(0.026, 0.145, 0.068);
+          fin.position.set(side * 0.425, 0.17, -0.02);
+          fin.rotation.set(-0.28, 0, side * -0.14);
+          group.add(fin);
+
+          const node = new THREE.Mesh(sharedUnitGeos.octaGem, glowMat);
+          node.scale.setScalar(0.022);
+          node.position.set(side * 0.43, 0.145, 0.055);
+          group.add(node);
+        }
+        break;
+      }
+
+      case 'kitsune_crest': {
+        const maskPlate = new THREE.Mesh(sharedUnitGeos.boxUnit, primaryMat);
+        maskPlate.scale.set(0.26, 0.125, 0.032);
+        maskPlate.position.set(0, 0.155, 0.39);
+        group.add(maskPlate);
+
+        for (const side of [-1, 1]) {
+          const earAccent = new THREE.Mesh(sharedUnitGeos.coneSpike, primaryMat);
+          earAccent.scale.set(0.048, 0.15, 0.038);
+          earAccent.position.set(side * 0.135, 0.25, 0.355);
+          earAccent.rotation.set(0.22, 0, side * -0.24);
+          group.add(earAccent);
+
+          const goldTip = new THREE.Mesh(sharedUnitGeos.coneSpike, secondaryMat);
+          goldTip.scale.set(0.025, 0.085, 0.024);
+          goldTip.position.set(side * 0.148, 0.28, 0.365);
+          goldTip.rotation.copy(earAccent.rotation);
+          group.add(goldTip);
+        }
+
+        const magatama = new THREE.Mesh(sharedUnitGeos.octaGem, glowMat);
+        magatama.scale.set(0.032, 0.048, 0.028);
+        magatama.position.set(0, 0.16, 0.415);
+        group.add(magatama);
+
+        const browBand = new THREE.Mesh(sharedUnitGeos.browBand, secondaryMat);
+        browBand.scale.set(1.04, 0.6, 0.96);
+        browBand.position.set(0, 0.145, 0.01);
+        group.add(browBand);
+        break;
+      }
+
+      case 'ghostfire_crown': {
+        const ironBand = new THREE.Mesh(sharedUnitGeos.torusThin, secondaryMat);
+        ironBand.scale.setScalar(0.32);
+        ironBand.rotation.x = Math.PI * 0.5 - 0.16;
+        ironBand.position.set(0, 0.23, 0.05);
+        group.add(ironBand);
+
+        const hornGeo = trackGeo(createHornGeometry(0.24, 0.048, -0.075));
+        for (const side of [-1, 1]) {
+          const horn = new THREE.Mesh(hornGeo, primaryMat);
+          horn.position.set(side * 0.235, 0.24, 0.12);
+          horn.rotation.set(0.2, 0, side * -0.45);
+          group.add(horn);
+        }
+
+        for (let i = -1; i <= 1; i++) {
+          const flamePivot = new THREE.Group();
+          flamePivot.position.set(i * 0.16, 0.36 + (i === 0 ? 0.04 : 0), 0.18 - Math.abs(i) * 0.05);
+          group.add(flamePivot);
+
+          const flame = new THREE.Mesh(sharedUnitGeos.coneSpike, glowMat);
+          flame.scale.set(0.03, 0.085, 0.03);
+          flamePivot.add(flame);
+
+          animatedTargets.push({
+            rootGroup: group,
+            type: 'float_y',
+            obj: flamePivot,
+            base: flamePivot.position.y,
+            speed: 3.3,
+            amp: 0.024,
+            phase: i * 1.1,
+          });
+        }
+        break;
+      }
     }
 
     return group;
@@ -453,32 +628,37 @@ export function createCosmeticAttachmentsController(
 
   function buildBackGroup(item: BackCosmeticItem): THREE.Group {
     const group = new THREE.Group();
-    const primaryMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: item.primaryColor,
-        roughness: 0.62,
-        metalness: item.template === 'dual_katanas' || item.template === 'eclipse_wheel' ? 0.78 : 0.16,
-        side: THREE.DoubleSide,
-      })
+    const isMetalBack =
+      item.template === 'dual_katanas' ||
+      item.template === 'eclipse_wheel' ||
+      item.template === 'bloodmoon_wheel' ||
+      item.template === 'mecha_wings';
+    const primaryMat = getCachedMat(
+      item.primaryColor,
+      isMetalBack ? 0.38 : 0.62,
+      isMetalBack ? 0.78 : 0.16,
+      0,
+      0,
+      1,
+      THREE.DoubleSide
     );
-    const secondaryMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: item.secondaryColor,
-        roughness: 0.34,
-        metalness: 0.72,
-        side: THREE.DoubleSide,
-      })
+    const secondaryMat = getCachedMat(
+      item.secondaryColor,
+      0.34,
+      0.72,
+      0,
+      0,
+      1,
+      THREE.DoubleSide
     );
-    const glowMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: item.glowColor,
-        emissive: item.glowColor,
-        emissiveIntensity: 1.75,
-        transparent: true,
-        opacity: 0.92,
-        roughness: 0.2,
-        side: THREE.DoubleSide,
-      })
+    const glowMat = getCachedMat(
+      item.glowColor,
+      0.2,
+      0.1,
+      item.glowColor,
+      1.75,
+      0.92,
+      THREE.DoubleSide
     );
 
     switch (item.template) {
@@ -753,6 +933,229 @@ export function createCosmeticAttachmentsController(
         });
         break;
       }
+
+      case 'bloodmoon_wheel': {
+        const wheelRoot = new THREE.Group();
+        wheelRoot.position.set(0, 0.64, -0.34);
+        group.add(wheelRoot);
+
+        const outerPivot = new THREE.Group();
+        const innerPivot = new THREE.Group();
+        wheelRoot.add(outerPivot);
+        wheelRoot.add(innerPivot);
+
+        const outerRing = new THREE.Mesh(sharedUnitGeos.torusThin, secondaryMat);
+        outerRing.scale.setScalar(0.49);
+        outerPivot.add(outerRing);
+
+        const crescentArc = new THREE.Mesh(
+          trackGeo(new THREE.TorusGeometry(0.56, 0.022, 8, 28, Math.PI * 1.15)),
+          primaryMat
+        );
+        crescentArc.rotation.z = -Math.PI * 0.08;
+        outerPivot.add(crescentArc);
+
+        const innerRing = new THREE.Mesh(sharedUnitGeos.torusThin, glowMat);
+        innerRing.scale.setScalar(0.32);
+        innerPivot.add(innerRing);
+
+        for (let i = 0; i < 6; i++) {
+          const ang = (i / 6) * Math.PI * 2;
+          const node = new THREE.Mesh(
+            sharedUnitGeos.octaGem,
+            i % 2 === 0 ? glowMat : secondaryMat
+          );
+          node.scale.setScalar(0.044);
+          node.position.set(Math.cos(ang) * 0.49, Math.sin(ang) * 0.49, 0);
+          outerPivot.add(node);
+        }
+
+        animatedTargets.push(
+          {
+            rootGroup: group,
+            type: 'rotate_z',
+            obj: outerPivot,
+            base: 0,
+            speed: 0.68,
+            amp: 1,
+            phase: 0,
+          },
+          {
+            rootGroup: group,
+            type: 'rotate_z',
+            obj: innerPivot,
+            base: 0,
+            speed: -1.15,
+            amp: 1,
+            phase: 0,
+          },
+          {
+            rootGroup: group,
+            type: 'float_y',
+            obj: wheelRoot,
+            base: 0.64,
+            speed: 2.1,
+            amp: 0.032,
+            phase: 0,
+          }
+        );
+        break;
+      }
+
+      case 'mecha_wings': {
+        const packCore = new THREE.Mesh(sharedUnitGeos.boxUnit, secondaryMat);
+        packCore.scale.set(0.28, 0.28, 0.14);
+        packCore.position.set(0, 0.52, -0.22);
+        group.add(packCore);
+
+        const coreReactor = new THREE.Mesh(sharedUnitGeos.sphereUnit, glowMat);
+        coreReactor.scale.setScalar(0.058);
+        coreReactor.position.set(0, 0.53, -0.295);
+        group.add(coreReactor);
+
+        const bladeScales = [1.08, 0.9, 0.72];
+        const bladeAngles = [0.54, 0.22, -0.1];
+        const bladeOffsetsY = [0.08, 0.02, -0.04];
+
+        for (const side of [-1, 1]) {
+          const nozzle = new THREE.Mesh(sharedUnitGeos.coneSpike, primaryMat);
+          nozzle.scale.set(0.055, 0.12, 0.055);
+          nozzle.position.set(side * 0.095, 0.4, -0.25);
+          nozzle.rotation.x = Math.PI + 0.32;
+          group.add(nozzle);
+
+          const thrusterFlame = new THREE.Mesh(sharedUnitGeos.coneSpike, glowMat);
+          thrusterFlame.scale.set(0.036, 0.15, 0.036);
+          thrusterFlame.position.set(side * 0.095, 0.31, -0.28);
+          thrusterFlame.rotation.x = Math.PI + 0.32;
+          group.add(thrusterFlame);
+
+          const wingPivot = new THREE.Group();
+          wingPivot.position.set(side * 0.13, 0.55, -0.24);
+          const baseYaw = side > 0 ? Math.PI + 0.38 : -0.38;
+          wingPivot.rotation.set(0.12, baseYaw, 0);
+          group.add(wingPivot);
+
+          const arm = new THREE.Mesh(sharedUnitGeos.boxUnit, primaryMat);
+          arm.scale.set(0.22, 0.045, 0.035);
+          arm.position.set(0.1, 0.04, 0);
+          arm.rotation.z = 0.24;
+          wingPivot.add(arm);
+
+          for (let i = 0; i < 3; i++) {
+            const blade = new THREE.Mesh(sharedUnitGeos.mechaWingBlade, glowMat);
+            blade.scale.setScalar(bladeScales[i]);
+            blade.position.set(0.08, bladeOffsetsY[i], -i * 0.015);
+            blade.rotation.z = bladeAngles[i];
+            wingPivot.add(blade);
+          }
+
+          animatedTargets.push({
+            rootGroup: group,
+            type: side < 0 ? 'wing_l' : 'wing_r',
+            obj: wingPivot,
+            base: baseYaw,
+            speed: 3.8,
+            amp: 0.12,
+            phase: 0,
+          });
+        }
+        break;
+      }
+
+      case 'nine_tails': {
+        const waistBelt = new THREE.Mesh(sharedUnitGeos.torusThin, secondaryMat);
+        waistBelt.scale.setScalar(0.24);
+        waistBelt.rotation.x = Math.PI * 0.5;
+        waistBelt.position.set(0, 0.34, -0.02);
+        group.add(waistBelt);
+
+        const tailCount = 9;
+        for (let i = 0; i < tailCount; i++) {
+          const norm = (i - (tailCount - 1) * 0.5) / 4; // -1 .. +1
+          const tailPivot = new THREE.Group();
+          tailPivot.position.set(norm * 0.11, 0.34 + (1 - Math.abs(norm)) * 0.04, -0.22);
+          const baseRotZ = -norm * 1.15;
+          const baseRotX = -0.72 - (1 - Math.abs(norm)) * 0.26;
+          tailPivot.rotation.set(baseRotX, norm * 0.22, baseRotZ);
+          group.add(tailPivot);
+
+          const tailMesh = new THREE.Mesh(sharedUnitGeos.foxTailSegment, primaryMat);
+          const lenScale = 1.08 - Math.abs(norm) * 0.14;
+          tailMesh.scale.set(0.95, lenScale, 0.95);
+          tailPivot.add(tailMesh);
+
+          const tipGlow = new THREE.Mesh(sharedUnitGeos.coneSpike, glowMat);
+          tipGlow.scale.set(0.05, 0.14, 0.05);
+          tipGlow.position.set(0, 0.56 * lenScale, 0.16);
+          tipGlow.rotation.x = 0.22;
+          tailPivot.add(tipGlow);
+
+          animatedTargets.push({
+            rootGroup: group,
+            type: 'tail_sway',
+            obj: tailPivot,
+            base: baseRotZ,
+            speed: 2.8,
+            amp: 0.085,
+            phase: i * 0.55,
+          });
+        }
+        break;
+      }
+
+      case 'phantom_cloak': {
+        const cloakPivot = new THREE.Group();
+        cloakPivot.position.set(0, 0.585, -0.21);
+        cloakPivot.rotation.x = 0.38;
+        group.add(cloakPivot);
+
+        const capeMesh = new THREE.Mesh(sharedUnitGeos.phantomCapeGeo, primaryMat);
+        capeMesh.castShadow = true;
+        cloakPivot.add(capeMesh);
+
+        const collar = new THREE.Mesh(sharedUnitGeos.torusThin, secondaryMat);
+        collar.scale.setScalar(0.225);
+        collar.position.set(0, 0.585, -0.01);
+        collar.rotation.x = Math.PI * 0.52;
+        group.add(collar);
+
+        for (const side of [-1, 1]) {
+          const wispPivot = new THREE.Group();
+          wispPivot.position.set(side * 0.32, 0.58, -0.26);
+          group.add(wispPivot);
+
+          const wispCore = new THREE.Mesh(sharedUnitGeos.octaGem, glowMat);
+          wispCore.scale.set(0.042, 0.068, 0.042);
+          wispPivot.add(wispCore);
+
+          const wispTail = new THREE.Mesh(sharedUnitGeos.coneSpike, glowMat);
+          wispTail.scale.set(0.028, 0.11, 0.028);
+          wispTail.position.y = 0.07;
+          wispPivot.add(wispTail);
+
+          animatedTargets.push({
+            rootGroup: group,
+            type: 'float_y',
+            obj: wispPivot,
+            base: 0.58,
+            speed: 2.9,
+            amp: 0.055,
+            phase: side * 1.2,
+          });
+        }
+
+        animatedTargets.push({
+          rootGroup: group,
+          type: 'sway_x',
+          obj: cloakPivot,
+          base: 0.38,
+          speed: 2.35,
+          amp: 0.06,
+          phase: 0,
+        });
+        break;
+      }
     }
 
     return group;
@@ -814,6 +1217,12 @@ export function createCosmeticAttachmentsController(
         case 'wing_r':
           t.obj.rotation.y = t.base - Math.sin(elapsed * t.speed) * t.amp;
           break;
+        case 'float_y':
+          t.obj.position.y = t.base + Math.sin(elapsed * t.speed + t.phase) * t.amp;
+          break;
+        case 'tail_sway':
+          t.obj.rotation.z = t.base + Math.sin(elapsed * t.speed + t.phase) * t.amp;
+          break;
       }
     }
   }
@@ -823,6 +1232,7 @@ export function createCosmeticAttachmentsController(
     backSocket.remove(backRoot);
     builtHeadgearCache.clear();
     builtBackCache.clear();
+    materialCache.clear();
     animatedTargets.length = 0;
     for (let i = 0; i < trackedGeometries.length; i++) {
       trackedGeometries[i].dispose();

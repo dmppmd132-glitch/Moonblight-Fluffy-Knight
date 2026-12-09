@@ -1901,6 +1901,7 @@ export function createCampfireScene(
       emissive: 0x38bdf8,
       emissiveIntensity: 2.35,
       transparent: true,
+      depthWrite: false,
       roughness: 0.2,
       metalness: 0.1,
       polygonOffset: true,
@@ -1915,6 +1916,7 @@ export function createCampfireScene(
       emissiveIntensity: 1.35,
       transparent: true,
       opacity: 0.72,
+      depthWrite: false,
       roughness: 0.3,
       polygonOffset: true,
       polygonOffsetFactor: -2,
@@ -1932,7 +1934,7 @@ export function createCampfireScene(
     forgeFloorRingMat
   );
   floorRuneRing.rotation.x = -Math.PI / 2;
-  floorRuneRing.position.y = 0.025;
+  floorRuneRing.position.y = 0.085;
   forgePedestal.add(floorRuneRing);
 
   const stoneBaseLower = new THREE.Mesh(

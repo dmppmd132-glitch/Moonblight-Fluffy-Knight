@@ -453,6 +453,9 @@ export function createEnemyManager(
     transparent: true,
     opacity: 0.45,
     depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
 
   const lootShardMat = new THREE.MeshStandardMaterial({
@@ -499,8 +502,8 @@ export function createEnemyManager(
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
     const mesh = new THREE.Mesh(sharedGeos.shockwave, mat);
     mesh.rotation.x = -Math.PI / 2;
@@ -627,12 +630,12 @@ export function createEnemyManager(
         side: THREE.DoubleSide,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       })
     );
     outerRing.rotation.x = -Math.PI / 2;
-    outerRing.position.y = 0.06;
+    outerRing.position.y = 0.115;
     group.add(outerRing);
 
     const baseCircle = new THREE.Mesh(
@@ -649,7 +652,7 @@ export function createEnemyManager(
       })
     );
     baseCircle.rotation.x = -Math.PI / 2;
-    baseCircle.position.y = 0.06;
+    baseCircle.position.y = 0.095;
     group.add(baseCircle);
 
     const fillCircle = new THREE.Mesh(
@@ -661,12 +664,12 @@ export function createEnemyManager(
         side: THREE.DoubleSide,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
       })
     );
     fillCircle.rotation.x = -Math.PI / 2;
-    fillCircle.position.y = 0.08;
+    fillCircle.position.y = 0.135;
     fillCircle.scale.set(0.01, 0.01, 1);
     group.add(fillCircle);
 
@@ -717,12 +720,12 @@ export function createEnemyManager(
         side: THREE.DoubleSide,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       })
     );
     originRing.rotation.x = -Math.PI / 2;
-    originRing.position.y = 0.06;
+    originRing.position.y = 0.115;
     group.add(originRing);
 
     const baseStrip = new THREE.Mesh(
@@ -738,7 +741,7 @@ export function createEnemyManager(
         polygonOffsetUnits: -2,
       })
     );
-    baseStrip.position.y = 0.06;
+    baseStrip.position.y = 0.095;
     baseStrip.scale.set(width, 1, length);
     group.add(baseStrip);
 
@@ -751,11 +754,11 @@ export function createEnemyManager(
         side: THREE.DoubleSide,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
       })
     );
-    fillStrip.position.y = 0.08;
+    fillStrip.position.y = 0.135;
     fillStrip.scale.set(width, 1, 0.05);
     group.add(fillStrip);
 
@@ -766,11 +769,11 @@ export function createEnemyManager(
       side: THREE.DoubleSide,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
     const borderLeft = new THREE.Mesh(sharedGeos.laneBorder, borderMatL);
-    borderLeft.position.set(-width * 0.5, 0.07, 0);
+    borderLeft.position.set(-width * 0.5, 0.115, 0);
     borderLeft.scale.set(1, 1, length);
     group.add(borderLeft);
 
@@ -781,11 +784,11 @@ export function createEnemyManager(
       side: THREE.DoubleSide,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
     const borderRight = new THREE.Mesh(sharedGeos.laneBorder, borderMatR);
-    borderRight.position.set(width * 0.5, 0.07, 0);
+    borderRight.position.set(width * 0.5, 0.115, 0);
     borderRight.scale.set(1, 1, length);
     group.add(borderRight);
 
@@ -953,7 +956,7 @@ export function createEnemyManager(
     }
     sw.active = true;
     sw.mesh.visible = true;
-    sw.mesh.position.set(x, y + 0.08, z);
+    sw.mesh.position.set(x, y + 0.11, z);
     sw.mesh.scale.setScalar(0.55);
     sw.mesh.material.color.setHex(colorHex);
     sw.mesh.material.opacity = 0.88;
@@ -1563,7 +1566,7 @@ export function createEnemyManager(
 
     const contactShadow = new THREE.Mesh(sharedGeos.shadow, shadowMat);
     contactShadow.rotation.x = -Math.PI / 2;
-    contactShadow.position.y = 0.014;
+    contactShadow.position.y = 0.082;
     contactShadow.scale.setScalar(baseScale);
     root.add(contactShadow);
 
@@ -1588,12 +1591,12 @@ export function createEnemyManager(
         side: THREE.DoubleSide,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       })
     );
     auraRing.rotation.x = -Math.PI / 2;
-    auraRing.position.y = 0.022;
+    auraRing.position.y = 0.1;
     auraRing.scale.setScalar(baseScale);
     root.add(auraRing);
 
@@ -1609,12 +1612,12 @@ export function createEnemyManager(
           depthWrite: false,
           blending: THREE.AdditiveBlending,
           polygonOffset: true,
-          polygonOffsetFactor: -2,
-          polygonOffsetUnits: -2,
+          polygonOffsetFactor: -3,
+          polygonOffsetUnits: -3,
         })
       );
       eliteRing.rotation.x = -Math.PI / 2;
-      eliteRing.position.y = 0.036;
+      eliteRing.position.y = 0.125;
       eliteRing.scale.setScalar(baseScale);
       root.add(eliteRing);
     }

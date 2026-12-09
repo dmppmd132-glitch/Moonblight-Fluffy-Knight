@@ -52,6 +52,14 @@ function toHexColor(colorNum: number): string {
   return `#${colorNum.toString(16).padStart(6, '0')}`;
 }
 
+const THEME_SET_FILTERS = [
+  '全部',
+  '血月神官',
+  '星界機甲',
+  '雷鳴妖狐',
+  '深淵幽靈',
+] as const;
+
 export const WardrobePanel: React.FC<WardrobePanelProps> = ({
   saveData,
   onClose,
@@ -62,6 +70,7 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
   onUnequipCosmetic,
 }) => {
   const [wardrobeTab, setWardrobeTab] = React.useState<WardrobeTab>('headgear');
+  const [themeFilter, setThemeFilter] = React.useState<(typeof THEME_SET_FILTERS)[number]>('全部');
   const equippedWeaponConfig =
     WEAPON_CONFIGS[saveData.equippedWeapon] ?? WEAPON_CONFIGS.greatsword;
   const equippedWeaponAccent = toHexColor(equippedWeaponConfig.themeColor);
@@ -141,14 +150,51 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
 
       {/* 中間獨立垂直捲動內容區 */}
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-2.5 sm:p-3 flex flex-col gap-3">
+        {(wardrobeTab === 'all' ||
+          wardrobeTab === 'headgear' ||
+          wardrobeTab === 'back' ||
+          wardrobeTab === 'furColor' ||
+          wardrobeTab === 'trailStyle') && (
+          <div
+            aria-label="主題套裝篩選"
+            className="flex flex-wrap items-center gap-1 pb-1 border-b border-slate-400/15"
+          >
+            {THEME_SET_FILTERS.map((theme) => {
+              const active = themeFilter === theme;
+              return (
+                <button
+                  key={theme}
+                  type="button"
+                  onClick={() => {
+                    soundManager.unlock();
+                    soundManager.playUiClick(active ? 0.96 : 1.06);
+                    setThemeFilter(theme);
+                  }}
+                  className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold transition-all cursor-pointer touch-manipulation whitespace-nowrap ${
+                    active
+                      ? 'border-amber-300/75 bg-amber-500/22 text-amber-100'
+                      : 'border-slate-700/70 bg-slate-900/65 text-slate-300 hover:border-slate-500'
+                  }`}
+                >
+                  {theme === '全部' ? '✨ 全品項' : theme}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* 豪華版多部位外觀搭配商城區（頭飾 / 背飾 / 毛色 / 刀光） */}
         {COSMETIC_CATEGORY_ORDER.filter(
           (cat) => wardrobeTab === 'all' || wardrobeTab === cat
         ).map((category, idx) => {
           const meta = COSMETIC_CATEGORY_LABELS[category];
-          const items = COSMETIC_CATALOG_BY_CATEGORY[category] as readonly AnyCosmeticItem[];
+          const allItems = COSMETIC_CATALOG_BY_CATEGORY[category] as readonly AnyCosmeticItem[];
+          const items =
+            themeFilter === '全部'
+              ? allItems
+              : allItems.filter((it) => it.themeSet === themeFilter);
           const currentEquippedId = saveData.equippedCosmetics[category];
-          const unlockedCount = items.filter(
+          const unlockedCount = allItems.filter(
             (it) => it.price <= 0 || saveData.unlockedCosmetics.includes(it.id)
           ).length;
 
@@ -181,7 +227,7 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
                     </button>
                   )}
                   <span className="text-[11px] text-slate-400 tabular-nums whitespace-nowrap">
-                    {unlockedCount}/{items.length}
+                    {unlockedCount}/{allItems.length}
                   </span>
                 </div>
               </div>
@@ -239,11 +285,18 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
                             }}
                             aria-hidden="true"
                           />
-                          <span
-                            className={`text-[9px] px-1.5 py-0.2 rounded border font-semibold shrink-0 ${rarityMeta.badgeClass}`}
-                          >
-                            {rarityMeta.label}
-                          </span>
+                          <div className="flex items-center gap-1 min-w-0">
+                            {item.themeSet && (
+                              <span className="text-[8.5px] px-1 py-0.2 rounded border border-slate-600/70 bg-slate-800/90 text-slate-300 truncate max-w-[56px]">
+                                {item.themeSet}
+                              </span>
+                            )}
+                            <span
+                              className={`text-[9px] px-1.5 py-0.2 rounded border font-semibold shrink-0 ${rarityMeta.badgeClass}`}
+                            >
+                              {rarityMeta.label}
+                            </span>
+                          </div>
                         </div>
                         <div className="mt-1 text-xs font-semibold text-slate-100 leading-tight truncate">
                           {item.name}
