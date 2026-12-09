@@ -61,8 +61,8 @@ export const BOSS_RUSH_ROSTER: Record<BossType, BossRushBaseDefinition> = {
   warden: {
     bossType: 'warden',
     codeName: '第 3 試煉影',
-    title: '月蝕織夢者・蒼白聖女',
-    subtitle: '幻星光幕・穹頂終焉裁決',
+    title: '星核岩龍・月蝕守衛',
+    subtitle: '黑曜岩甲・星核災厄龍威',
     baseHpMultiplier: 1.15,
     baseDamageMultiplier: 1.08,
     baseShardReward: 110,

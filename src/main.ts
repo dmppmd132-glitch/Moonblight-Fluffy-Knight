@@ -61,6 +61,7 @@ import {
   createUltimateCutinController,
   resolveCutinConfigFromSave,
 } from './ui/ultimateCutin';
+import { createBossIntroCutinController } from './ui/bossIntroCutin';
 import {
   createEmptyHuntingMaterials,
   formatMaterialDropsSummary,
@@ -506,11 +507,13 @@ const combatState = {
   bossRushTransitionTimer: -1,
   bossRushChoiceOpen: false,
   cutinActive: false,
+  bossIntroActive: false,
   bossRushSummary: null as BossRushResultSummary | null,
   lockedTarget: null as LockedTargetRef | null,
 };
 
 const ultimateCutin = createUltimateCutinController();
+const bossIntroCutin = createBossIntroCutinController();
 
 const cameraState = {
   yaw: 0,
@@ -853,7 +856,8 @@ function isCombatInputActive(): boolean {
     Boolean(combatSession) &&
     combatState.battleResult === 'playing' &&
     !combatState.bossRushChoiceOpen &&
-    !combatState.cutinActive
+    !combatState.cutinActive &&
+    !combatState.bossIntroActive
   );
 }
 
@@ -1029,6 +1033,46 @@ function triggerUltimate(): void {
   ultimateCutin.play(resolveCutinConfigFromSave(weapon, saveData, executeUltimateCombatBurst));
 }
 
+function finishBossEntranceCutin(): void {
+  combatState.bossIntroActive = false;
+  if (
+    gamePhase !== 'combat' ||
+    !combatSession ||
+    combatState.battleResult !== 'playing' ||
+    combatState.bossRushChoiceOpen
+  ) {
+    return;
+  }
+  triggerCameraShake(0.46, 0.52);
+  combatSession.boss?.triggerEntranceImpact();
+  if (combatSession.boss) {
+    const bPos = combatSession.boss.root.position;
+    spawnBurst(bPos.x, bPos.y + 1.4, bPos.z, 0xf43f5e, 24, 7.6, 0.52);
+    spawnBurst(bPos.x, bPos.y + 1.2, bPos.z, 0x38bdf8, 18, 6.2, 0.48);
+  }
+}
+
+function triggerBossEntranceCutin(
+  bossType: BossType,
+  options?: { titleOverride?: string; waveLabel?: string }
+): void {
+  if (gamePhase !== 'combat' || !combatSession || combatState.battleResult !== 'playing') {
+    return;
+  }
+  combatState.cutinActive = false;
+  ultimateCutin.forceClose();
+  combatState.bossIntroActive = true;
+  clearCombatInputsForOverlay();
+  soundManager.playBossRoar();
+  bossIntroCutin.play({
+    bossType,
+    titleOverride: options?.titleOverride,
+    waveLabel: options?.waveLabel,
+    duration: 0.85,
+    onComplete: finishBossEntranceCutin,
+  });
+}
+
 function handlePotion(): void {
   if (!isCombatInputActive() || !combatSession) return;
   soundManager.unlock();
@@ -1081,6 +1125,13 @@ bindActionBtn('btn-switch-weapon', handleHeavyPress, handleHeavyRelease);
 const keys: Record<string, boolean> = {};
 window.addEventListener('keydown', (e) => {
   keys[e.code] = true;
+  if (combatState.bossIntroActive) {
+    if ((e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape') && !e.repeat) {
+      e.preventDefault();
+      bossIntroCutin.skip();
+    }
+    return;
+  }
   if (combatState.cutinActive) {
     if ((e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape') && !e.repeat) {
       e.preventDefault();
@@ -1464,10 +1515,11 @@ function spawnBossRushWaveBoss(session: CombatSession, spec: BossRushWaveSpec): 
   const snap = bossRushManager.getSnapshot();
   battleHud.updateBossRushHud({ waveSpec: snap.currentWaveSpec, elapsedSec: snap.elapsedSec });
 
-  cameraState.shakeDuration = 0.42;
-  cameraState.shakeTimer = 0.42;
-  cameraState.shakeIntensity = 0.34;
   battleHud.showFloatingMessage(`⚔️ ${formatBossRushWaveLabel(spec)} · ${spec.title}降臨！`, 3000);
+  triggerBossEntranceCutin(spec.bossType, {
+    titleOverride: spec.title,
+    waveLabel: formatBossRushWaveLabel(spec),
+  });
 }
 
 function renderBossRushChoiceOverlay(): void {
@@ -1513,7 +1565,9 @@ function renderBossRushChoiceOverlay(): void {
 
 function finalizeOverlayUiCleanup(): void {
   combatState.cutinActive = false;
+  combatState.bossIntroActive = false;
   ultimateCutin.forceClose();
+  bossIntroCutin.forceClose();
   clearCombatInputsForOverlay();
   combatState.lockedTarget = null;
   if (combatSession) {
@@ -1590,7 +1644,9 @@ function settleBattle(result: 'victory' | 'defeat'): void {
 
 function disposeCombatSession(): void {
   combatState.cutinActive = false;
+  combatState.bossIntroActive = false;
   ultimateCutin.forceClose();
+  bossIntroCutin.forceClose();
   if (!combatSession) return;
   applyEclipseAtmosphere(combatSession, 0);
   battleHud.setEclipseActive(false);
@@ -1612,7 +1668,9 @@ function disposeCombatSession(): void {
 
 function enterCampfirePhase(): void {
   combatState.cutinActive = false;
+  combatState.bossIntroActive = false;
   ultimateCutin.forceClose();
+  bossIntroCutin.forceClose();
   combatSession?.player.setHeavyHeld(false);
   combatState.lockedTarget = null;
   bossCrystalResonanceActive = false;
@@ -1866,7 +1924,9 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
   combatState.bossRushTransitionTimer = -1;
   combatState.bossRushChoiceOpen = false;
   combatState.cutinActive = false;
+  combatState.bossIntroActive = false;
   ultimateCutin.forceClose();
+  bossIntroCutin.forceClose();
   combatState.bossRushSummary = null;
   combatState.lockedTarget = null;
   bossRushPickupShards = 0;
@@ -1929,6 +1989,10 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
 
   if (wave1Spec) {
     battleHud.showFloatingMessage(`⚔️ WAVE 1/3 · ${wave1Spec.title}降臨神殿競技場！`, 3200);
+    triggerBossEntranceCutin(wave1Spec.bossType, {
+      titleOverride: wave1Spec.title,
+      waveLabel: 'WAVE 1/3',
+    });
   }
 }
 
@@ -2083,7 +2147,9 @@ function tick(): void {
 
     if (combatState.battleResult !== 'playing' || combatState.bossRushChoiceOpen) {
       combatState.cutinActive = false;
+      combatState.bossIntroActive = false;
       ultimateCutin.forceClose();
+      bossIntroCutin.forceClose();
       combatState.bulletTimeTimer = 0;
       combatState.hitstopTimer = 0;
       battleHud.setBulletTimeActive(false);
@@ -2093,6 +2159,8 @@ function tick(): void {
       updateParticles(rawDt);
       updateCombatPopups(rawDt, session.camera);
       updateCamera(rawDt, session);
+    } else if (combatState.bossIntroActive) {
+      bossIntroCutin.update(rawDt);
     } else if (combatState.cutinActive) {
       ultimateCutin.update(rawDt);
     } else {
@@ -2661,9 +2729,6 @@ function tick(): void {
           combatState.bossShielded = Boolean(spawnedState.shielded);
           combatState.bossName = spawnedState.name;
 
-          cameraState.shakeDuration = 0.45;
-          cameraState.shakeTimer = 0.45;
-          cameraState.shakeIntensity = 0.38;
           const totalOutposts = session.outpostSystem.getOutposts().length;
           battleHud.showFloatingMessage(
             selectedMapId === 'abyssal_throne'
@@ -2671,6 +2736,9 @@ function tick(): void {
               : `⚠️ 全 ${totalOutposts} 座據點壓制！${spawnedState.name}降臨第三層神殿`,
             3400
           );
+          triggerBossEntranceCutin(mapBossCfg.bossType, {
+            titleOverride: spawnedState.name,
+          });
         }
 
         if (combatResult.collectedShards > 0) {
@@ -2882,7 +2950,9 @@ function tick(): void {
 
             if (snap.phase === 'cycle_clear_choice') {
               combatState.cutinActive = false;
+              combatState.bossIntroActive = false;
               ultimateCutin.forceClose();
+              bossIntroCutin.forceClose();
               clearCombatInputsForOverlay();
               combatState.bossRushChoiceOpen = true;
               renderBossRushChoiceOverlay();

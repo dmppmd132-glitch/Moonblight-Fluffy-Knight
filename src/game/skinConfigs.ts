@@ -230,7 +230,7 @@ export const SKIN_CONFIGS: Record<SkinId, SkinConfig> = {
       bossType: 'warden',
       mapId: 'abyssal_throne',
       shardCost: 160,
-      label: '擊敗第 3 關「蒼白聖女」自動解鎖（或 💎 160）',
+      label: '擊敗第 3 關「星核岩龍・月蝕守衛」自動解鎖（或 💎 160）',
     },
   },
 };
@@ -366,7 +366,7 @@ export const CLOAK_CONFIGS: Record<CloakId, CloakConfig> = {
       bossType: 'warden',
       mapId: 'abyssal_throne',
       shardCost: 90,
-      label: '擊敗第 3 關「蒼白聖女」自動解鎖（或 💎 90）',
+      label: '擊敗第 3 關「星核岩龍・月蝕守衛」自動解鎖（或 💎 90）',
     },
   },
 };
