@@ -54,11 +54,24 @@ function toHexColor(colorNum: number): string {
 
 const THEME_SET_FILTERS = [
   '全部',
+  '羽翼光翼',
   '血月神官',
   '星界機甲',
   '雷鳴妖狐',
   '深淵幽靈',
 ] as const;
+
+const WING_BACK_TEMPLATES = new Set([
+  'dark_wings',
+  'holy_wings',
+  'mecha_wings',
+  'seraph_six_wings',
+  'starlight_wings',
+  'dawn_wings',
+  'bloodmoon_wings',
+  'thunder_wings',
+  'nether_wings',
+]);
 
 export const WardrobePanel: React.FC<WardrobePanelProps> = ({
   saveData,
@@ -169,6 +182,9 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
                     soundManager.unlock();
                     soundManager.playUiClick(active ? 0.96 : 1.06);
                     setThemeFilter(theme);
+                    if (theme === '羽翼光翼' && wardrobeTab !== 'back' && wardrobeTab !== 'all') {
+                      setWardrobeTab('back');
+                    }
                   }}
                   className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold transition-all cursor-pointer touch-manipulation whitespace-nowrap ${
                     active
@@ -176,7 +192,7 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
                       : 'border-slate-700/70 bg-slate-900/65 text-slate-300 hover:border-slate-500'
                   }`}
                 >
-                  {theme === '全部' ? '✨ 全品項' : theme}
+                  {theme === '全部' ? '✨ 全品項' : theme === '羽翼光翼' ? '🪽 羽翼光翼' : theme}
                 </button>
               );
             })}
@@ -192,7 +208,11 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
           const items =
             themeFilter === '全部'
               ? allItems
-              : allItems.filter((it) => it.themeSet === themeFilter);
+              : themeFilter === '羽翼光翼'
+                ? allItems.filter(
+                    (it) => it.category === 'back' && WING_BACK_TEMPLATES.has(it.template)
+                  )
+                : allItems.filter((it) => it.themeSet === themeFilter);
           const currentEquippedId = saveData.equippedCosmetics[category];
           const unlockedCount = allItems.filter(
             (it) => it.price <= 0 || saveData.unlockedCosmetics.includes(it.id)

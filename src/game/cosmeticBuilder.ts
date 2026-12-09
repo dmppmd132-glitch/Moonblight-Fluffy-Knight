@@ -141,6 +141,9 @@ export function createCosmeticAttachmentsController(
     browBand: trackGeo(new THREE.CylinderGeometry(0.416, 0.422, 0.054, 24, 1, true)),
     foxTailSegment: trackGeo(createHornGeometry(0.56, 0.088, 0.16)),
     mechaWingBlade: trackGeo(createWingFeatherGeometry(0.56, 0.11)),
+    wingFeatherUnit: trackGeo(createWingFeatherGeometry(0.62, 0.125)),
+    wingPinionBlade: trackGeo(createWingFeatherGeometry(0.58, 0.095)),
+    cylUnit: trackGeo(new THREE.CylinderGeometry(1, 1, 1, 8)),
     phantomCapeGeo: trackGeo(createCapePanelGeometry(0.4, 0.72, 0.64, 0.2, true)),
   };
 
@@ -632,7 +635,9 @@ export function createCosmeticAttachmentsController(
       item.template === 'dual_katanas' ||
       item.template === 'eclipse_wheel' ||
       item.template === 'bloodmoon_wheel' ||
-      item.template === 'mecha_wings';
+      item.template === 'mecha_wings' ||
+      item.template === 'thunder_wings' ||
+      item.template === 'nether_wings';
     const primaryMat = getCachedMat(
       item.primaryColor,
       isMetalBack ? 0.38 : 0.62,
@@ -1156,6 +1161,412 @@ export function createCosmeticAttachmentsController(
         });
         break;
       }
+
+      case 'seraph_six_wings': {
+        const haloPivot = new THREE.Group();
+        haloPivot.position.set(0, 0.64, -0.25);
+        group.add(haloPivot);
+
+        const haloRing = new THREE.Mesh(sharedUnitGeos.torusThin, secondaryMat);
+        haloRing.scale.setScalar(0.24);
+        haloPivot.add(haloRing);
+
+        const haloCore = new THREE.Mesh(sharedUnitGeos.octaGem, glowMat);
+        haloCore.scale.set(0.036, 0.056, 0.028);
+        haloPivot.add(haloCore);
+
+        animatedTargets.push({
+          rootGroup: group,
+          type: 'rotate_z',
+          obj: haloPivot,
+          base: 0,
+          speed: 0.9,
+          amp: 1,
+          phase: 0,
+        });
+
+        const tiers = [
+          { y: 0.63, z: -0.23, scale: 1.06, tiltX: 0.12, baseZ: 0.42, phase: 0, amp: 0.14 },
+          { y: 0.51, z: -0.24, scale: 0.9, tiltX: 0.16, baseZ: 0.04, phase: 0.55, amp: 0.16 },
+          { y: 0.39, z: -0.23, scale: 0.72, tiltX: 0.2, baseZ: -0.34, phase: 1.1, amp: 0.15 },
+        ];
+        const featherAngles = [0.34, 0.1, -0.14];
+        const featherScales = [1.0, 0.86, 0.7];
+
+        for (const side of [-1, 1]) {
+          for (let tIdx = 0; tIdx < tiers.length; tIdx++) {
+            const tier = tiers[tIdx];
+            const wingPivot = new THREE.Group();
+            wingPivot.position.set(side * 0.11, tier.y, tier.z);
+            const baseYaw = side > 0 ? Math.PI + 0.4 : -0.4;
+            wingPivot.rotation.set(tier.tiltX, baseYaw, tier.baseZ);
+            group.add(wingPivot);
+
+            const spine = new THREE.Mesh(sharedUnitGeos.cylUnit, secondaryMat);
+            spine.scale.set(0.016, 0.22 * tier.scale, 0.016);
+            spine.rotation.z = -1.12;
+            spine.position.set(0.08 * tier.scale, 0.03, 0);
+            wingPivot.add(spine);
+
+            for (let f = 0; f < 3; f++) {
+              const fMat = f === 0 ? primaryMat : f === 2 ? glowMat : secondaryMat;
+              const feather = new THREE.Mesh(sharedUnitGeos.wingFeatherUnit, fMat);
+              feather.scale.setScalar(tier.scale * featherScales[f]);
+              feather.position.set(0.05 * tier.scale, (1 - f) * 0.035, -f * 0.012);
+              feather.rotation.z = featherAngles[f];
+              feather.castShadow = true;
+              wingPivot.add(feather);
+            }
+
+            animatedTargets.push({
+              rootGroup: group,
+              type: side < 0 ? 'wing_l' : 'wing_r',
+              obj: wingPivot,
+              base: baseYaw,
+              speed: 3.1,
+              amp: tier.amp,
+              phase: tier.phase,
+            });
+          }
+        }
+        break;
+      }
+
+      case 'starlight_wings': {
+        const starCore = new THREE.Mesh(sharedUnitGeos.octaGem, glowMat);
+        starCore.scale.set(0.05, 0.075, 0.035);
+        starCore.position.set(0, 0.56, -0.23);
+        group.add(starCore);
+
+        const starCrest = new THREE.Mesh(sharedUnitGeos.torusThin, secondaryMat);
+        starCrest.scale.setScalar(0.14);
+        starCrest.position.set(0, 0.56, -0.23);
+        group.add(starCrest);
+
+        const crystalMat = getCachedMat(
+          item.glowColor,
+          0.14,
+          0.22,
+          item.glowColor,
+          1.95,
+          0.84,
+          THREE.DoubleSide
+        );
+        const bladeSpecs = [
+          { scale: 1.12, ang: 0.58, y: 0.09 },
+          { scale: 0.96, ang: 0.3, y: 0.04 },
+          { scale: 0.82, ang: 0.02, y: -0.01 },
+          { scale: 0.66, ang: -0.26, y: -0.06 },
+        ];
+
+        for (const side of [-1, 1]) {
+          const wingPivot = new THREE.Group();
+          wingPivot.position.set(side * 0.12, 0.54, -0.23);
+          const baseYaw = side > 0 ? Math.PI + 0.42 : -0.42;
+          wingPivot.rotation.set(0.14, baseYaw, 0);
+          group.add(wingPivot);
+
+          const hub = new THREE.Mesh(sharedUnitGeos.octaGem, primaryMat);
+          hub.scale.set(0.05, 0.09, 0.04);
+          hub.position.set(0.04, 0.02, 0);
+          wingPivot.add(hub);
+
+          for (let i = 0; i < bladeSpecs.length; i++) {
+            const spec = bladeSpecs[i];
+            const blade = new THREE.Mesh(
+              sharedUnitGeos.wingPinionBlade,
+              i === 0 ? primaryMat : crystalMat
+            );
+            blade.scale.setScalar(spec.scale);
+            blade.position.set(0.06, spec.y, -i * 0.012);
+            blade.rotation.z = spec.ang;
+            wingPivot.add(blade);
+          }
+
+          const tipMote = new THREE.Mesh(sharedUnitGeos.octaGem, glowMat);
+          tipMote.scale.setScalar(0.036);
+          tipMote.position.set(0.64, 0.36, 0.02);
+          wingPivot.add(tipMote);
+
+          animatedTargets.push({
+            rootGroup: group,
+            type: side < 0 ? 'wing_l' : 'wing_r',
+            obj: wingPivot,
+            base: baseYaw,
+            speed: 3.5,
+            amp: 0.15,
+            phase: 0,
+          });
+        }
+        break;
+      }
+
+      case 'dawn_wings': {
+        const sunGem = new THREE.Mesh(sharedUnitGeos.octaGem, glowMat);
+        sunGem.scale.set(0.05, 0.075, 0.032);
+        sunGem.position.set(0, 0.56, -0.23);
+        group.add(sunGem);
+
+        const dawnArc = new THREE.Mesh(sharedUnitGeos.crescentArc, secondaryMat);
+        dawnArc.position.set(0, 0.56, -0.24);
+        dawnArc.rotation.z = Math.PI * 0.88;
+        group.add(dawnArc);
+
+        const featherSpecs = [
+          { scale: 1.12, ang: 0.62, y: 0.1 },
+          { scale: 0.96, ang: 0.36, y: 0.05 },
+          { scale: 0.82, ang: 0.1, y: 0.0 },
+          { scale: 0.68, ang: -0.16, y: -0.05 },
+          { scale: 0.54, ang: -0.4, y: -0.09 },
+        ];
+
+        for (const side of [-1, 1]) {
+          const wingPivot = new THREE.Group();
+          wingPivot.position.set(side * 0.12, 0.54, -0.23);
+          const baseYaw = side > 0 ? Math.PI + 0.42 : -0.42;
+          wingPivot.rotation.set(0.14, baseYaw, 0);
+          group.add(wingPivot);
+
+          const spine = new THREE.Mesh(sharedUnitGeos.cylUnit, secondaryMat);
+          spine.scale.set(0.019, 0.25, 0.019);
+          spine.rotation.z = -1.06;
+          spine.position.set(0.09, 0.04, 0);
+          wingPivot.add(spine);
+
+          for (let i = 0; i < featherSpecs.length; i++) {
+            const spec = featherSpecs[i];
+            const mat = i === 0 ? glowMat : i % 2 === 1 ? primaryMat : secondaryMat;
+            const feather = new THREE.Mesh(sharedUnitGeos.wingFeatherUnit, mat);
+            feather.scale.setScalar(spec.scale);
+            feather.position.set(0.05, spec.y, -i * 0.012);
+            feather.rotation.z = spec.ang;
+            feather.castShadow = true;
+            wingPivot.add(feather);
+          }
+
+          animatedTargets.push({
+            rootGroup: group,
+            type: side < 0 ? 'wing_l' : 'wing_r',
+            obj: wingPivot,
+            base: baseYaw,
+            speed: 3.25,
+            amp: 0.16,
+            phase: 0,
+          });
+        }
+        break;
+      }
+
+      case 'bloodmoon_wings': {
+        const crestPivot = new THREE.Group();
+        crestPivot.position.set(0, 0.58, -0.24);
+        group.add(crestPivot);
+
+        const bloodMoon = new THREE.Mesh(sharedUnitGeos.crescentArc, secondaryMat);
+        bloodMoon.scale.setScalar(1.25);
+        bloodMoon.rotation.z = Math.PI * 0.88;
+        crestPivot.add(bloodMoon);
+
+        const bloodGem = new THREE.Mesh(sharedUnitGeos.octaGem, glowMat);
+        bloodGem.scale.set(0.04, 0.068, 0.032);
+        crestPivot.add(bloodGem);
+
+        const featherSpecs = [
+          { scale: 1.15, ang: 0.66, y: 0.1 },
+          { scale: 0.98, ang: 0.36, y: 0.04 },
+          { scale: 0.84, ang: 0.06, y: -0.01 },
+          { scale: 0.66, ang: -0.26, y: -0.06 },
+        ];
+
+        for (const side of [-1, 1]) {
+          const wingPivot = new THREE.Group();
+          wingPivot.position.set(side * 0.12, 0.54, -0.23);
+          const baseYaw = side > 0 ? Math.PI + 0.44 : -0.44;
+          wingPivot.rotation.set(0.16, baseYaw, 0);
+          group.add(wingPivot);
+
+          const boneStrut = new THREE.Mesh(sharedUnitGeos.cylUnit, secondaryMat);
+          boneStrut.scale.set(0.02, 0.3, 0.02);
+          boneStrut.rotation.z = -1.04;
+          boneStrut.position.set(0.12, 0.07, 0.01);
+          wingPivot.add(boneStrut);
+
+          const spur = new THREE.Mesh(sharedUnitGeos.coneSpike, secondaryMat);
+          spur.scale.set(0.028, 0.11, 0.028);
+          spur.position.set(0.24, 0.17, 0.01);
+          spur.rotation.z = -0.35;
+          wingPivot.add(spur);
+
+          for (let i = 0; i < featherSpecs.length; i++) {
+            const spec = featherSpecs[i];
+            const feather = new THREE.Mesh(
+              i === 0 ? sharedUnitGeos.wingPinionBlade : sharedUnitGeos.wingFeatherUnit,
+              i === 0 ? glowMat : i === 2 ? secondaryMat : primaryMat
+            );
+            feather.scale.setScalar(spec.scale);
+            feather.position.set(0.05, spec.y, -i * 0.012);
+            feather.rotation.z = spec.ang;
+            feather.castShadow = true;
+            wingPivot.add(feather);
+          }
+
+          animatedTargets.push({
+            rootGroup: group,
+            type: side < 0 ? 'wing_l' : 'wing_r',
+            obj: wingPivot,
+            base: baseYaw,
+            speed: 3.35,
+            amp: 0.16,
+            phase: 0,
+          });
+        }
+        break;
+      }
+
+      case 'thunder_wings': {
+        const drumRing = new THREE.Mesh(sharedUnitGeos.torusThin, secondaryMat);
+        drumRing.scale.setScalar(0.26);
+        drumRing.position.set(0, 0.59, -0.25);
+        group.add(drumRing);
+
+        for (let d = 0; d < 4; d++) {
+          const ang = (d / 4) * Math.PI * 2 + Math.PI * 0.25;
+          const bead = new THREE.Mesh(sharedUnitGeos.octaGem, glowMat);
+          bead.scale.setScalar(0.036);
+          bead.position.set(Math.cos(ang) * 0.26, 0.59 + Math.sin(ang) * 0.26, -0.25);
+          group.add(bead);
+        }
+
+        const arcSpecs = [
+          { scale: 1.14, ang: 0.68, y: 0.1 },
+          { scale: 0.96, ang: 0.34, y: 0.04 },
+          { scale: 0.82, ang: 0.02, y: -0.02 },
+          { scale: 0.68, ang: -0.3, y: -0.07 },
+        ];
+
+        for (const side of [-1, 1]) {
+          const wingPivot = new THREE.Group();
+          wingPivot.position.set(side * 0.13, 0.55, -0.24);
+          const baseYaw = side > 0 ? Math.PI + 0.4 : -0.4;
+          wingPivot.rotation.set(0.12, baseYaw, 0);
+          group.add(wingPivot);
+
+          const pylon = new THREE.Mesh(sharedUnitGeos.boxUnit, primaryMat);
+          pylon.scale.set(0.22, 0.048, 0.04);
+          pylon.position.set(0.09, 0.04, 0);
+          pylon.rotation.z = 0.28;
+          wingPivot.add(pylon);
+
+          for (let i = 0; i < arcSpecs.length; i++) {
+            const spec = arcSpecs[i];
+            const arc = new THREE.Mesh(
+              sharedUnitGeos.wingPinionBlade,
+              i % 2 === 0 ? glowMat : secondaryMat
+            );
+            arc.scale.set(spec.scale, spec.scale * 0.86, 1);
+            arc.position.set(0.07, spec.y, -i * 0.012);
+            arc.rotation.z = spec.ang;
+            wingPivot.add(arc);
+          }
+
+          animatedTargets.push({
+            rootGroup: group,
+            type: side < 0 ? 'wing_l' : 'wing_r',
+            obj: wingPivot,
+            base: baseYaw,
+            speed: 4.1,
+            amp: 0.13,
+            phase: 0,
+          });
+        }
+        break;
+      }
+
+      case 'nether_wings': {
+        const membraneMat = getCachedMat(
+          item.glowColor,
+          0.18,
+          0.1,
+          item.glowColor,
+          1.85,
+          0.78,
+          THREE.DoubleSide
+        );
+
+        const spineGem = new THREE.Mesh(sharedUnitGeos.octaGem, glowMat);
+        spineGem.scale.set(0.045, 0.08, 0.036);
+        spineGem.position.set(0, 0.54, -0.23);
+        group.add(spineGem);
+
+        const ribSpecs = [
+          { scale: 1.12, ang: 0.62, y: 0.09 },
+          { scale: 0.94, ang: 0.3, y: 0.04 },
+          { scale: 0.78, ang: 0.0, y: -0.01 },
+          { scale: 0.62, ang: -0.32, y: -0.06 },
+        ];
+
+        for (const side of [-1, 1]) {
+          const wingPivot = new THREE.Group();
+          wingPivot.position.set(side * 0.12, 0.53, -0.23);
+          const baseYaw = side > 0 ? Math.PI + 0.44 : -0.44;
+          wingPivot.rotation.set(0.16, baseYaw, 0);
+          group.add(wingPivot);
+
+          const ribBone = new THREE.Mesh(sharedUnitGeos.cylUnit, primaryMat);
+          ribBone.scale.set(0.018, 0.28, 0.018);
+          ribBone.rotation.z = -1.08;
+          ribBone.position.set(0.11, 0.05, 0.01);
+          wingPivot.add(ribBone);
+
+          const claw = new THREE.Mesh(sharedUnitGeos.coneSpike, secondaryMat);
+          claw.scale.set(0.026, 0.11, 0.026);
+          claw.position.set(0.22, 0.15, 0.01);
+          claw.rotation.z = -0.3;
+          wingPivot.add(claw);
+
+          for (let i = 0; i < ribSpecs.length; i++) {
+            const spec = ribSpecs[i];
+            const membrane = new THREE.Mesh(
+              sharedUnitGeos.wingPinionBlade,
+              i === 0 ? primaryMat : membraneMat
+            );
+            membrane.scale.setScalar(spec.scale);
+            membrane.position.set(0.05, spec.y, -i * 0.012);
+            membrane.rotation.z = spec.ang;
+            wingPivot.add(membrane);
+          }
+
+          const wispPivot = new THREE.Group();
+          wispPivot.position.set(side * 0.38, 0.42, -0.34);
+          group.add(wispPivot);
+
+          const wispOrb = new THREE.Mesh(sharedUnitGeos.octaGem, glowMat);
+          wispOrb.scale.set(0.036, 0.058, 0.036);
+          wispPivot.add(wispOrb);
+
+          animatedTargets.push(
+            {
+              rootGroup: group,
+              type: side < 0 ? 'wing_l' : 'wing_r',
+              obj: wingPivot,
+              base: baseYaw,
+              speed: 3.3,
+              amp: 0.15,
+              phase: 0,
+            },
+            {
+              rootGroup: group,
+              type: 'float_y',
+              obj: wispPivot,
+              base: 0.42,
+              speed: 3.1,
+              amp: 0.045,
+              phase: side * 1.1,
+            }
+          );
+        }
+        break;
+      }
     }
 
     return group;
@@ -1212,10 +1623,10 @@ export function createCosmeticAttachmentsController(
           t.obj.rotation.y = t.base + Math.sin(elapsed * t.speed + t.phase) * t.amp;
           break;
         case 'wing_l':
-          t.obj.rotation.y = t.base + Math.sin(elapsed * t.speed) * t.amp;
+          t.obj.rotation.y = t.base + Math.sin(elapsed * t.speed + t.phase) * t.amp;
           break;
         case 'wing_r':
-          t.obj.rotation.y = t.base - Math.sin(elapsed * t.speed) * t.amp;
+          t.obj.rotation.y = t.base - Math.sin(elapsed * t.speed + t.phase) * t.amp;
           break;
         case 'float_y':
           t.obj.position.y = t.base + Math.sin(elapsed * t.speed + t.phase) * t.amp;

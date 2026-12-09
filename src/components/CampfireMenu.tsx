@@ -4,6 +4,7 @@ import {
   Compass,
   Flame,
   Lock,
+  RotateCw,
   Skull,
   Sparkles,
   Swords,
@@ -23,6 +24,7 @@ import type { AnyCosmeticId, CosmeticCategory, SaveData } from '../game/saveData
 import type { CampfireCameraMode } from '../game/campfireScene';
 import type { WeaponType } from '../game/rabbitModel';
 import type { CloakId, SkinId } from '../game/skinConfigs';
+import { soundManager } from '../game/sound';
 import type { WeaponId } from '../game/weapons';
 import { ForgePanel } from './ForgePanel';
 import { WardrobePanel } from './WardrobePanel';
@@ -68,6 +70,10 @@ export interface CampfireMenuProps {
   onEquipSpiritSkill?: (skillId: SpiritSkillId) => void;
   /** 切換預覽武器（向下相容） */
   onSelectWeapon?: (weapon: WeaponType) => void;
+  /** 衣櫃預覽一鍵轉向背面／正面 */
+  onFlipWardrobePreview?: () => void;
+  /** 衣櫃預覽重置為正面 */
+  onResetWardrobePreview?: () => void;
   /** 切換音效靜音狀態 */
   onToggleMute: () => void;
 }
@@ -94,6 +100,8 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
   onUpgradeWeapon,
   onUnlockOrEquipSpiritCosmetic,
   onEquipSpiritSkill,
+  onFlipWardrobePreview,
+  onResetWardrobePreview,
   onToggleMute,
 }) => {
   const [mapTab, setMapTab] = useState<'stages' | 'boss_rush'>('stages');
@@ -200,6 +208,44 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
             </div>
           </button>
         </nav>
+      )}
+
+      {/* 衣櫃 360° 旋轉操作提示與一鍵翻面按鈕（左側預覽區底部，不阻擋畫布拖曳） */}
+      {mode === 'wardrobe' && (
+        <div className="pointer-events-none fixed left-[max(0.85rem,env(safe-area-inset-left))] bottom-[max(0.8rem,env(safe-area-inset-bottom))] z-20 flex items-center gap-1.5">
+          <div className="px-2.5 py-1.5 rounded-lg border border-slate-400/25 bg-slate-950/75 text-[11px] font-medium text-slate-200/90 flex items-center gap-1.5 shadow-lg">
+            <RotateCw className="w-3.5 h-3.5 text-sky-300 shrink-0" aria-hidden="true" />
+            <span className="whitespace-nowrap">左右拖曳 360° 旋轉預覽</span>
+          </div>
+          {onFlipWardrobePreview && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                soundManager.unlock();
+                soundManager.playUiClick(1.04);
+                onFlipWardrobePreview();
+              }}
+              className="pointer-events-auto h-8 px-2.5 rounded-lg border border-[#cfa95a]/45 bg-slate-950/85 text-[11px] font-semibold text-amber-100 hover:border-[#e7c87d]/80 hover:bg-slate-900 active:scale-95 transition-all cursor-pointer whitespace-nowrap touch-manipulation"
+            >
+              轉向正／背面
+            </button>
+          )}
+          {onResetWardrobePreview && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                soundManager.unlock();
+                soundManager.playUiClick(0.96);
+                onResetWardrobePreview();
+              }}
+              className="pointer-events-auto h-8 px-2 rounded-lg border border-slate-500/40 bg-slate-950/80 text-[11px] font-medium text-slate-300 hover:border-sky-400/60 hover:text-sky-100 active:scale-95 transition-all cursor-pointer whitespace-nowrap touch-manipulation"
+            >
+              回正面
+            </button>
+          )}
+        </div>
       )}
 
       {/* 右側滑出獨立騎士衣櫃面板 */}

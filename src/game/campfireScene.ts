@@ -40,6 +40,12 @@ export interface CampfireSceneController {
   setCustomCosmetics: (loadout: EquippedCosmetics) => void;
   /** 即時切換展示武器（動態切換圓木旁斜插的發光武器） */
   setWeapon: (weapon: WeaponType) => void;
+  /** 衣櫃預覽 360 度水平旋轉（依拖曳增量調整角度並施加慣性速度） */
+  rotateWardrobePreview: (deltaYaw: number, impulseVel?: number) => void;
+  /** 衣櫃預覽一鍵轉向背面／正面（180° 平滑翻轉） */
+  flipWardrobePreview: () => void;
+  /** 重置衣櫃預覽角度回到正面展示 */
+  resetWardrobePreview: () => void;
   /** iPhone 15 觸控互動彩蛋：Raycaster 偵測點擊兔子、提燈、篝火或發光蘑菇 */
   handleTap: (
     clientX: number,
@@ -1559,10 +1565,16 @@ export function createCampfireScene(
   rabbitHitProxy.userData.interactGroup = rabbit.root;
   rabbit.root.add(rabbitHitProxy);
 
-  // 兔子安靜地坐在圓木上休息，面向火堆與鏡頭左前方
+  // 兔子安靜地坐在圓木上休息，面向火堆與鏡頭左前方（衣櫃模式下可 360° 旋轉檢視）
+  const BASE_RABBIT_YAW = -0.56;
+  const WARDROBE_FRONT_YAW = 0.12;
+  let wardrobeTargetYaw = WARDROBE_FRONT_YAW;
+  let wardrobeCurrentYaw = cameraMode === 'wardrobe' ? WARDROBE_FRONT_YAW : BASE_RABBIT_YAW;
+  let wardrobeSpinVel = 0;
+
   const RABBIT_LOG_POS = new THREE.Vector3(1.38, 0.52, 0.59);
   rabbit.root.position.copy(RABBIT_LOG_POS);
-  rabbit.root.rotation.y = -0.56;
+  rabbit.root.rotation.y = wardrobeCurrentYaw;
 
   // 讓身體貼合圓木頂端，雙腳微垂於圓木前緣
   const REST_BODY_Y = -0.04;
@@ -2416,8 +2428,46 @@ export function createCampfireScene(
   }
 
   function setCameraMode(mode: CampfireCameraMode): void {
+    const prevMode = cameraMode;
     cameraMode = mode;
+    if (mode === 'wardrobe' && prevMode !== 'wardrobe') {
+      wardrobeTargetYaw = WARDROBE_FRONT_YAW;
+      wardrobeSpinVel = 0;
+    } else if (mode !== 'wardrobe') {
+      wardrobeSpinVel = 0;
+    }
     syncLeaningWeapon(currentWeapon);
+  }
+
+  function rotateWardrobePreview(deltaYaw: number, impulseVel = 0): void {
+    if (cameraMode !== 'wardrobe') return;
+    if (Number.isFinite(deltaYaw)) {
+      wardrobeTargetYaw += deltaYaw;
+    }
+    if (Number.isFinite(impulseVel)) {
+      wardrobeSpinVel = THREE.MathUtils.clamp(impulseVel, -12, 12);
+    }
+  }
+
+  function flipWardrobePreview(): void {
+    if (cameraMode !== 'wardrobe') return;
+    wardrobeSpinVel = 0;
+    const rel = Math.atan2(
+      Math.sin(wardrobeTargetYaw - WARDROBE_FRONT_YAW),
+      Math.cos(wardrobeTargetYaw - WARDROBE_FRONT_YAW)
+    );
+    const isLookingAtBack = Math.abs(rel) > Math.PI * 0.5;
+    wardrobeTargetYaw += isLookingAtBack ? -rel : Math.PI - rel;
+  }
+
+  function resetWardrobePreview(): void {
+    if (cameraMode !== 'wardrobe') return;
+    wardrobeSpinVel = 0;
+    const rel = Math.atan2(
+      Math.sin(wardrobeTargetYaw - WARDROBE_FRONT_YAW),
+      Math.cos(wardrobeTargetYaw - WARDROBE_FRONT_YAW)
+    );
+    wardrobeTargetYaw -= rel;
   }
 
   if (options.initialCosmetics) {
@@ -2699,6 +2749,23 @@ export function createCampfireScene(
 
     rabbit.updateVisuals(elapsed);
 
+    // 5.8 衣櫃 360° 旋轉插值與慣性減速（非衣櫃模式平滑回到面向篝火角度）
+    if (cameraMode === 'wardrobe') {
+      if (Math.abs(wardrobeSpinVel) > 0.002) {
+        wardrobeTargetYaw += wardrobeSpinVel * dt;
+        wardrobeSpinVel *= Math.exp(-6.5 * dt);
+      } else {
+        wardrobeSpinVel = 0;
+      }
+      const yawBlend = 1 - Math.exp(-18 * dt);
+      wardrobeCurrentYaw = THREE.MathUtils.lerp(wardrobeCurrentYaw, wardrobeTargetYaw, yawBlend);
+    } else {
+      wardrobeSpinVel = 0;
+      const yawBlend = 1 - Math.exp(-10 * dt);
+      wardrobeCurrentYaw = THREE.MathUtils.lerp(wardrobeCurrentYaw, BASE_RABBIT_YAW, yawBlend);
+    }
+    rabbit.root.rotation.y = wardrobeCurrentYaw;
+
     // 6. 多模式鏡頭平滑插值（主選單 / 衣櫃 / 月光鍛造）
     const targetCamPos = getTargetCamPos(cameraMode);
     const targetLookAt = getTargetLookAt(cameraMode);
@@ -2755,6 +2822,9 @@ export function createCampfireScene(
     setCloak,
     setCustomCosmetics,
     setWeapon,
+    rotateWardrobePreview,
+    flipWardrobePreview,
+    resetWardrobePreview,
     handleTap,
     update,
     resize,

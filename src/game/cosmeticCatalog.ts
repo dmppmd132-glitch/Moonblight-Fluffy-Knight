@@ -1,6 +1,6 @@
 /**
  * 《月蝕之刃：絨毛騎士》豪華版多部位外觀搭配商城 — 純資料設定表與型別定義
- * 涵蓋 4 大部位分類（頭飾 / 背飾披風 / 毛色塗裝 / 刀光殘影），每類 13 款共 52 款（含 4 大主題系列套裝），
+ * 涵蓋 4 大部位分類（頭飾 / 背飾披風羽翼 / 毛色塗裝 / 刀光殘影），共 58 款（含 4 大主題系列套裝與 9 款立體羽翼光翼），
  * 支援與現有造型、披風、武器自由混搭，並提供分層定價梯度（0 💎 預設至高階傳說稀有款）。
  */
 
@@ -36,7 +36,13 @@ export type BackCosmeticId =
   | 'bloodmoon_dharma_wheel'
   | 'astral_thruster_wings'
   | 'nine_tail_thunder_tails'
-  | 'abyssal_tattered_shroud';
+  | 'abyssal_tattered_shroud'
+  | 'celestial_seraph_wings'
+  | 'starlight_radiant_wings'
+  | 'dawnbreaker_wings'
+  | 'bloodmoon_eclipse_wings'
+  | 'thunder_arc_wings'
+  | 'abyssal_nether_wings';
 
 export type FurColorCosmeticId =
   | 'snow_knight_fur'
@@ -109,7 +115,13 @@ export type BackTemplateKind =
   | 'bloodmoon_wheel'
   | 'mecha_wings'
   | 'nine_tails'
-  | 'phantom_cloak';
+  | 'phantom_cloak'
+  | 'seraph_six_wings'
+  | 'starlight_wings'
+  | 'dawn_wings'
+  | 'bloodmoon_wings'
+  | 'thunder_wings'
+  | 'nether_wings';
 
 export interface CosmeticBaseMeta {
   id: AnyCosmeticId;
@@ -647,6 +659,105 @@ export const BACK_CATALOG: readonly BackCosmeticItem[] = [
     primaryColor: 0x2e1065,
     secondaryColor: 0x475569,
     glowColor: 0x14b8a6,
+    replacesBaseCape: true,
+  },
+  {
+    id: 'starlight_radiant_wings',
+    category: 'back',
+    name: '星輝光翼',
+    subtitle: 'Starlight Prism Wings',
+    summary: '半透明蒼藍晶輝能量翼刃配銀月背樞，揮翼時流轉璀璨星芒',
+    price: 175,
+    rarity: 'epic',
+    accentHex: '#7dd3fc',
+    swatchHex: '#0ea5e9',
+    template: 'starlight_wings',
+    primaryColor: 0xe2e8f0,
+    secondaryColor: 0x64748b,
+    glowColor: 0x38bdf8,
+    replacesBaseCape: true,
+  },
+  {
+    id: 'dawnbreaker_wings',
+    category: 'back',
+    name: '破曉黎明翼',
+    subtitle: 'Dawnbreaker Solar Wings',
+    summary: '白金與玫瑰金交織的晨曦五重羽翼，如破曉第一道日光展翅',
+    price: 190,
+    rarity: 'epic',
+    accentHex: '#fdba74',
+    swatchHex: '#f59e0b',
+    template: 'dawn_wings',
+    primaryColor: 0xfef3c7,
+    secondaryColor: 0xfb7185,
+    glowColor: 0xf59e0b,
+    replacesBaseCape: true,
+  },
+  {
+    id: 'celestial_seraph_wings',
+    category: 'back',
+    name: '熾天使羽翼',
+    subtitle: 'Archangel Six-Wing Radiance',
+    summary: '上中下三對六翼熾天聖羽搭配背後神聖光環，莊嚴華麗的傳說羽翼',
+    price: 235,
+    rarity: 'legendary',
+    accentHex: '#fde047',
+    swatchHex: '#fef08a',
+    template: 'seraph_six_wings',
+    primaryColor: 0xf8fafc,
+    secondaryColor: 0xfbbf24,
+    glowColor: 0xfb923c,
+    replacesBaseCape: true,
+  },
+  {
+    id: 'bloodmoon_eclipse_wings',
+    category: 'back',
+    name: '血月蝕翼',
+    subtitle: 'Bloodmoon Eclipse Wings',
+    summary: '血月神官專屬赤金骨樞血羽翼，背心懸浮赤蝕彎月印記',
+    price: 250,
+    rarity: 'legendary',
+    accentHex: '#f87171',
+    swatchHex: '#991b1b',
+    themeSet: '血月神官',
+    template: 'bloodmoon_wings',
+    primaryColor: 0x7f1d1d,
+    secondaryColor: 0xfbbf24,
+    glowColor: 0xef4444,
+    replacesBaseCape: true,
+  },
+  {
+    id: 'thunder_arc_wings',
+    category: 'back',
+    name: '雷鳴電弧翼',
+    subtitle: 'Thunder Arc Kitsune Wings',
+    summary: '雷鳴妖狐雷鼓導引柱綻放雙側紫電雷金弧翼，疾雷氣勢震撼全場',
+    price: 255,
+    rarity: 'legendary',
+    accentHex: '#c084fc',
+    swatchHex: '#7e22ce',
+    themeSet: '雷鳴妖狐',
+    template: 'thunder_wings',
+    primaryColor: 0x312e81,
+    secondaryColor: 0xfacc15,
+    glowColor: 0xa855f7,
+    replacesBaseCape: true,
+  },
+  {
+    id: 'abyssal_nether_wings',
+    category: 'back',
+    name: '深淵幽冥翼',
+    subtitle: 'Abyssal Nether Phantom Wings',
+    summary: '深淵幽靈冥鐵骨翼展開半透幽冥青焰翼膜，伴隨雙枚鬼火靈珠漂浮',
+    price: 205,
+    rarity: 'epic',
+    accentHex: '#2dd4bf',
+    swatchHex: '#134e4a',
+    themeSet: '深淵幽靈',
+    template: 'nether_wings',
+    primaryColor: 0x1e1b2e,
+    secondaryColor: 0x475569,
+    glowColor: 0x2dd4bf,
     replacesBaseCape: true,
   },
 ];

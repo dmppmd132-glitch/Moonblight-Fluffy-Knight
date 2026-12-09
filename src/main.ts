@@ -157,15 +157,92 @@ renderer.domElement.addEventListener('webglcontextrestored', () => {
   loadingOverlay.classList.add('hidden');
 });
 
+const wardrobeDrag = {
+  active: false,
+  pointerId: null as number | null,
+  startX: 0,
+  startY: 0,
+  lastX: 0,
+  lastTime: 0,
+  lastVelYaw: 0,
+  dragged: false,
+};
+
+function resetWardrobeDrag(): void {
+  wardrobeDrag.active = false;
+  wardrobeDrag.pointerId = null;
+  wardrobeDrag.lastVelYaw = 0;
+  wardrobeDrag.dragged = false;
+}
+
 renderer.domElement.addEventListener(
   'pointerdown',
   (e) => {
     if (gamePhase !== 'campfire' || !campfire) return;
     soundManager.unlock();
+    if (menuMode === 'wardrobe') {
+      wardrobeDrag.active = true;
+      wardrobeDrag.pointerId = e.pointerId;
+      wardrobeDrag.startX = e.clientX;
+      wardrobeDrag.startY = e.clientY;
+      wardrobeDrag.lastX = e.clientX;
+      wardrobeDrag.lastTime = performance.now();
+      wardrobeDrag.lastVelYaw = 0;
+      wardrobeDrag.dragged = false;
+      campfire.rotateWardrobePreview(0, 0);
+      return;
+    }
     campfire.handleTap(e.clientX, e.clientY, renderer.domElement);
   },
   { passive: true }
 );
+
+window.addEventListener(
+  'pointermove',
+  (e) => {
+    if (!wardrobeDrag.active || e.pointerId !== wardrobeDrag.pointerId) return;
+    if (gamePhase !== 'campfire' || menuMode !== 'wardrobe' || !campfire) {
+      resetWardrobeDrag();
+      return;
+    }
+    const dx = e.clientX - wardrobeDrag.lastX;
+    const totalDist = Math.hypot(e.clientX - wardrobeDrag.startX, e.clientY - wardrobeDrag.startY);
+    if (totalDist >= 6) {
+      wardrobeDrag.dragged = true;
+    }
+    const now = performance.now();
+    const dtSec = Math.max(0.004, (now - wardrobeDrag.lastTime) / 1000);
+    const deltaYaw = dx * 0.0125;
+    if (wardrobeDrag.dragged) {
+      campfire.rotateWardrobePreview(deltaYaw, 0);
+      wardrobeDrag.lastVelYaw = THREE.MathUtils.lerp(
+        wardrobeDrag.lastVelYaw,
+        deltaYaw / dtSec,
+        0.55
+      );
+    }
+    wardrobeDrag.lastX = e.clientX;
+    wardrobeDrag.lastTime = now;
+  },
+  { passive: true }
+);
+
+const endWardrobeDrag = (e: PointerEvent) => {
+  if (!wardrobeDrag.active || e.pointerId !== wardrobeDrag.pointerId) return;
+  const wasDragged = wardrobeDrag.dragged;
+  const releaseVel =
+    performance.now() - wardrobeDrag.lastTime < 90 ? wardrobeDrag.lastVelYaw * 0.65 : 0;
+  resetWardrobeDrag();
+  if (gamePhase !== 'campfire' || menuMode !== 'wardrobe' || !campfire) return;
+  if (wasDragged) {
+    campfire.rotateWardrobePreview(0, releaseVel);
+  } else if (e.type === 'pointerup') {
+    campfire.handleTap(e.clientX, e.clientY, renderer.domElement);
+  }
+};
+window.addEventListener('pointerup', endWardrobeDrag);
+window.addEventListener('pointercancel', endWardrobeDrag);
+window.addEventListener('blur', resetWardrobeDrag);
 
 // =========================================================================
 // 4. 階段狀態管理（篝火營地主選單 vs 戰鬥關卡）與共用環境反射貼圖
@@ -1047,6 +1124,7 @@ function renderCampfireMenu(): void {
       },
       onChangeMode: (nextMode: CampfireMenuMode) => {
         soundManager.unlock();
+        resetWardrobeDrag();
         menuMode = nextMode;
         if (nextMode === 'wardrobe') {
           campfire?.setCameraMode('wardrobe');
@@ -1056,6 +1134,14 @@ function renderCampfireMenu(): void {
           campfire?.setCameraMode('main');
         }
         renderCampfireMenu();
+      },
+      onFlipWardrobePreview: () => {
+        soundManager.unlock();
+        campfire?.flipWardrobePreview();
+      },
+      onResetWardrobePreview: () => {
+        soundManager.unlock();
+        campfire?.resetWardrobePreview();
       },
       onUnlockOrEquipSkin: (skinId: SkinId) => {
         soundManager.unlock();
@@ -1431,6 +1517,7 @@ function enterCampfirePhase(): void {
   disposeCombatSession();
 
   clearCombatInputsForOverlay();
+  resetWardrobeDrag();
 
   combatMode = 'stage';
   gamePhase = 'campfire';
@@ -1456,6 +1543,7 @@ function enterCampfirePhase(): void {
 }
 
 function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
+  resetWardrobeDrag();
   disposeCombatSession();
   campfire?.dispose();
   campfire = null;
