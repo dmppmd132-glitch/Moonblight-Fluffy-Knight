@@ -190,6 +190,8 @@ interface UltMeteorZone {
   slamTime: number;
   duration: number;
   impactDone: boolean;
+  damage: number;
+  radius: number;
   primaryColor: number;
   accentColor: number;
 }
@@ -295,8 +297,23 @@ interface UltGreatswordCleaveZone {
   arcMat: THREE.MeshBasicMaterial;
   ring1Mat: THREE.MeshBasicMaterial;
   ring2Mat: THREE.MeshBasicMaterial;
+  fissureMat?: THREE.MeshBasicMaterial;
   geometries: THREE.BufferGeometry[];
   materials: THREE.Material[];
+  elapsed: number;
+  duration: number;
+}
+
+interface UltKatanaRiftZone {
+  group: THREE.Group;
+  outerBeam: THREE.Mesh;
+  coreBeam: THREE.Mesh;
+  groundRift: THREE.Mesh;
+  outerMat: THREE.MeshBasicMaterial;
+  coreMat: THREE.MeshBasicMaterial;
+  groundMat: THREE.MeshBasicMaterial;
+  materials: THREE.Material[];
+  length: number;
   elapsed: number;
   duration: number;
 }
@@ -462,7 +479,7 @@ export type ZoneEffectSpec =
   | { kind: 'arrow_rain'; x: number; z: number; groundY: number };
 
 export type UltEffectSpec =
-  | { kind: 'meteor'; x: number; z: number; groundY: number; facingYaw: number }
+  | { kind: 'meteor'; x: number; z: number; groundY: number; facingYaw: number; damage?: number; radius?: number }
   | { kind: 'gs_eclipse_cleave'; x: number; z: number; groundY: number; facingYaw: number; isFinale?: boolean }
   | { kind: 'twin_slash_arcs'; x: number; y: number; z: number; facingYaw: number; crimsonAccent?: boolean }
   | { kind: 'twin_eclipse_cross'; x: number; y: number; z: number; groundY: number; facingYaw: number }
@@ -480,6 +497,15 @@ export type UltEffectSpec =
       isVertical?: boolean;
       scale?: number;
       colorHex?: number;
+    }
+  | {
+      kind: 'katana_dragon_rift';
+      x: number;
+      y: number;
+      z: number;
+      groundY: number;
+      facingYaw: number;
+      length?: number;
     }
   | {
       kind: 'starlight_rain';
@@ -623,6 +649,10 @@ export function createPlayerEffects(
     katanaFlashCore: new THREE.BoxGeometry(0.04, 0.068, 1),
     thunderOuterSeg: new THREE.BoxGeometry(0.14, 0.14, 1),
     thunderCoreSeg: new THREE.BoxGeometry(0.055, 0.055, 1),
+    fissureStrip: new THREE.PlaneGeometry(0.46, 7.6),
+    riftBeamOuter: new THREE.BoxGeometry(1.18, 0.42, 1),
+    riftBeamCore: new THREE.BoxGeometry(0.44, 0.22, 1),
+    riftGroundStrip: new THREE.PlaneGeometry(1.65, 1),
   };
 
   const sharedMats = {
@@ -966,6 +996,7 @@ export function createPlayerEffects(
   const ultStarlightRainZones: UltStarlightArrowRainZone[] = [];
   const ultGreatswordCleaveZones: UltGreatswordCleaveZone[] = [];
   const ultStaffCircleZones: UltStaffCircleZone[] = [];
+  const ultKatanaRiftZones: UltKatanaRiftZone[] = [];
   const arrowMeshPool: THREE.Group[] = [];
 
   // =========================================================================
@@ -2161,6 +2192,18 @@ export function createPlayerEffects(
       return;
     }
 
+    if (spec.kind === 'katana_dragon_rift') {
+      spawnKatanaDragonRift(
+        spec.x,
+        spec.y,
+        spec.z,
+        spec.groundY,
+        spec.facingYaw,
+        spec.length ?? 26
+      );
+      return;
+    }
+
     if (spec.kind === 'twin_slash_arcs') {
       const fwdX = Math.sin(spec.facingYaw);
       const fwdZ = Math.cos(spec.facingYaw);
@@ -2295,6 +2338,31 @@ export function createPlayerEffects(
       geometries.push(r2Geo);
       materials.push(ring2Mat);
 
+      let fissureMat: THREE.MeshBasicMaterial | undefined;
+      if (isFinale) {
+        fissureMat = new THREE.MeshBasicMaterial({
+          color: hasCustomSlash ? customAccent : 0xfde047,
+          transparent: true,
+          opacity: 0.9,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -4,
+          polygonOffsetUnits: -4,
+        });
+        materials.push(fissureMat);
+        for (let f = 0; f < 6; f++) {
+          const ang = (f / 6) * Math.PI * 2 + 0.25;
+          const crack = new THREE.Mesh(sharedGeos.fissureStrip, fissureMat);
+          crack.rotation.order = 'YXZ';
+          crack.rotation.y = ang;
+          crack.rotation.x = -Math.PI * 0.5;
+          crack.position.set(Math.sin(ang) * 3.8, 0.135, Math.cos(ang) * 3.8);
+          group.add(crack);
+        }
+      }
+
       scene.add(group);
       ultGreatswordCleaveZones.push({
         group,
@@ -2304,10 +2372,11 @@ export function createPlayerEffects(
         arcMat,
         ring1Mat,
         ring2Mat,
+        fissureMat,
         geometries,
         materials,
         elapsed: 0,
-        duration: isFinale ? 0.62 : 0.45,
+        duration: isFinale ? 0.68 : 0.45,
       });
       return;
     }
@@ -2528,6 +2597,8 @@ export function createPlayerEffects(
         slamTime: 0.22,
         duration: 0.95,
         impactDone: false,
+        damage: spec.damage ?? 220,
+        radius: spec.radius ?? 6.5,
         primaryColor: hasCustomSlash ? customPrimary : 0xa855f7,
         accentColor: hasCustomSlash ? customAccent : 0xfacc15,
       });
@@ -2701,6 +2772,24 @@ export function createPlayerEffects(
       geometries.push(groundGeo);
       materials.push(groundMat);
 
+      const moonGeo = new THREE.CircleGeometry(3.4 * sc, 32);
+      const moonMat = new THREE.MeshBasicMaterial({
+        color: 0x05030d,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      const moonDisc = new THREE.Mesh(moonGeo, moonMat);
+      moonDisc.rotation.x = -Math.PI * 0.5;
+      moonDisc.position.y = 0.095;
+      group.add(moonDisc);
+      geometries.push(moonGeo);
+      materials.push(moonMat);
+
       scene.add(group);
       ultScytheZones.push({
         group,
@@ -2769,6 +2858,40 @@ export function createPlayerEffects(
     geometries.push(fillGeo);
     materials.push(fillMat);
 
+    if (isEclipse) {
+      const moonRingGeo = new THREE.RingGeometry(2.35, 3.05, 36);
+      const moonRingMat = new THREE.MeshBasicMaterial({
+        color: rainPrimary,
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const moonRing = new THREE.Mesh(moonRingGeo, moonRingMat);
+      moonRing.position.set(0, 8.6, 0);
+      moonRing.rotation.x = Math.PI * 0.36;
+      ringGroup.add(moonRing);
+      geometries.push(moonRingGeo);
+      materials.push(moonRingMat);
+
+      const moonCoreGeo = new THREE.CircleGeometry(2.28, 32);
+      const moonCoreMat = new THREE.MeshBasicMaterial({
+        color: rainAccent,
+        transparent: true,
+        opacity: 0.32,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const moonCore = new THREE.Mesh(moonCoreGeo, moonCoreMat);
+      moonCore.position.set(0, 8.6, 0);
+      moonCore.rotation.x = Math.PI * 0.36;
+      ringGroup.add(moonCore);
+      geometries.push(moonCoreGeo);
+      materials.push(moonCoreMat);
+    }
+
     scene.add(ringGroup);
     ultStarlightRainZones.push({
       ringGroup,
@@ -2788,6 +2911,80 @@ export function createPlayerEffects(
       arrows: [],
       primaryColor: rainPrimary,
       accentColor: rainAccent,
+    });
+    return;
+  }
+
+  function spawnKatanaDragonRift(
+    x: number,
+    y: number,
+    z: number,
+    groundY: number,
+    facingYaw: number,
+    length = 26
+  ): void {
+    const hasCustomSlash = customSlashPrimary !== null;
+    const primary = hasCustomSlash ? customSlashPrimary! : 0xe11d48;
+    const core = customSlashCore ?? 0xfef08a;
+
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+    group.rotation.y = facingYaw;
+
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: primary,
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const outerBeam = new THREE.Mesh(sharedGeos.riftBeamOuter, outerMat);
+    outerBeam.position.set(0, y + 0.96, length * 0.5);
+    outerBeam.scale.set(1.65, 1.4, 0.05);
+    group.add(outerBeam);
+
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: core,
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const coreBeam = new THREE.Mesh(sharedGeos.riftBeamCore, coreMat);
+    coreBeam.position.set(0, y + 0.96, length * 0.5);
+    coreBeam.scale.set(1.6, 1.4, 0.05);
+    group.add(coreBeam);
+
+    const groundMat = new THREE.MeshBasicMaterial({
+      color: primary,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    const groundRift = new THREE.Mesh(sharedGeos.riftGroundStrip, groundMat);
+    groundRift.rotation.x = -Math.PI * 0.5;
+    groundRift.position.set(0, groundY + 0.115, length * 0.5);
+    groundRift.scale.set(1.4, 0.05, 1);
+    group.add(groundRift);
+
+    scene.add(group);
+    ultKatanaRiftZones.push({
+      group,
+      outerBeam,
+      coreBeam,
+      groundRift,
+      outerMat,
+      coreMat,
+      groundMat,
+      materials: [outerMat, coreMat, groundMat],
+      length,
+      elapsed: 0,
+      duration: 0.82,
     });
   }
 
@@ -3296,8 +3493,8 @@ export function createPlayerEffects(
           callbacks.emitRadialPulse(
             m.tx,
             m.tz,
-            6.5,
-            220,
+            m.radius,
+            m.damage,
             2.3,
             (hx, hz) => {
               spawnBurstParticles(hx, m.groundY + 0.9, hz, m.accentColor, 10, 6.6, 0.36);
@@ -3305,14 +3502,14 @@ export function createPlayerEffects(
             3,
             m.groundY,
             undefined,
-            undefined,
-            undefined,
-            false,
+            130,
+            2.1,
+            true,
             true,
             true
           );
-          spawnImpactRing(m.tx, m.tz, m.primaryColor, 0.8, 6.5, 0.44, m.groundY + 0.11);
-          spawnImpactRing(m.tx, m.tz, m.accentColor, 0.5, 5.4, 0.38, m.groundY + 0.135);
+          spawnImpactRing(m.tx, m.tz, m.primaryColor, 0.8, m.radius, 0.44, m.groundY + 0.11);
+          spawnImpactRing(m.tx, m.tz, m.accentColor, 0.5, m.radius * 0.84, 0.38, m.groundY + 0.135);
           spawnBurstParticles(m.tx, m.groundY + 0.9, m.tz, m.accentColor, 26, 10.2, 0.46);
           spawnBurstParticles(m.tx, m.groundY + 0.9, m.tz, m.primaryColor, 22, 9.0, 0.44);
           soundManager.playBossSlam();
@@ -3547,11 +3744,40 @@ export function createPlayerEffects(
       gc.arcMat.opacity = 0.94 * fade;
       gc.ring1Mat.opacity = 0.88 * fade;
       gc.ring2Mat.opacity = 0.9 * fade;
+      if (gc.fissureMat) {
+        gc.fissureMat.opacity = 0.92 * fade;
+      }
       if (gc.elapsed >= gc.duration) {
         scene.remove(gc.group);
         for (let g = 0; g < gc.geometries.length; g++) gc.geometries[g].dispose();
         for (let mt = 0; mt < gc.materials.length; mt++) gc.materials[mt].dispose();
         ultGreatswordCleaveZones.splice(i, 1);
+      }
+    }
+
+    for (let i = ultKatanaRiftZones.length - 1; i >= 0; i--) {
+      const kr = ultKatanaRiftZones[i];
+      kr.elapsed += dt;
+      const t = Math.min(1, kr.elapsed / kr.duration);
+      const extendT = Math.min(1, kr.elapsed / 0.075);
+      const curLen = THREE.MathUtils.lerp(1.5, kr.length, extendT);
+      const widthScale = t < 0.15 ? 1.55 : Math.max(0.18, 1.55 * (1 - (t - 0.15) / 0.85));
+      const fade = t < 0.15 ? 1 : Math.pow(1 - (t - 0.15) / 0.85, 1.35);
+
+      kr.outerBeam.position.z = curLen * 0.5;
+      kr.outerBeam.scale.set(widthScale * 1.45, widthScale * 1.25, curLen);
+      kr.coreBeam.position.z = curLen * 0.5;
+      kr.coreBeam.scale.set(widthScale * 1.35, widthScale * 1.15, curLen);
+      kr.groundRift.position.z = curLen * 0.5;
+      kr.groundRift.scale.set(widthScale * 1.3, curLen, 1);
+      kr.outerMat.opacity = 0.92 * fade;
+      kr.coreMat.opacity = 0.98 * fade;
+      kr.groundMat.opacity = 0.85 * fade;
+
+      if (kr.elapsed >= kr.duration) {
+        scene.remove(kr.group);
+        for (let mt = 0; mt < kr.materials.length; mt++) kr.materials[mt].dispose();
+        ultKatanaRiftZones.splice(i, 1);
       }
     }
 
@@ -3713,6 +3939,13 @@ export function createPlayerEffects(
       for (let mt = 0; mt < gc.materials.length; mt++) gc.materials[mt].dispose();
     }
     ultGreatswordCleaveZones.length = 0;
+
+    for (let i = 0; i < ultKatanaRiftZones.length; i++) {
+      const kr = ultKatanaRiftZones[i];
+      scene.remove(kr.group);
+      for (let mt = 0; mt < kr.materials.length; mt++) kr.materials[mt].dispose();
+    }
+    ultKatanaRiftZones.length = 0;
 
     for (let i = 0; i < ultStaffCircleZones.length; i++) {
       const sc = ultStaffCircleZones[i];

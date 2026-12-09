@@ -55,6 +55,10 @@ import {
   initCombatPopups,
   updateCombatPopups,
 } from './game/combatPopups';
+import {
+  createUltimateCutinController,
+  resolveCutinConfigFromSave,
+} from './ui/ultimateCutin';
 import './index.css';
 import './pwa';
 
@@ -485,9 +489,12 @@ const combatState = {
   bossVictoryDelayTimer: -1,
   bossRushTransitionTimer: -1,
   bossRushChoiceOpen: false,
+  cutinActive: false,
   bossRushSummary: null as BossRushResultSummary | null,
   lockedTarget: null as LockedTargetRef | null,
 };
+
+const ultimateCutin = createUltimateCutinController();
 
 const cameraState = {
   yaw: 0,
@@ -826,7 +833,8 @@ function isCombatInputActive(): boolean {
     gamePhase === 'combat' &&
     Boolean(combatSession) &&
     combatState.battleResult === 'playing' &&
-    !combatState.bossRushChoiceOpen
+    !combatState.bossRushChoiceOpen &&
+    !combatState.cutinActive
   );
 }
 
@@ -917,12 +925,9 @@ function handleDodge(): void {
 
 const ultTargetsBuffer: THREE.Vector3[] = [];
 
-function triggerUltimate(): void {
-  if (!isCombatInputActive() || !combatSession) return;
-  if (combatState.ultimateCooldownTimer > 0) return;
-  soundManager.unlock();
-
+function collectLiveUltTargets(): void {
   ultTargetsBuffer.length = 0;
+  if (!combatSession) return;
   if (combatSession.enemyManager) {
     const enemies = combatSession.enemyManager.getEnemies();
     for (let i = 0; i < enemies.length; i++) {
@@ -935,14 +940,23 @@ function triggerUltimate(): void {
   if (combatSession.boss && bossUltState && bossUltState.alive && !bossUltState.dying && bossUltState.hp > 0) {
     ultTargetsBuffer.push(combatSession.boss.root.position);
   }
+}
 
-  combatState.ultimateCooldownTimer = ULTIMATE_COOLDOWN_SEC;
+function executeUltimateCombatBurst(): void {
+  combatState.cutinActive = false;
+  if (
+    gamePhase !== 'combat' ||
+    !combatSession ||
+    combatState.battleResult !== 'playing' ||
+    combatState.bossRushChoiceOpen
+  ) {
+    return;
+  }
+
+  collectLiveUltTargets();
   combatSession.player.triggerUltimate(ultTargetsBuffer);
   combatState.hitstopTimer = Math.max(combatState.hitstopTimer, 0.055);
-
-  cameraState.shakeDuration = 0.45;
-  cameraState.shakeTimer = 0.45;
-  cameraState.shakeIntensity = 0.52;
+  triggerCameraShake(0.45, 0.52);
 
   const pos = combatSession.player.mesh.position;
   const cfg = WEAPON_CONFIGS[combatSession.player.getCurrentWeapon()];
@@ -967,6 +981,33 @@ function triggerUltimate(): void {
   );
   battleHud.syncUltimate(combatState.ultimateCooldownTimer, ULTIMATE_COOLDOWN_SEC, true);
   battleHud.setEclipseActive(true);
+}
+
+function triggerUltimate(): void {
+  if (!isCombatInputActive() || !combatSession) return;
+  if (combatState.ultimateCooldownTimer > 0) return;
+  soundManager.unlock();
+
+  collectLiveUltTargets();
+  const weapon = combatSession.player.getCurrentWeapon();
+  combatState.ultimateCooldownTimer = ULTIMATE_COOLDOWN_SEC;
+  combatState.cutinActive = true;
+  clearCombatInputsForOverlay();
+  combatSession.player.prepareUltimateCutin(ultTargetsBuffer);
+
+  if (weapon === 'katana') {
+    soundManager.playKatanaDraw();
+  } else if (weapon === 'moon_staff') {
+    soundManager.playMagicCast();
+  } else if (weapon === 'starlight_bow') {
+    soundManager.playBowShoot(1.15);
+  } else {
+    soundManager.playSkillBurst();
+  }
+
+  battleHud.syncUltimate(combatState.ultimateCooldownTimer, ULTIMATE_COOLDOWN_SEC, true);
+  battleHud.setEclipseActive(true);
+  ultimateCutin.play(resolveCutinConfigFromSave(weapon, saveData, executeUltimateCombatBurst));
 }
 
 function handlePotion(): void {
@@ -1021,6 +1062,13 @@ bindActionBtn('btn-switch-weapon', handleHeavyPress, handleHeavyRelease);
 const keys: Record<string, boolean> = {};
 window.addEventListener('keydown', (e) => {
   keys[e.code] = true;
+  if (combatState.cutinActive) {
+    if ((e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape') && !e.repeat) {
+      e.preventDefault();
+      ultimateCutin.skip();
+    }
+    return;
+  }
   if (!isCombatInputActive()) return;
   if (e.code === 'Space') {
     e.preventDefault();
@@ -1408,6 +1456,8 @@ function renderBossRushChoiceOverlay(): void {
 }
 
 function finalizeOverlayUiCleanup(): void {
+  combatState.cutinActive = false;
+  ultimateCutin.forceClose();
   clearCombatInputsForOverlay();
   combatState.lockedTarget = null;
   if (combatSession) {
@@ -1483,6 +1533,8 @@ function settleBattle(result: 'victory' | 'defeat'): void {
 }
 
 function disposeCombatSession(): void {
+  combatState.cutinActive = false;
+  ultimateCutin.forceClose();
   if (!combatSession) return;
   applyEclipseAtmosphere(combatSession, 0);
   battleHud.setEclipseActive(false);
@@ -1503,6 +1555,8 @@ function disposeCombatSession(): void {
 }
 
 function enterCampfirePhase(): void {
+  combatState.cutinActive = false;
+  ultimateCutin.forceClose();
   combatSession?.player.setHeavyHeld(false);
   combatState.lockedTarget = null;
   bossCrystalResonanceActive = false;
@@ -1741,6 +1795,8 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
   combatState.bossVictoryDelayTimer = -1;
   combatState.bossRushTransitionTimer = -1;
   combatState.bossRushChoiceOpen = false;
+  combatState.cutinActive = false;
+  ultimateCutin.forceClose();
   combatState.bossRushSummary = null;
   combatState.lockedTarget = null;
   bossRushPickupShards = 0;
@@ -1920,6 +1976,8 @@ function tick(): void {
     const session = combatSession;
 
     if (combatState.battleResult !== 'playing' || combatState.bossRushChoiceOpen) {
+      combatState.cutinActive = false;
+      ultimateCutin.forceClose();
       combatState.bulletTimeTimer = 0;
       combatState.hitstopTimer = 0;
       battleHud.setBulletTimeActive(false);
@@ -1929,6 +1987,8 @@ function tick(): void {
       updateParticles(rawDt);
       updateCombatPopups(rawDt, session.camera);
       updateCamera(rawDt, session);
+    } else if (combatState.cutinActive) {
+      ultimateCutin.update(rawDt);
     } else {
       if (combatMode === 'boss_rush') {
         bossRushManager.tick(rawDt);
@@ -2009,6 +2069,10 @@ function tick(): void {
       const ultBeatShake = session.player.consumeUltBeatShake();
       if (ultBeatShake > 0) {
         triggerCameraShake(0.28, ultBeatShake);
+      }
+      const ultBeatHitstop = session.player.consumeUltBeatHitstop();
+      if (ultBeatHitstop > 0) {
+        combatState.hitstopTimer = Math.max(combatState.hitstopTimer, ultBeatHitstop);
       }
       const targetEclipseBlend = eclipseState.active ? 1 : 0;
       const blendRate = eclipseState.active ? 14 : 6.5;
@@ -2582,6 +2646,8 @@ function tick(): void {
             combatState.bossHp = 0;
 
             if (snap.phase === 'cycle_clear_choice') {
+              combatState.cutinActive = false;
+              ultimateCutin.forceClose();
               clearCombatInputsForOverlay();
               combatState.bossRushChoiceOpen = true;
               renderBossRushChoiceOverlay();
