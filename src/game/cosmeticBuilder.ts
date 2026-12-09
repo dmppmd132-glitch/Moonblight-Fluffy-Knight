@@ -7,6 +7,7 @@ import {
   type HeadgearCosmeticId,
   type HeadgearCosmeticItem,
 } from './cosmeticCatalog';
+import { buildThemeBackTemplate, buildThemeHeadgearTemplate } from './cosmeticThemeTemplates';
 
 export interface CosmeticAttachmentsController {
   setHeadgear: (id: HeadgearCosmeticId | null) => void;
@@ -185,6 +186,20 @@ export function createCosmeticAttachmentsController(
     const primaryMat = getCachedMat(item.primaryColor, 0.36, isClothHead ? 0.08 : 0.72);
     const secondaryMat = getCachedMat(item.secondaryColor, 0.28, 0.8);
     const glowMat = getCachedMat(item.glowColor, 0.16, 0.15, item.glowColor, 1.85);
+
+    const templateCtx = {
+      group,
+      primaryMat,
+      secondaryMat,
+      glowMat,
+      getCachedMat,
+      sharedUnitGeos,
+      trackGeo,
+      animatedTargets,
+    };
+    if (buildThemeHeadgearTemplate(item, templateCtx)) {
+      return group;
+    }
 
     switch (item.template) {
       case 'bunny_band': {
@@ -637,7 +652,10 @@ export function createCosmeticAttachmentsController(
       item.template === 'bloodmoon_wheel' ||
       item.template === 'mecha_wings' ||
       item.template === 'thunder_wings' ||
-      item.template === 'nether_wings';
+      item.template === 'nether_wings' ||
+      item.template === 'dragonbone_six_wings' ||
+      item.template === 'abyssal_moon_disc' ||
+      item.template === 'cyber_energy_wings';
     const primaryMat = getCachedMat(
       item.primaryColor,
       isMetalBack ? 0.38 : 0.62,
@@ -665,6 +683,20 @@ export function createCosmeticAttachmentsController(
       0.92,
       THREE.DoubleSide
     );
+
+    const templateCtx = {
+      group,
+      primaryMat,
+      secondaryMat,
+      glowMat,
+      getCachedMat,
+      sharedUnitGeos,
+      trackGeo,
+      animatedTargets,
+    };
+    if (buildThemeBackTemplate(item, templateCtx)) {
+      return group;
+    }
 
     switch (item.template) {
       case 'ribbon_scarf': {

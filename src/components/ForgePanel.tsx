@@ -14,12 +14,14 @@ import {
   getMaxHp,
   getWeaponUpgradeCost,
   MAX_UPGRADE_LEVEL,
+  type AnyCosmeticId,
   type SaveData,
 } from '../game/saveData';
 import { soundManager } from '../game/sound';
 import { WEAPON_LIST, type WeaponId } from '../game/weapons';
+import { EclipseCraftTab } from './EclipseCraftTab';
 
-export type ForgeTab = 'all' | 'weapons' | 'spirits';
+export type ForgeTab = 'all' | 'craft' | 'weapons' | 'spirits';
 
 export interface ForgePanelProps {
   /** 本地存檔資料（碎片、生命與武器鍛造等級、星靈外觀與輔助技） */
@@ -30,6 +32,10 @@ export interface ForgePanelProps {
   onUpgradeMaxHp?: () => void;
   /** 點擊強化指定武器鍛造等級 */
   onUpgradeWeapon?: (weaponId: WeaponId) => void;
+  /** 使用狩獵素材與碎片鑄造主題傳說外觀 */
+  onCraftCosmeticWithMaterials?: (cosmeticId: AnyCosmeticId) => void;
+  /** 使用狩獵素材執行武器月蝕熔煉（0～3 階） */
+  onRefineWeapon?: (weaponId: WeaponId) => void;
   /** 點擊解鎖或切換隨行星靈外觀頭飾／光暈 */
   onUnlockOrEquipSpiritCosmetic?: (cosmeticId: SpiritCosmeticId) => void;
   /** 點擊切換隨行星靈輔助技能（二選一） */
@@ -45,6 +51,8 @@ export const ForgePanel: React.FC<ForgePanelProps> = ({
   onClose,
   onUpgradeMaxHp,
   onUpgradeWeapon,
+  onCraftCosmeticWithMaterials,
+  onRefineWeapon,
   onUnlockOrEquipSpiritCosmetic,
   onEquipSpiritSkill,
 }) => {
@@ -101,10 +109,11 @@ export const ForgePanel: React.FC<ForgePanelProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-3 gap-1" role="tablist" aria-label="鍛造與星靈分類切換">
+        <div className="grid grid-cols-4 gap-1" role="tablist" aria-label="鍛造與星靈分類切換">
           {(
             [
               { id: 'all', label: '✨ 全部' },
+              { id: 'craft', label: '🌋 獵龍鍛造' },
               { id: 'weapons', label: '⚒️ 鍛造覺醒' },
               { id: 'spirits', label: '🧚 凱娜星靈' },
             ] as const
@@ -117,7 +126,7 @@ export const ForgePanel: React.FC<ForgePanelProps> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => handleTabChange(tab.id)}
-                className={`min-h-[32px] px-1.5 py-1 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer touch-manipulation whitespace-nowrap ${
+                className={`min-h-[32px] px-1 py-1 rounded-lg border text-[10.5px] font-semibold transition-all cursor-pointer touch-manipulation whitespace-nowrap ${
                   active
                     ? 'border-amber-300/70 bg-amber-500/20 text-amber-100'
                     : 'border-slate-700/70 bg-slate-900/70 text-slate-300 hover:border-slate-500'
@@ -132,6 +141,13 @@ export const ForgePanel: React.FC<ForgePanelProps> = ({
 
       {/* 中間獨立垂直捲動內容區 */}
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-2.5 sm:p-3 flex flex-col gap-3">
+        {forgeTab === 'craft' && (
+          <EclipseCraftTab
+            saveData={saveData}
+            onCraftCosmeticWithMaterials={onCraftCosmeticWithMaterials}
+            onRefineWeapon={onRefineWeapon}
+          />
+        )}
         {(forgeTab === 'all' || forgeTab === 'weapons') && (
           <>
             {/* 區塊一：生命上限強化卡 */}
@@ -239,7 +255,14 @@ export const ForgePanel: React.FC<ForgePanelProps> = ({
                         </div>
                         <div className="mt-1 text-[11px] text-slate-300 tabular-nums">
                           攻擊加成{' '}
-                          <span className="text-amber-200 font-semibold">+{lv * 15}%</span>
+                          <span className="text-amber-200 font-semibold">
+                            +{lv * 15 + (saveData.weaponRefinements?.[weapon.id] || 0) * 12}%
+                          </span>
+                          {(saveData.weaponRefinements?.[weapon.id] || 0) > 0 && (
+                            <span className="text-rose-300 ml-1">
+                              (熔煉★{saveData.weaponRefinements[weapon.id]})
+                            </span>
+                          )}
                           <span className="text-slate-500 mx-1">·</span>
                           <span className="text-slate-400">
                             覺醒 {awakening.unlockedPerks.length}/{awakening.perks.length}

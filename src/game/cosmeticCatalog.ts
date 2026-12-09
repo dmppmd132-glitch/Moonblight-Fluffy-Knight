@@ -1,6 +1,13 @@
+import {
+  THEME_SET_BACK_ITEMS,
+  THEME_SET_FUR_ITEMS,
+  THEME_SET_HEADGEAR_ITEMS,
+  THEME_SET_TRAIL_ITEMS,
+} from './themeSetCosmetics';
+
 /**
  * 《月蝕之刃：絨毛騎士》豪華版多部位外觀搭配商城 — 純資料設定表與型別定義
- * 涵蓋 4 大部位分類（頭飾 / 背飾披風羽翼 / 毛色塗裝 / 刀光殘影），共 58 款（含 4 大主題系列套裝與 9 款立體羽翼光翼），
+ * 涵蓋 4 大部位分類（頭飾 / 背飾披風羽翼 / 毛色塗裝 / 刀光殘影），含四大主題系列套裝與立體羽翼光翼，
  * 支援與現有造型、披風、武器自由混搭，並提供分層定價梯度（0 💎 預設至高階傳說稀有款）。
  */
 
@@ -21,7 +28,11 @@ export type HeadgearCosmeticId =
   | 'bloodmoon_crescent_crown'
   | 'astral_holo_visor'
   | 'kitsune_thunder_crest'
-  | 'abyssal_ghostfire_horns';
+  | 'abyssal_ghostfire_horns'
+  | 'extermination_dragon_horns'
+  | 'astral_crown_halo'
+  | 'netherfire_reaper_hood'
+  | 'holo_moonrabbit_visor';
 
 export type BackCosmeticId =
   | 'starlight_ribbon_scarf'
@@ -42,7 +53,11 @@ export type BackCosmeticId =
   | 'dawnbreaker_wings'
   | 'bloodmoon_eclipse_wings'
   | 'thunder_arc_wings'
-  | 'abyssal_nether_wings';
+  | 'abyssal_nether_wings'
+  | 'dragonbone_eclipse_six_wings'
+  | 'seraph_halo_wings'
+  | 'floating_blackmoon_wheel'
+  | 'geometric_photon_wings';
 
 export type FurColorCosmeticId =
   | 'snow_knight_fur'
@@ -57,7 +72,11 @@ export type FurColorCosmeticId =
   | 'hierophant_crimson_fur'
   | 'titanium_starblue_fur'
   | 'thunder_white_gold_fur'
-  | 'abyss_mist_violet_fur';
+  | 'abyss_mist_violet_fur'
+  | 'crimson_dragonscale_haori'
+  | 'platinum_starweave_cloak'
+  | 'dark_violet_crow_attire'
+  | 'luminous_tech_robe';
 
 export type TrailStyleCosmeticId =
   | 'default_moon_silver'
@@ -72,7 +91,11 @@ export type TrailStyleCosmeticId =
   | 'bloodmoon_crack_trail'
   | 'cyber_plasma_trail'
   | 'violet_lightning_trail'
-  | 'abyssal_cyan_flame_trail';
+  | 'abyssal_cyan_flame_trail'
+  | 'crimson_dragon_thunder_trail'
+  | 'holy_white_starlight_trail'
+  | 'nether_abyssal_flame_trail'
+  | 'neon_plasma_moon_trail';
 
 export type AnyCosmeticId =
   | HeadgearCosmeticId
@@ -100,7 +123,11 @@ export type HeadgearTemplateKind =
   | 'bloodmoon_crown'
   | 'holo_visor'
   | 'kitsune_crest'
-  | 'ghostfire_crown';
+  | 'ghostfire_crown'
+  | 'oni_dragon_horns'
+  | 'astral_crown_halo'
+  | 'reaper_ghost_hood'
+  | 'cyber_visor_ears';
 
 export type BackTemplateKind =
   | 'ribbon_scarf'
@@ -121,7 +148,11 @@ export type BackTemplateKind =
   | 'dawn_wings'
   | 'bloodmoon_wings'
   | 'thunder_wings'
-  | 'nether_wings';
+  | 'nether_wings'
+  | 'dragonbone_six_wings'
+  | 'seraph_halo_wings'
+  | 'abyssal_moon_disc'
+  | 'cyber_energy_wings';
 
 export interface CosmeticBaseMeta {
   id: AnyCosmeticId;
@@ -166,6 +197,7 @@ export interface FurColorCosmeticItem extends CosmeticBaseMeta {
   rimRgb: readonly [number, number, number];
   armorColor: number;
   trimColor: number;
+  cloakColor?: number;
   blushColor: number;
   noseColor: number;
 }
@@ -446,6 +478,7 @@ export const HEADGEAR_CATALOG: readonly HeadgearCosmeticItem[] = [
     secondaryColor: 0x64748b,
     glowColor: 0x2dd4bf,
   },
+  ...THEME_SET_HEADGEAR_ITEMS,
 ];
 
 export const BACK_CATALOG: readonly BackCosmeticItem[] = [
@@ -760,6 +793,7 @@ export const BACK_CATALOG: readonly BackCosmeticItem[] = [
     glowColor: 0x2dd4bf,
     replacesBaseCape: true,
   },
+  ...THEME_SET_BACK_ITEMS,
 ];
 
 export const FUR_COLOR_CATALOG: readonly FurColorCosmeticItem[] = [
@@ -1014,6 +1048,7 @@ export const FUR_COLOR_CATALOG: readonly FurColorCosmeticItem[] = [
     blushColor: 0x5eead4,
     noseColor: 0x14b8a6,
   },
+  ...THEME_SET_FUR_ITEMS,
 ];
 
 export const TRAIL_STYLE_CATALOG: readonly TrailStyleCosmeticItem[] = [
@@ -1217,6 +1252,7 @@ export const TRAIL_STYLE_CATALOG: readonly TrailStyleCosmeticItem[] = [
     glideColor: 0x14b8a6,
     accentColor: 0x5eead4,
   },
+  ...THEME_SET_TRAIL_ITEMS,
 ];
 
 export const COSMETIC_CATALOG_BY_CATEGORY = {

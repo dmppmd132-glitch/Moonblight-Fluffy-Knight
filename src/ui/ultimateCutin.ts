@@ -76,6 +76,10 @@ const TEMPLATE_WING_MAP: Partial<Record<BackTemplateKind, CutinWingStyle>> = {
   holy_wings: 'holy',
   dark_wings: 'dark',
   mecha_wings: 'mecha',
+  dragonbone_six_wings: 'bloodmoon',
+  seraph_halo_wings: 'seraph',
+  abyssal_moon_disc: 'nether',
+  cyber_energy_wings: 'mecha',
 };
 
 function mapTemplateToWingStyle(template: BackTemplateKind | undefined): CutinWingStyle {

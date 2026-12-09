@@ -1905,6 +1905,14 @@ export function createEnemyManager(
       dmgMultiplier = 1.25; // 繞背命中持盾敵人額外傷害獎勵
     }
 
+    if (
+      hitbox.staggerOrBackstabMult &&
+      hitbox.staggerOrBackstabMult > 1 &&
+      (isStaggered || isStunned || frontDot < -0.25)
+    ) {
+      dmgMultiplier *= hitbox.staggerOrBackstabMult;
+    }
+
     const finalDamage = Math.max(1, Math.round(hitbox.damage * dmgMultiplier));
     en.hp = Math.max(0, en.hp - finalDamage);
 

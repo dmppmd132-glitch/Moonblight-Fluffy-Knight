@@ -1,6 +1,7 @@
 import React from 'react';
 import { Flame, Skull, Sparkles, Swords, Timer, Trophy } from 'lucide-react';
 import { formatBossRushTime } from '../game/bossRush';
+import { formatMaterialDropsSummary, type HuntingMaterialInventory } from '../systems/bossHunt';
 
 export type BattleResult = 'playing' | 'victory' | 'defeat';
 
@@ -18,6 +19,8 @@ export interface BattleResultOverlayProps {
   sessionKills: number;
   sessionShards: number;
   bankedShards: number;
+  sessionMaterials?: HuntingMaterialInventory;
+  activeResonanceLabel?: string;
   newlyUnlockedCosmetics?: readonly string[];
   bossRushSummary?: BossRushResultSummary | null;
   onReturnToCampfire: () => void;
@@ -29,11 +32,14 @@ export const BattleResultOverlay: React.FC<BattleResultOverlayProps> = ({
   sessionKills,
   sessionShards,
   bankedShards,
+  sessionMaterials,
+  activeResonanceLabel,
   newlyUnlockedCosmetics,
   bossRushSummary,
   onReturnToCampfire,
 }) => {
   const isVictory = battleResult === 'victory';
+  const materialSummary = sessionMaterials ? formatMaterialDropsSummary(sessionMaterials) : '';
 
   return (
     <div
@@ -144,6 +150,22 @@ export const BattleResultOverlay: React.FC<BattleResultOverlayProps> = ({
             <span>
               本趟收集 {sessionShards} 顆 · 戰敗折損 {sessionShards - bankedShards} 顆
             </span>
+          </div>
+        )}
+
+        {materialSummary && (
+          <div className="w-full rounded-xl border border-rose-400/40 bg-rose-950/25 px-3.5 py-2 text-xs text-rose-100 flex items-center justify-center gap-2">
+            <Flame className="w-4 h-4 shrink-0 text-rose-300" aria-hidden="true" />
+            <span className="leading-snug">
+              獵龍素材入手：<strong>{materialSummary}</strong>
+            </span>
+          </div>
+        )}
+
+        {activeResonanceLabel && (
+          <div className="w-full rounded-xl border border-purple-400/35 bg-purple-950/20 px-3 py-1.5 text-[11px] text-purple-200 flex items-center justify-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 shrink-0 text-purple-300" aria-hidden="true" />
+            <span>本戰啟用共鳴：{activeResonanceLabel}</span>
           </div>
         )}
 

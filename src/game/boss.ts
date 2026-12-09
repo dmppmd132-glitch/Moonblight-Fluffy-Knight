@@ -1,7 +1,21 @@
 import * as THREE from 'three';
 import { soundManager } from './sound';
 import type { SwordHitbox } from './player';
+import type { WeaponId } from './weapons';
 import { spawnBreakPopup, spawnDamagePopup } from './combatPopups';
+import {
+  BOSS_ENRAGE_HP_THRESHOLDS,
+  BOSS_GIANT_SCALE,
+  BOSS_PART_BREAK_STAGGER_SEC,
+  BOSS_SHATTER_DAMAGE_TAKEN_BONUS,
+  computePartBreakBuildup,
+  getBossBreakThresholds,
+  HUNTING_MATERIALS,
+  rollBossKillDrop,
+  rollPartBreakDrops,
+  type HuntingMaterialId,
+  type MaterialDropEntry,
+} from '../systems/bossHunt';
 
 export type BossType = 'direwolf' | 'executioner' | 'warden';
 export type BossAttackType =
@@ -38,6 +52,14 @@ export interface BossOptions {
   damageMultiplier?: number;
   /** 自訂首領顯示名稱（例如加上輪迴波次標記） */
   titleOverride?: string;
+  /** 是否為無盡首領連戰波次（影響部位破壞閾值與掉落稀有度） */
+  isBossRushWave?: boolean;
+}
+
+export interface BossCombatContext {
+  weaponId: WeaponId;
+  partBreakSpeedMult?: number;
+  staggerOrBackstabDamageMult?: number;
 }
 
 export interface BossUpdateResult {
@@ -53,6 +75,7 @@ export interface BossUpdateResult {
   knockbackSpeed?: number;
   cameraShake?: { duration: number; intensity: number };
   collectedShards: number;
+  collectedMaterials?: Partial<Record<HuntingMaterialId, number>>;
   hp: number;
   maxHp: number;
   poise: number;
@@ -61,6 +84,14 @@ export interface BossUpdateResult {
   shielded?: boolean;
   shieldBroken?: boolean;
   inCrystalResonance?: boolean;
+  severGauge: number;
+  severMax: number;
+  shatterGauge: number;
+  shatterMax: number;
+  severBreaks: number;
+  shatterBreaks: number;
+  shatterVulnerable: boolean;
+  enragePhase: number;
   alertMessage?: { text: string; duration?: number };
   name: string;
 }
@@ -72,6 +103,14 @@ export interface BossStateSnapshot {
   maxPoise: number;
   staggered: boolean;
   shielded?: boolean;
+  severGauge: number;
+  severMax: number;
+  shatterGauge: number;
+  shatterMax: number;
+  severBreaks: number;
+  shatterBreaks: number;
+  shatterVulnerable: boolean;
+  enragePhase: number;
   name: string;
   alive: boolean;
   dying: boolean;
@@ -85,7 +124,8 @@ export interface BossController {
     playerPos: THREE.Vector3,
     swordHitbox: SwordHitbox | readonly SwordHitbox[],
     playerInvulnerable?: boolean,
-    shardMagnetRadius?: number
+    shardMagnetRadius?: number,
+    combatContext?: BossCombatContext
   ) => BossUpdateResult;
   getState: () => BossStateSnapshot;
   getImminentAttackOrigin: (playerPos: THREE.Vector3) => THREE.Vector3 | null;
@@ -123,6 +163,19 @@ interface BossCrystalEruption {
 
 interface BossDroppedShard {
   mesh: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshStandardMaterial>;
+  vx: number;
+  vy: number;
+  vz: number;
+  phase: number;
+  grounded: boolean;
+  magnetized: boolean;
+  pullSpeed: number;
+}
+
+interface BossDroppedMaterialOrb {
+  group: THREE.Group;
+  halo: THREE.Mesh;
+  materialId: HuntingMaterialId;
   vx: number;
   vy: number;
   vz: number;
@@ -788,11 +841,14 @@ export function createBoss(
   contactShadow.rotation.x = -Math.PI / 2;
   contactShadow.position.y = 0.082;
   if (isDirewolf) {
-    contactShadow.scale.set(0.86, 1.38, 1);
+    contactShadow.scale.set(0.86 * BOSS_GIANT_SCALE, 1.38 * BOSS_GIANT_SCALE, 1);
+  } else {
+    contactShadow.scale.set(BOSS_GIANT_SCALE, BOSS_GIANT_SCALE, 1);
   }
   root.add(contactShadow);
 
   const bodyRig = new THREE.Group();
+  bodyRig.scale.setScalar(BOSS_GIANT_SCALE);
   root.add(bodyRig);
 
   // =========================================================================
@@ -3173,6 +3229,57 @@ export function createBoss(
   }
 
   const droppedShards: BossDroppedShard[] = [];
+  const droppedMaterialOrbs: BossDroppedMaterialOrb[] = [];
+  const sharedMaterialOrbGeo = trackGeo(new THREE.OctahedronGeometry(0.26, 0));
+  const sharedMaterialHaloGeo = trackGeo(new THREE.TorusGeometry(0.36, 0.036, 6, 20));
+  const materialHaloMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  const materialOrbMats: Record<HuntingMaterialId, THREE.MeshStandardMaterial> = {
+    eclipse_dragon_tail: trackMat(
+      new THREE.MeshStandardMaterial({
+        color: HUNTING_MATERIALS.eclipse_dragon_tail.colorHex,
+        emissive: 0xf43f5e,
+        emissiveIntensity: 3.1,
+        roughness: 0.14,
+        metalness: 0.25,
+      })
+    ),
+    obsidian_broken_horn: trackMat(
+      new THREE.MeshStandardMaterial({
+        color: HUNTING_MATERIALS.obsidian_broken_horn.colorHex,
+        emissive: 0xf97316,
+        emissiveIntensity: 2.8,
+        roughness: 0.16,
+        metalness: 0.3,
+      })
+    ),
+    starcore_carapace: trackMat(
+      new THREE.MeshStandardMaterial({
+        color: HUNTING_MATERIALS.starcore_carapace.colorHex,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 3.0,
+        roughness: 0.14,
+        metalness: 0.25,
+      })
+    ),
+    shattered_crystal_core: trackMat(
+      new THREE.MeshStandardMaterial({
+        color: HUNTING_MATERIALS.shattered_crystal_core.colorHex,
+        emissive: 0xa855f7,
+        emissiveIntensity: 2.9,
+        roughness: 0.14,
+        metalness: 0.25,
+      })
+    ),
+  };
+
   let sparkPoolCursor = 0;
   let shockwavePoolCursor = 0;
   let crystalPoolCursor = 0;
@@ -3306,6 +3413,48 @@ export function createBoss(
     }
   }
 
+  function spawnMaterialOrbs(
+    x: number,
+    z: number,
+    entries: readonly MaterialDropEntry[]
+  ): void {
+    const baseY = sampleGroundY(x, z);
+    let totalIndex = 0;
+    for (let e = 0; e < entries.length; e++) {
+      const entry = entries[e];
+      const mat = materialOrbMats[entry.materialId];
+      for (let c = 0; c < entry.count; c++) {
+        const group = new THREE.Group();
+        const core = new THREE.Mesh(sharedMaterialOrbGeo, mat);
+        core.scale.set(0.95, 1.35, 0.95);
+        group.add(core);
+
+        const halo = new THREE.Mesh(sharedMaterialHaloGeo, materialHaloMat);
+        halo.rotation.x = Math.PI * 0.42;
+        group.add(halo);
+
+        group.position.set(x, baseY + 1.45, z);
+        scene.add(group);
+
+        const angle = totalIndex * 2.15 + Math.random() * 0.7;
+        const outSpeed = 4.0 + Math.random() * 3.2;
+        droppedMaterialOrbs.push({
+          group,
+          halo,
+          materialId: entry.materialId,
+          vx: Math.cos(angle) * outSpeed,
+          vy: 5.8 + Math.random() * 3.0,
+          vz: Math.sin(angle) * outSpeed,
+          phase: Math.random() * Math.PI * 2,
+          grounded: false,
+          magnetized: false,
+          pullSpeed: 7.4,
+        });
+        totalIndex += 1;
+      }
+    }
+  }
+
   // =========================================================================
   // 4. Boss 戰鬥 AI、招式循環與霸體受擊狀態
   // =========================================================================
@@ -3339,6 +3488,19 @@ export function createBoss(
   let pendingCameraShake: { duration: number; intensity: number } | undefined;
   let pendingKnockbackSpeed: number | undefined;
 
+  const isBossRushBoss = Boolean(options.isBossRushWave);
+  const initialBreakThresholds = getBossBreakThresholds(BOSS_MAX_HP, isBossRushBoss);
+  let severMax = initialBreakThresholds.severMax;
+  let shatterMax = initialBreakThresholds.shatterMax;
+  let severGauge = 0;
+  let shatterGauge = 0;
+  let severBreaks = 0;
+  let shatterBreaks = 0;
+  let shatterVulnerable = false;
+  let enragePhase = 0;
+  let pendingEnrageBurst = false;
+  let currentAttackScale = 1.0;
+
   let saintessPhase2Triggered = false;
   let saintessShieldActive = false;
   let saintessShieldBrokenThisFrame = false;
@@ -3349,6 +3511,34 @@ export function createBoss(
   let beamOriginZ = spawnZ;
   let beamEndX = spawnX;
   let beamEndZ = spawnZ;
+
+  function checkAndTriggerEnrage(): void {
+    if (hp <= 0 || phaseState === 'dying' || phaseState === 'dead') return;
+    const hpRatio = hp / Math.max(1, BOSS_MAX_HP);
+    let targetPhase = enragePhase;
+    if (hpRatio <= BOSS_ENRAGE_HP_THRESHOLDS[1] && enragePhase < 2) {
+      targetPhase = 2;
+    } else if (hpRatio <= BOSS_ENRAGE_HP_THRESHOLDS[0] && enragePhase < 1) {
+      targetPhase = 1;
+    }
+    if (targetPhase <= enragePhase) return;
+    enragePhase = targetPhase;
+    pendingEnrageBurst = true;
+    const bx = root.position.x;
+    const bz = root.position.z;
+    spawnShockwave(bx, bz, 0xff1e38, 6.2);
+    spawnShockwave(bx, bz, 0xfb7185, 3.8);
+    spawnSparks(bx, root.position.y + 1.8, bz, 0xff2a3c, 32, 9.8, 0.56);
+    soundManager.playBossRoar();
+    pendingCameraShake = { duration: 0.36, intensity: 0.46 };
+    pendingAlertMessage = {
+      text:
+        enragePhase >= 2
+          ? '🔥 巨獸陷入終極月蝕狂暴！狂暴範圍重擊來襲！'
+          : '🔥 巨獸進入月蝕狂暴！攻擊頻率與範圍大幅提升！',
+      duration: 2800,
+    };
+  }
 
   if (options.initiallyActive !== false) {
     if (isSaintess) {
@@ -3367,8 +3557,11 @@ export function createBoss(
 
   function hideAllTelegraphs(): void {
     slamTelegraphGroup.visible = false;
+    slamTelegraphGroup.scale.set(1, 1, 1);
     cleaveTelegraphGroup.visible = false;
+    cleaveTelegraphGroup.scale.set(1, 1, 1);
     chargeTelegraphGroup.visible = false;
+    chargeTelegraphGroup.scale.set(1, 1, 1);
     starRingTelegraphGroup.visible = false;
     beamTelegraphGroup.visible = false;
     novaTelegraphGroup.visible = false;
@@ -3377,7 +3570,7 @@ export function createBoss(
   }
 
   function resolveBossCollisions(): void {
-    const bossRadius = isDirewolf ? 1.15 : isExecutioner ? 1.25 : 1.05;
+    const bossRadius = (isDirewolf ? 1.15 : isExecutioner ? 1.25 : 1.05) * 1.25;
     if (resolveWorldCollision) {
       resolveWorldCollision(root.position, bossRadius);
     } else {
@@ -3477,9 +3670,17 @@ export function createBoss(
     lockedOriginZ = root.position.z;
 
     hideAllTelegraphs();
+    const isEnraged = enragePhase > 0;
+    const speedFactor = enragePhase >= 2 ? 0.8 : enragePhase === 1 ? 0.88 : 1.0;
+    currentAttackScale =
+      isEnraged && (type === 'slam' || type === 'charge' || type === 'cleave')
+        ? enragePhase >= 2
+          ? 1.28
+          : 1.2
+        : 1.0;
 
     if (type === 'star_ring') {
-      stateDuration = SAINTESS_STAR_CHARGE_TIME;
+      stateDuration = SAINTESS_STAR_CHARGE_TIME * speedFactor;
       starRingTelegraphGroup.visible = true;
       starRingTelegraphGroup.position.set(lockedOriginX, 0, lockedOriginZ);
       starInnerFill.scale.set(0.01, 0.01, 1);
@@ -3487,7 +3688,7 @@ export function createBoss(
       starOuterFillMat.opacity = 0.2;
       soundManager.playSaintessChant();
     } else if (type === 'phantom_beam') {
-      stateDuration = SAINTESS_BEAM_CHARGE_TIME;
+      stateDuration = SAINTESS_BEAM_CHARGE_TIME * speedFactor;
       beamHitDealt = false;
       beamOriginX = lockedOriginX;
       beamOriginZ = lockedOriginZ;
@@ -3500,28 +3701,30 @@ export function createBoss(
       beamFillRect.position.z = 0.01;
       soundManager.playSaintessChant();
     } else if (type === 'eclipse_nova') {
-      stateDuration = SAINTESS_NOVA_CHARGE_TIME;
+      stateDuration = SAINTESS_NOVA_CHARGE_TIME * speedFactor;
       novaTelegraphGroup.visible = true;
       novaTelegraphGroup.position.set(lockedOriginX, 0, lockedOriginZ);
       novaTelegraphGroup.rotation.y = lockedYaw;
       soundManager.playMagicCast();
     } else if (type === 'slam') {
-      stateDuration = SLAM_CHARGE_TIME;
+      stateDuration = SLAM_CHARGE_TIME * speedFactor;
       slamTelegraphGroup.visible = true;
       slamTelegraphGroup.position.set(lockedOriginX, 0, lockedOriginZ);
+      slamTelegraphGroup.scale.set(currentAttackScale, 1, currentAttackScale);
       slamFillCircle.scale.set(0.01, 0.01, 1);
-      if (isDirewolf) {
+      if (isDirewolf || isEnraged) {
         soundManager.playBossRoar();
       }
     } else if (type === 'cleave') {
-      stateDuration = CLEAVE_CHARGE_TIME;
+      stateDuration = CLEAVE_CHARGE_TIME * speedFactor;
       cleaveTelegraphGroup.visible = true;
       cleaveTelegraphGroup.position.set(lockedOriginX, 0, lockedOriginZ);
       cleaveTelegraphGroup.rotation.y = lockedYaw;
+      cleaveTelegraphGroup.scale.set(currentAttackScale, 1, currentAttackScale);
       cleaveFillSector.scale.set(0.01, 0.01, 1);
     } else if (type === 'execution') {
-      stateDuration = EXECUTIONER_ULT_CHARGE_TIME;
-      executionUltCooldown = EXECUTIONER_ULT_COOLDOWN;
+      stateDuration = EXECUTIONER_ULT_CHARGE_TIME * speedFactor;
+      executionUltCooldown = EXECUTIONER_ULT_COOLDOWN * speedFactor;
       const forwardReach = Math.min(Math.max(dist, 1.8), 4.6);
       tmpUltPos.set(
         lockedOriginX + Math.sin(lockedYaw) * forwardReach,
@@ -3537,11 +3740,12 @@ export function createBoss(
       spawnExecutionTelegraph(ultTargetX, ultTargetY, ultTargetZ);
       soundManager.playBossRoar();
     } else {
-      stateDuration = CHARGE_CHARGE_TIME;
+      stateDuration = CHARGE_CHARGE_TIME * speedFactor;
       chargeHitDealt = false;
       chargeTelegraphGroup.visible = true;
       chargeTelegraphGroup.position.set(lockedOriginX, 0, lockedOriginZ);
       chargeTelegraphGroup.rotation.y = lockedYaw;
+      chargeTelegraphGroup.scale.set(isEnraged ? 1.2 : 1, 1, currentAttackScale);
       chargeFillRect.scale.set(1, 0.01, 1);
       chargeFillRect.position.z = 0.01;
       soundManager.playBossRoar();
@@ -3723,7 +3927,8 @@ export function createBoss(
   }
 
   function checkBossSwordHit(
-    swordHitbox: SwordHitbox | readonly SwordHitbox[]
+    swordHitbox: SwordHitbox | readonly SwordHitbox[],
+    combatContext?: BossCombatContext
   ): {
     didHit: boolean;
     didHeavyHit: boolean;
@@ -3758,6 +3963,12 @@ export function createBoss(
     let killed = false;
     const bx = root.position.x;
     const bz = root.position.z;
+    const activeWeaponId: WeaponId = combatContext?.weaponId ?? 'greatsword';
+    const partBreakSpeedMult = combatContext?.partBreakSpeedMult ?? 1.0;
+    const staggerOrBackstabMult = combatContext?.staggerOrBackstabDamageMult ?? 1.0;
+    const bossFwdX = Math.sin(root.rotation.y);
+    const bossFwdZ = Math.cos(root.rotation.y);
+    const highTierBoss = !isDirewolf || isBossRushBoss;
 
     for (let h = 0; h < hitboxes.length; h++) {
       const hb = hitboxes[h];
@@ -3780,9 +3991,9 @@ export function createBoss(
       const dot =
         dist > 0.01 ? (dx * hb.forward.x + dz * hb.forward.z) / dist : 1;
       const hitByArc =
-        hb.reach > 0 && dist < hb.reach + 0.9 && (hb.isRadial ? true : dot > -0.25);
+        hb.reach > 0 && dist < hb.reach + 1.3 && (hb.isRadial ? true : dot > -0.25);
       const hitByBlade =
-        bladeDist < hb.radius + (isDirewolf ? 1.18 : isExecutioner ? 1.24 : 1.12);
+        bladeDist < hb.radius + (isDirewolf ? 1.52 : isExecutioner ? 1.62 : 1.48);
 
       if (!hitByArc && !hitByBlade) {
         continue;
@@ -3801,7 +4012,7 @@ export function createBoss(
       if (isSaintess && saintessShieldActive) {
         spawnSparks(
           bx - (dist > 0.01 ? (dx / dist) * 0.9 : 0),
-          root.position.y + 1.65,
+          root.position.y + 2.0,
           bz - (dist > 0.01 ? (dz / dist) * 0.9 : 0),
           0x7dd3fc,
           10,
@@ -3827,7 +4038,13 @@ export function createBoss(
               : 1.45
             : 1.25
           : 1;
-      const dealtDamage = Math.round(hb.damage * staggerMult);
+      const shatterMult = shatterVulnerable ? 1 + BOSS_SHATTER_DAMAGE_TAKEN_BONUS : 1;
+      const backstabDot = dist > 0.01 ? (-dx * bossFwdX + -dz * bossFwdZ) / dist : 1;
+      const resonanceMult =
+        staggerOrBackstabMult > 1 && (phaseState === 'staggered' || backstabDot < -0.25)
+          ? staggerOrBackstabMult
+          : 1;
+      const dealtDamage = Math.round(hb.damage * staggerMult * shatterMult * resonanceMult);
       hp = Math.max(0, hp - dealtDamage);
       didHitAny = true;
       if (hb.isHeavyOrUlt) {
@@ -3844,7 +4061,7 @@ export function createBoss(
       }
       applyFlashWhite();
 
-      const hitY = root.position.y + (isDirewolf ? 1.85 : isExecutioner ? 2.25 : 2.35);
+      const hitY = root.position.y + (isDirewolf ? 2.4 : isExecutioner ? 2.85 : 2.95);
       spawnDamagePopup(
         bx,
         hitY,
@@ -3853,8 +4070,63 @@ export function createBoss(
         hb.isCrit ? 'crit' : hb.isUlt ? 'ult' : 'normal'
       );
 
+      // 雙向部位破壞累積：斬斷 / 粉碎
+      const breakDelta = computePartBreakBuildup({
+        weaponId: activeWeaponId,
+        damage: dealtDamage,
+        isHeavyOrUlt: Boolean(hb.isHeavyOrUlt),
+        partBreakSpeedMult,
+      });
+      severGauge += breakDelta.severDelta;
+      shatterGauge += breakDelta.shatterDelta;
+
+      if (hp > 0) {
+        checkAndTriggerEnrage();
+      }
+
       if (hp > 0 && isSaintess && !saintessPhase2Triggered && hp <= BOSS_MAX_HP * SAINTESS_SHIELD_HP_RATIO) {
         activateSaintessPhase2();
+      }
+
+      if (hp > 0 && severGauge >= severMax) {
+        severGauge = 0;
+        severBreaks += 1;
+        severMax = Math.round(severMax * 1.45);
+        phaseState = 'staggered';
+        currentAttack = null;
+        staggerTimer = Math.max(staggerTimer, BOSS_PART_BREAK_STAGGER_SEC);
+        hideAllTelegraphs();
+        poiseBroken = true;
+        soundManager.playGuardBreak();
+        spawnBreakPopup(bx, hitY + 0.45, bz, '⚔️ 部位切斷！');
+        spawnShockwave(bx, bz, 0xf43f5e, 4.8);
+        spawnSparks(bx, root.position.y + 1.9, bz, 0xfb7185, 28, 9.2, 0.52);
+        pendingCameraShake = { duration: 0.3, intensity: 0.42 };
+        pendingAlertMessage = {
+          text: '⚔️ 部位切斷！巨獸硬直 1.5 秒並掉落斬斷素材！',
+          duration: 2400,
+        };
+        spawnMaterialOrbs(bx, bz, rollPartBreakDrops('sever', highTierBoss));
+      } else if (hp > 0 && shatterGauge >= shatterMax) {
+        shatterGauge = 0;
+        shatterBreaks += 1;
+        shatterMax = Math.round(shatterMax * 1.45);
+        shatterVulnerable = true;
+        phaseState = 'staggered';
+        currentAttack = null;
+        staggerTimer = Math.max(staggerTimer, BOSS_PART_BREAK_STAGGER_SEC);
+        hideAllTelegraphs();
+        poiseBroken = true;
+        soundManager.playShieldBreak();
+        spawnBreakPopup(bx, hitY + 0.45, bz, '💥 甲殼粉碎！');
+        spawnShockwave(bx, bz, 0x38bdf8, 5.0);
+        spawnSparks(bx, root.position.y + 1.9, bz, 0x7dd3fc, 28, 9.2, 0.52);
+        pendingCameraShake = { duration: 0.34, intensity: 0.45 };
+        pendingAlertMessage = {
+          text: '💥 甲殼粉碎！巨獸全傷害永久 +15% 並掉落粉碎素材！',
+          duration: 2600,
+        };
+        spawnMaterialOrbs(bx, bz, rollPartBreakDrops('shatter', highTierBoss));
       }
 
       if (hp > 0 && phaseState !== 'staggered' && !(isSaintess && saintessShieldActive)) {
@@ -3876,7 +4148,7 @@ export function createBoss(
           spawnShockwave(bx, bz, 0xfacc15, 3.6);
           spawnSparks(
             bx,
-            root.position.y + (isDirewolf ? 1.2 : 1.5),
+            root.position.y + (isDirewolf ? 1.6 : 1.9),
             bz,
             0xfacc15,
             24,
@@ -3890,7 +4162,7 @@ export function createBoss(
       const sparkZ = bz - (dist > 0.01 ? (dz / dist) * 0.7 : 0);
       spawnSparks(
         sparkX,
-        root.position.y + (isDirewolf ? 1.35 : isExecutioner ? 1.6 : 1.75),
+        root.position.y + (isDirewolf ? 1.75 : isExecutioner ? 2.05 : 2.2),
         sparkZ,
         isDirewolf ? 0x38bdf8 : isExecutioner ? 0xff2a3c : 0xa5f3fc,
         16,
@@ -3916,7 +4188,7 @@ export function createBoss(
         const deathColor = isDirewolf ? 0x38bdf8 : isExecutioner ? 0xff2a3c : 0xc084fc;
         spawnSparks(
           bx,
-          root.position.y + (isDirewolf ? 1.45 : isExecutioner ? 1.7 : 1.9),
+          root.position.y + (isDirewolf ? 1.85 : isExecutioner ? 2.15 : 2.35),
           bz,
           deathColor,
           38,
@@ -3930,6 +4202,7 @@ export function createBoss(
           isDirewolf ? 5.6 : isExecutioner ? 6.4 : 7.2
         );
         spawnBossLootExplosion(bx, bz);
+        spawnMaterialOrbs(bx, bz, rollBossKillDrop(highTierBoss));
         soundManager.playUnlockSkin();
         killed = true;
         break;
@@ -3951,7 +4224,7 @@ export function createBoss(
     dt: number,
     playerPos: THREE.Vector3,
     shardMagnetRadius = 4.2
-  ): number {
+  ): { shards: number; materials: Partial<Record<HuntingMaterialId, number>> } {
     for (let i = 0; i < sparks.length; i++) {
       const s = sparks[i];
       if (!s.active) continue;
@@ -4004,11 +4277,13 @@ export function createBoss(
     }
 
     let collected = 0;
+    const collectedMaterials: Partial<Record<HuntingMaterialId, number>> = {};
     const chestX = playerPos.x;
     const chestY = playerPos.y + 0.55;
     const chestZ = playerPos.z;
     const groundY = 0.28;
     const gravity = 14.0;
+    const magnetRange = Math.max(4.2, shardMagnetRadius);
 
     for (let i = droppedShards.length - 1; i >= 0; i--) {
       const d = droppedShards[i];
@@ -4020,7 +4295,6 @@ export function createBoss(
       const dz = chestZ - pos.z;
       const distToChest = Math.hypot(dx, dy, dz);
 
-      const magnetRange = Math.max(4.2, shardMagnetRadius);
       if (!d.magnetized && (distToPlayer < magnetRange || distToChest < magnetRange)) {
         d.magnetized = true;
       }
@@ -4081,7 +4355,80 @@ export function createBoss(
       }
     }
 
-    return collected;
+    const orbMagnetRange = Math.max(6.0, shardMagnetRadius * 1.4);
+    for (let i = droppedMaterialOrbs.length - 1; i >= 0; i--) {
+      const orb = droppedMaterialOrbs[i];
+      const pos = orb.group.position;
+      const distToPlayer = pos.distanceTo(playerPos);
+      const dx = chestX - pos.x;
+      const dy = chestY - pos.y;
+      const dz = chestZ - pos.z;
+      const distToChest = Math.hypot(dx, dy, dz);
+
+      if (!orb.magnetized && orb.grounded && (distToPlayer < orbMagnetRange || distToChest < orbMagnetRange)) {
+        orb.magnetized = true;
+      }
+
+      if (orb.magnetized) {
+        if (distToChest < 0.85 || distToPlayer < 0.85) {
+          scene.remove(orb.group);
+          droppedMaterialOrbs.splice(i, 1);
+          soundManager.playUnlockSkin();
+          collectedMaterials[orb.materialId] = (collectedMaterials[orb.materialId] ?? 0) + 1;
+          continue;
+        }
+        orb.pullSpeed = Math.min(28, orb.pullSpeed + 46 * dt);
+        const step = Math.min(distToChest, orb.pullSpeed * dt);
+        const invDist = distToChest > 0.0001 ? 1 / distToChest : 0;
+        pos.x += dx * invDist * step;
+        pos.y += dy * invDist * step;
+        pos.z += dz * invDist * step;
+        orb.group.rotation.y += 8.5 * dt;
+        orb.halo.rotation.z += 6.5 * dt;
+      } else if (!orb.grounded) {
+        orb.vy -= gravity * dt;
+        pos.x += orb.vx * dt;
+        pos.y += orb.vy * dt;
+        pos.z += orb.vz * dt;
+        orb.group.rotation.y += 4.2 * dt;
+        orb.halo.rotation.z += 3.5 * dt;
+
+        if (resolveWorldCollision) {
+          resolveWorldCollision(pos, 0.35);
+        } else {
+          const r = Math.hypot(pos.x - spawnX, pos.z - spawnZ);
+          if (r > 17.2) {
+            const clampScale = 17.2 / r;
+            pos.x = spawnX + (pos.x - spawnX) * clampScale;
+            pos.z = spawnZ + (pos.z - spawnZ) * clampScale;
+            orb.vx *= -0.4;
+            orb.vz *= -0.4;
+          }
+        }
+
+        const orbFloorY = sampleGroundY(pos.x, pos.z) + 0.42;
+        if (pos.y <= orbFloorY) {
+          pos.y = orbFloorY;
+          if (Math.abs(orb.vy) > 1.8) {
+            orb.vy = -orb.vy * 0.34;
+            orb.vx *= 0.56;
+            orb.vz *= 0.56;
+          } else {
+            orb.vy = 0;
+            orb.vx = 0;
+            orb.vz = 0;
+            orb.grounded = true;
+          }
+        }
+      } else {
+        const orbFloorY = sampleGroundY(pos.x, pos.z) + 0.42;
+        pos.y = orbFloorY + Math.sin(elapsed * 3.4 + orb.phase) * 0.12;
+        orb.group.rotation.y += 2.6 * dt;
+        orb.halo.rotation.z += 2.8 * dt;
+      }
+    }
+
+    return { shards: collected, materials: collectedMaterials };
   }
 
   function updateDirewolfBehavior(
@@ -4164,8 +4511,11 @@ export function createBoss(
         wp.tailMidPivot.rotation.y = Math.sin(elapsed * 3.0 - 0.5) * 0.12;
       }
 
-      // 依距離選擇第 1 關兩大預警招式：4~9 單位撲咬 / 近距離結晶震波
-      if (attackCooldown <= 0) {
+      // 依距離選擇第 1 關兩大預警招式：4~9 單位撲咬 / 近距離結晶震波（狂暴優先重砸）
+      if (pendingEnrageBurst) {
+        pendingEnrageBurst = false;
+        beginAttackTelegraph('slam', playerPos);
+      } else if (attackCooldown <= 0) {
         if (dist >= 4.0 && dist <= 9.0) {
           beginAttackTelegraph('charge', playerPos);
         } else if (dist < 4.0) {
@@ -4198,7 +4548,7 @@ export function createBoss(
           hideAllTelegraphs();
           phaseState = 'execute';
           stateTimer = 0;
-          stateDuration = CHARGE_DASH_DURATION;
+          stateDuration = CHARGE_DASH_DURATION * currentAttackScale;
           chargeHitDealt = false;
           soundManager.playDodge();
         }
@@ -4221,6 +4571,7 @@ export function createBoss(
 
         if (stateTimer >= stateDuration) {
           // 蓄力滿後重踏地面，圈內噴發青藍色結晶震波
+          const slamRadiusScaled = SLAM_RADIUS * currentAttackScale;
           hideAllTelegraphs();
           phaseState = 'execute';
           stateTimer = 0;
@@ -4237,9 +4588,22 @@ export function createBoss(
             }
           }
 
-          spawnShockwave(lockedOriginX, lockedOriginZ, 0x38bdf8, SLAM_RADIUS * 1.08);
-          spawnCrystalEruptionRing(lockedOriginX, lockedOriginZ, SLAM_RADIUS);
-          spawnSparks(lockedOriginX, root.position.y + 0.35, lockedOriginZ, 0x38bdf8, 30, 8.8, 0.5);
+          spawnShockwave(
+            lockedOriginX,
+            lockedOriginZ,
+            enragePhase > 0 ? 0xff2a3c : 0x38bdf8,
+            slamRadiusScaled * 1.08
+          );
+          spawnCrystalEruptionRing(lockedOriginX, lockedOriginZ, slamRadiusScaled);
+          spawnSparks(
+            lockedOriginX,
+            root.position.y + 0.35,
+            lockedOriginZ,
+            enragePhase > 0 ? 0xff4d6d : 0x38bdf8,
+            30,
+            8.8,
+            0.5
+          );
           soundManager.playBossSlam();
 
           const distToCenter = Math.hypot(
@@ -4248,7 +4612,7 @@ export function createBoss(
           );
           if (
             !playerInvulnerable &&
-            distToCenter <= SLAM_RADIUS &&
+            distToCenter <= slamRadiusScaled &&
             playerPos.y - root.position.y < 1.25
           ) {
             playerDamaged += SLAM_DAMAGE;
@@ -4279,7 +4643,7 @@ export function createBoss(
             root.position.x,
             root.position.y + 0.65,
             root.position.z,
-            0x38bdf8,
+            enragePhase > 0 ? 0xff2a3c : 0x38bdf8,
             2,
             4.5,
             0.24
@@ -4293,7 +4657,7 @@ export function createBoss(
         if (
           !chargeHitDealt &&
           !playerInvulnerable &&
-          hitDist < 1.55 &&
+          hitDist < 1.75 * currentAttackScale &&
           playerPos.y - root.position.y < 1.4
         ) {
           chargeHitDealt = true;
@@ -4327,7 +4691,7 @@ export function createBoss(
       if (stateTimer >= stateDuration) {
         phaseState = 'idle_chase';
         currentAttack = null;
-        attackCooldown = 1.05;
+        attackCooldown = enragePhase >= 2 ? 0.68 : enragePhase === 1 ? 0.82 : 1.05;
       }
     } else if (phaseState === 'staggered') {
       staggerTimer -= dt;
@@ -4455,7 +4819,10 @@ export function createBoss(
         THREE.MathUtils.lerp(wp.armPivotL.rotation.z, 0.16, 6 * dt)
       );
 
-      if (isExecutioner && !executionPhaseTriggered && hp <= BOSS_MAX_HP * EXECUTIONER_ULT_HP_THRESHOLD) {
+      if (pendingEnrageBurst) {
+        pendingEnrageBurst = false;
+        beginAttackTelegraph(isExecutioner ? 'execution' : 'slam', playerPos);
+      } else if (isExecutioner && !executionPhaseTriggered && hp <= BOSS_MAX_HP * EXECUTIONER_ULT_HP_THRESHOLD) {
         executionPhaseTriggered = true;
         beginAttackTelegraph('execution', playerPos);
       } else if (attackCooldown <= 0) {
@@ -4554,6 +4921,7 @@ export function createBoss(
         wp.eclipseCoreMat.emissiveIntensity = 3.3 + progress * 3.5;
 
         if (stateTimer >= stateDuration) {
+          const slamRadiusScaled = SLAM_RADIUS * currentAttackScale;
           hideAllTelegraphs();
           phaseState = 'execute';
           stateTimer = 0;
@@ -4567,14 +4935,14 @@ export function createBoss(
           spawnShockwave(
             root.position.x,
             root.position.z,
-            isExecutioner ? 0xff2a3c : 0xfbbf24,
-            SLAM_RADIUS * 1.1
+            isExecutioner || enragePhase > 0 ? 0xff2a3c : 0xfbbf24,
+            slamRadiusScaled * 1.1
           );
           spawnSparks(
             impactX,
             root.position.y + 0.25,
             impactZ,
-            isExecutioner ? 0xff4d6d : 0xf59e0b,
+            isExecutioner || enragePhase > 0 ? 0xff4d6d : 0xf59e0b,
             32,
             9.5,
             0.55
@@ -4587,7 +4955,7 @@ export function createBoss(
           );
           if (
             !playerInvulnerable &&
-            distToCenter <= SLAM_RADIUS &&
+            distToCenter <= slamRadiusScaled &&
             playerPos.y - root.position.y < 1.25
           ) {
             playerDamaged += SLAM_DAMAGE;
@@ -4605,6 +4973,7 @@ export function createBoss(
         wp.eclipseCoreMat.emissiveIntensity = 3.3 + progress * 2.8;
 
         if (stateTimer >= stateDuration) {
+          const cleaveRadiusScaled = CLEAVE_RADIUS * currentAttackScale;
           hideAllTelegraphs();
           phaseState = 'execute';
           stateTimer = 0;
@@ -4634,7 +5003,7 @@ export function createBoss(
 
           if (
             !playerInvulnerable &&
-            pDist <= CLEAVE_RADIUS &&
+            pDist <= cleaveRadiusScaled &&
             dot >= Math.cos(CLEAVE_ARC_RAD * 0.5) &&
             playerPos.y - root.position.y < 1.3
           ) {
@@ -4655,7 +5024,7 @@ export function createBoss(
           hideAllTelegraphs();
           phaseState = 'execute';
           stateTimer = 0;
-          stateDuration = CHARGE_DASH_DURATION;
+          stateDuration = CHARGE_DASH_DURATION * currentAttackScale;
           chargeHitDealt = false;
           soundManager.playDodge();
         }
@@ -4677,7 +5046,7 @@ export function createBoss(
             root.position.x,
             root.position.y + 0.3,
             root.position.z,
-            isExecutioner ? 0xff2a3c : 0xf59e0b,
+            isExecutioner || enragePhase > 0 ? 0xff2a3c : 0xf59e0b,
             2,
             4.2,
             0.24
@@ -4691,7 +5060,7 @@ export function createBoss(
         if (
           !chargeHitDealt &&
           !playerInvulnerable &&
-          hitDist < 1.65 &&
+          hitDist < 1.85 * currentAttackScale &&
           playerPos.y - root.position.y < 1.45
         ) {
           chargeHitDealt = true;
@@ -4724,7 +5093,7 @@ export function createBoss(
       if (stateTimer >= stateDuration) {
         phaseState = 'idle_chase';
         currentAttack = null;
-        attackCooldown = 1.15;
+        attackCooldown = enragePhase >= 2 ? 0.74 : enragePhase === 1 ? 0.9 : 1.15;
       }
     } else if (phaseState === 'staggered') {
       staggerTimer -= dt;
@@ -4917,7 +5286,10 @@ export function createBoss(
         THREE.MathUtils.lerp(sp.armPivotL.rotation.z, 0.24, 6 * dt)
       );
 
-      if (attackCooldown <= 0) {
+      if (pendingEnrageBurst) {
+        pendingEnrageBurst = false;
+        beginAttackTelegraph('star_ring', playerPos);
+      } else if (attackCooldown <= 0) {
         const roll = swingPatternIndex % 3;
         swingPatternIndex += 1;
         const chosen: BossAttackType =
@@ -5098,7 +5470,8 @@ export function createBoss(
       if (stateTimer >= stateDuration) {
         phaseState = 'idle_chase';
         currentAttack = null;
-        attackCooldown = saintessShieldActive ? 1.55 : 1.15;
+        const baseCd = saintessShieldActive ? 1.55 : 1.15;
+        attackCooldown = enragePhase >= 2 ? baseCd * 0.68 : enragePhase === 1 ? baseCd * 0.8 : baseCd;
       }
     } else if (phaseState === 'staggered') {
       staggerTimer -= dt;
@@ -5162,6 +5535,16 @@ export function createBoss(
       poise = BOSS_MAX_POISE;
       staggerTimer = 0;
       poiseRegenDelay = 0;
+      severMax = initialBreakThresholds.severMax;
+      shatterMax = initialBreakThresholds.shatterMax;
+      severGauge = 0;
+      shatterGauge = 0;
+      severBreaks = 0;
+      shatterBreaks = 0;
+      shatterVulnerable = false;
+      enragePhase = 0;
+      pendingEnrageBurst = false;
+      currentAttackScale = 1.0;
       saintessPhase2Triggered = false;
       saintessShieldActive = false;
       saintessAlertCooldown = 0;
@@ -5190,7 +5573,8 @@ export function createBoss(
     playerPos: THREE.Vector3,
     swordHitbox: SwordHitbox | readonly SwordHitbox[],
     playerInvulnerable = false,
-    shardMagnetRadius = 4.2
+    shardMagnetRadius = 4.2,
+    combatContext?: BossCombatContext
   ): BossUpdateResult {
     const dt = Math.min(Math.max(delta, 0), 0.05);
     if (!bossActive || dt <= 0) {
@@ -5211,6 +5595,14 @@ export function createBoss(
         maxPoise: BOSS_MAX_POISE,
         staggered: phaseState === 'staggered',
         shielded: saintessShieldActive,
+        severGauge,
+        severMax,
+        shatterGauge,
+        shatterMax,
+        severBreaks,
+        shatterBreaks,
+        shatterVulnerable,
+        enragePhase,
         name: BOSS_NAME,
       };
     }
@@ -5230,7 +5622,7 @@ export function createBoss(
     }
 
     const crystalRes = checkPhaseCrystalsHit(playerPos, swordHitbox);
-    const hitRes = checkBossSwordHit(swordHitbox);
+    const hitRes = checkBossSwordHit(swordHitbox, combatContext);
     if (phaseState !== 'staggered' && phaseState !== 'dying' && phaseState !== 'dead') {
       if (poiseRegenDelay > 0) {
         poiseRegenDelay = Math.max(0, poiseRegenDelay - dt);
@@ -5244,7 +5636,7 @@ export function createBoss(
         ? updateSaintessBehavior(dt, playerPos, playerInvulnerable)
         : updateWardenBehavior(dt, playerPos, playerInvulnerable);
 
-    const collectedShards = updateVfxAndLoot(dt, playerPos, shardMagnetRadius);
+    const lootRes = updateVfxAndLoot(dt, playerPos, shardMagnetRadius);
 
     const scaledPlayerDamage =
       combatRes.playerDamaged > 0
@@ -5263,7 +5655,8 @@ export function createBoss(
       attackerPos: combatRes.attackerPos,
       knockbackSpeed: pendingKnockbackSpeed,
       cameraShake: pendingCameraShake,
-      collectedShards,
+      collectedShards: lootRes.shards,
+      collectedMaterials: lootRes.materials,
       hp,
       maxHp: BOSS_MAX_HP,
       poise,
@@ -5272,6 +5665,14 @@ export function createBoss(
       shielded: saintessShieldActive,
       shieldBroken: saintessShieldBrokenThisFrame,
       inCrystalResonance: crystalRes.inCrystalResonance,
+      severGauge,
+      severMax,
+      shatterGauge,
+      shatterMax,
+      severBreaks,
+      shatterBreaks,
+      shatterVulnerable,
+      enragePhase,
       alertMessage: pendingAlertMessage,
       name: BOSS_NAME,
     };
@@ -5395,6 +5796,10 @@ export function createBoss(
       scene.remove(droppedShards[i].mesh);
     }
     droppedShards.length = 0;
+    for (let i = 0; i < droppedMaterialOrbs.length; i++) {
+      scene.remove(droppedMaterialOrbs[i].group);
+    }
+    droppedMaterialOrbs.length = 0;
     hitAttackIds.clear();
 
     for (let i = 0; i < disposableGeometries.length; i++) {
@@ -5427,6 +5832,14 @@ export function createBoss(
       maxPoise: BOSS_MAX_POISE,
       staggered: phaseState === 'staggered',
       shielded: saintessShieldActive,
+      severGauge,
+      severMax,
+      shatterGauge,
+      shatterMax,
+      severBreaks,
+      shatterBreaks,
+      shatterVulnerable,
+      enragePhase,
       name: BOSS_NAME,
       alive: phaseState !== 'dead' && phaseState !== 'dying',
       dying: phaseState === 'dying',

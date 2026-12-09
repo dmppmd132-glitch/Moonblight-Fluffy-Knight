@@ -41,6 +41,8 @@ import {
   type CloakId,
   type PlayerController,
   type SkinId,
+  type SwordHitbox,
+  type WeaponId,
   type WeaponType,
 } from './game/player';
 import { CLOAK_CONFIGS, SKIN_CONFIGS, resolveTrailColors } from './game/skinConfigs';
@@ -59,6 +61,15 @@ import {
   createUltimateCutinController,
   resolveCutinConfigFromSave,
 } from './ui/ultimateCutin';
+import {
+  createEmptyHuntingMaterials,
+  formatMaterialDropsSummary,
+  mergeHuntingMaterialDrops,
+} from './systems/bossHunt';
+import {
+  resolveActiveResonance,
+  type ResonanceLockState,
+} from './systems/fashionResonance';
 import './index.css';
 import './pwa';
 
@@ -478,12 +489,17 @@ const combatState = {
   stageCleared: false,
   defeatedBossType: null as BossType | null,
   newlyUnlockedCosmetics: [] as string[],
+  sessionMaterials: createEmptyHuntingMaterials(),
+  activeResonanceLabel: '',
   bossHp: 0,
   bossMaxHp: 650,
   bossPoise: 210,
   bossMaxPoise: 210,
   bossStaggered: false,
   bossShielded: false,
+  bossSeverRatio: 0,
+  bossShatterRatio: 0,
+  bossShatterVulnerable: false,
   bossName: '',
   bossSpawned: false,
   bossVictoryDelayTimer: -1,
@@ -585,6 +601,9 @@ function syncBossAndStageHud(session: CombatSession | null): void {
     maxPoise: combatState.bossMaxPoise,
     staggered: combatState.bossStaggered,
     shielded: combatState.bossShielded,
+    severRatio: combatState.bossSeverRatio,
+    shatterRatio: combatState.bossShatterRatio,
+    shatterVulnerable: combatState.bossShatterVulnerable,
   });
 
   const showStage =
@@ -1260,6 +1279,7 @@ function renderCampfireMenu(): void {
             soundManager.playSwitchWeapon();
           }
           campfire?.setWeapon(saveData.equippedWeapon);
+          campfire?.setWeaponRefinementTier(saveData.weaponRefinements?.[selectedWeapon] || 0);
         }
         renderCampfireMenu();
       },
@@ -1294,6 +1314,35 @@ function renderCampfireMenu(): void {
         }
         renderCampfireMenu();
       },
+      onCraftCosmeticWithMaterials: (cosmeticId: AnyCosmeticId) => {
+        soundManager.unlock();
+        const result = saveManager.craftCosmeticWithMaterials(cosmeticId);
+        saveData = result.data;
+        if (result.success) {
+          soundManager.playForgeUpgrade();
+          campfire?.setCustomCosmetics(saveData.equippedCosmetics);
+        }
+        renderCampfireMenu();
+      },
+      onRefineWeapon: (weaponId: WeaponId) => {
+        soundManager.unlock();
+        const result = saveManager.refineWeapon(weaponId);
+        saveData = result.data;
+        if (result.success) {
+          soundManager.playForgeUpgrade();
+          campfire?.setWeaponRefinementTier(saveData.weaponRefinements?.[selectedWeapon] || 0);
+        }
+        renderCampfireMenu();
+      },
+      onSetResonanceLock: (lockState: ResonanceLockState) => {
+        soundManager.unlock();
+        const result = saveManager.setResonanceLock(lockState);
+        saveData = result.data;
+        if (result.success) {
+          soundManager.playSwitchWeapon();
+        }
+        renderCampfireMenu();
+      },
       onUnlockOrEquipSpiritCosmetic: (cosmeticId: SpiritCosmeticId) => {
         soundManager.unlock();
         const wasUnlocked = saveData.unlockedSpiritCosmetics.includes(cosmeticId);
@@ -1324,6 +1373,7 @@ function renderCampfireMenu(): void {
         if (result.success) {
           selectedWeapon = saveData.equippedWeapon;
           campfire?.setWeapon(selectedWeapon);
+          campfire?.setWeaponRefinementTier(saveData.weaponRefinements?.[selectedWeapon] || 0);
           if (selectedWeapon === 'katana') {
             soundManager.playKatanaDraw();
           } else {
@@ -1351,6 +1401,8 @@ function renderBattleResultOverlay(): void {
       sessionShards: combatState.sessionShards,
       bankedShards: combatState.bankedShards,
       newlyUnlockedCosmetics: combatState.newlyUnlockedCosmetics,
+      sessionMaterials: combatState.sessionMaterials,
+      activeResonanceLabel: combatState.activeResonanceLabel,
       bossRushSummary: combatState.bossRushSummary,
       onReturnToCampfire: () => {
         soundManager.unlock();
@@ -1393,6 +1445,7 @@ function spawnBossRushWaveBoss(session: CombatSession, spec: BossRushWaveSpec): 
     hpMultiplier: spec.hpMultiplier,
     damageMultiplier: spec.damageMultiplier,
     titleOverride: spec.title,
+    isBossRushWave: true,
   });
 
   const spawnedState = session.boss.getState();
@@ -1402,6 +1455,9 @@ function spawnBossRushWaveBoss(session: CombatSession, spec: BossRushWaveSpec): 
   combatState.bossMaxPoise = spawnedState.maxPoise;
   combatState.bossStaggered = spawnedState.staggered;
   combatState.bossShielded = Boolean(spawnedState.shielded);
+  combatState.bossSeverRatio = 0;
+  combatState.bossShatterRatio = 0;
+  combatState.bossShatterVulnerable = false;
   combatState.bossName = spawnedState.name;
   combatState.bossSpawned = true;
   syncBossAndStageHud(session);
@@ -1483,7 +1539,7 @@ function settleBossRushBattle(summary: BossRushTrialCompletionSummary): void {
     defeatedBosses: summary.defeatedBosses,
     maxCombo: combatState.maxCombo,
   });
-  saveData = progressRes.data;
+  saveData = saveManager.addHuntingMaterials(combatState.sessionMaterials);
   combatState.bossRushSummary = {
     clearedWaves: summary.clearedWaves,
     elapsedSec: summary.elapsedSec,
@@ -1519,7 +1575,7 @@ function settleBattle(result: 'victory' | 'defeat'): void {
     maxCombo: combatState.maxCombo,
     shardsEarned: kept,
   });
-  saveData = progressRes.data;
+  saveData = saveManager.addHuntingMaterials(combatState.sessionMaterials);
   combatState.bossRushSummary = null;
   combatState.newlyUnlockedCosmetics = [
     ...progressRes.newlyUnlockedSkins.map((id) => SKIN_CONFIGS[id].name),
@@ -1587,6 +1643,7 @@ function enterCampfirePhase(): void {
     initialMode: menuMode,
     aspect: window.innerWidth / window.innerHeight,
   });
+  campfire.setWeaponRefinementTier(saveData.weaponRefinements?.[selectedWeapon] || 0);
   campfire.scene.environment = envTexture;
   campfire.scene.environmentIntensity = 0.34;
 
@@ -1636,12 +1693,19 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
 
   selectedWeapon = saveData.equippedWeapon;
   const equippedWeaponLevel = saveData.weaponLevels[selectedWeapon] || 0;
+  const equippedRefineTier = saveData.weaponRefinements?.[selectedWeapon] || 0;
   player.setWeapon(selectedWeapon, equippedWeaponLevel);
   player.applyUpgrades(
     saveManager.getMaxHp(saveData),
     saveManager.getWeaponDamageMultiplier(saveData, selectedWeapon),
     equippedWeaponLevel
   );
+  const activeResonance = resolveActiveResonance(
+    saveData.equippedCosmetics,
+    saveData.unlockedCosmetics,
+    saveData.resonanceLock
+  );
+  player.setFashionResonance(activeResonance, equippedRefineTier);
   player.setSpiritLoadout(saveData.equippedSpiritCosmetic, saveData.equippedSpiritSkill);
   setWeaponType(selectedWeapon);
 
@@ -1725,6 +1789,7 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
         hpMultiplier: wave1Spec.hpMultiplier,
         damageMultiplier: wave1Spec.damageMultiplier,
         titleOverride: wave1Spec.title,
+        isBossRushWave: true,
       })
     : null;
 
@@ -1792,6 +1857,11 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
   combatState.stageCleared = false;
   combatState.defeatedBossType = null;
   combatState.newlyUnlockedCosmetics = [];
+  combatState.sessionMaterials = createEmptyHuntingMaterials();
+  combatState.activeResonanceLabel =
+    activeResonance.activeTier > 0
+      ? `${activeResonance.activeSetName}（${activeResonance.activeTier}件共鳴）`
+      : '';
   combatState.bossVictoryDelayTimer = -1;
   combatState.bossRushTransitionTimer = -1;
   combatState.bossRushChoiceOpen = false;
@@ -1809,6 +1879,9 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
     combatState.bossMaxPoise = initialBossState.maxPoise;
     combatState.bossStaggered = initialBossState.staggered;
     combatState.bossShielded = Boolean(initialBossState.shielded);
+    combatState.bossSeverRatio = 0;
+    combatState.bossShatterRatio = 0;
+    combatState.bossShatterVulnerable = false;
     combatState.bossName = initialBossState.name;
     combatState.bossSpawned = true;
   } else {
@@ -1818,6 +1891,9 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
     combatState.bossMaxPoise = 210;
     combatState.bossStaggered = false;
     combatState.bossShielded = false;
+    combatState.bossSeverRatio = 0;
+    combatState.bossShatterRatio = 0;
+    combatState.bossShatterVulnerable = false;
     combatState.bossName = '';
     combatState.bossSpawned = false;
   }
@@ -1861,6 +1937,36 @@ const _targetPositions: THREE.Vector3[] = [];
 const _minimapBossPos = { x: 0, z: 0, alive: false };
 const _outpostGuardCounts: Record<string, number> = {};
 const _clearedOutpostIds: string[] = [];
+const _chainPointPool: THREE.Vector3[] = [
+  new THREE.Vector3(),
+  new THREE.Vector3(),
+  new THREE.Vector3(),
+  new THREE.Vector3(),
+];
+const _chainPoints: THREE.Vector3[] = [];
+const _chainOrigin = new THREE.Vector3();
+const _chainForward = new THREE.Vector3(0, 0, -1);
+const _chainTargetRefs: Array<{ x: number; y: number; z: number; distSq: number }> = [
+  { x: 0, y: 0, z: 0, distSq: 0 },
+  { x: 0, y: 0, z: 0, distSq: 0 },
+  { x: 0, y: 0, z: 0, distSq: 0 },
+];
+const _chainHitboxPool: SwordHitbox[] = [0, 1, 2].map(() => ({
+  active: false,
+  comboStep: 1,
+  attackId: 0,
+  damage: 0,
+  origin: _chainOrigin,
+  forward: _chainForward,
+  bladeBase: new THREE.Vector3(),
+  bladeTip: new THREE.Vector3(),
+  reach: 1.05,
+  radius: 1.05,
+  isRadial: true,
+  poiseDamage: 8,
+}));
+const _mergedHitboxes: SwordHitbox[] = [];
+let _chainAttackSeq = 800000;
 
 function lerpAngleShortest(from: number, to: number, alpha: number): number {
   const diff = ((to - from + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
@@ -2163,10 +2269,12 @@ function tick(): void {
         combatState.sessionShards += worldCombat.collectedShards;
       }
 
+      const fashionBonuses = session.player.getFashionResonance();
       if (combatState.ultimateCooldownTimer > 0) {
         const hasSkyBuff = session.player.getSkyBuffRemaining() > 0;
         const ultCdRate =
-          (worldCombat.inMoonlightResonance ? 2.0 : 1.0) + (hasSkyBuff ? 1.2 : 0);
+          ((worldCombat.inMoonlightResonance ? 2.0 : 1.0) + (hasSkyBuff ? 1.2 : 0)) *
+          fashionBonuses.ultChargeMult;
         combatState.ultimateCooldownTimer = Math.max(
           0,
           combatState.ultimateCooldownTimer - rawDt * ultCdRate
@@ -2175,10 +2283,118 @@ function tick(): void {
 
       let frameHits = 0;
       let frameKills = 0;
-      const activeHitboxes =
-        worldCombat.crystalExplosionHitboxes.length > 0
-          ? [...hitboxes, ...worldCombat.crystalExplosionHitboxes]
-          : hitboxes;
+
+      // 【幻光・賽博月兔】4 件套：每第 4 下普攻連鎖閃電（零配置緩衝池）
+      let chainHitboxCount = 0;
+      const chainTrigger = session.player.consumeChainLightningTrigger();
+      if (chainTrigger) {
+        let foundTargets = 0;
+        const maxChainRangeSq = 14 * 14;
+        const considerTarget = (tx: number, ty: number, tz: number) => {
+          const dx = tx - pPos.x;
+          const dz = tz - pPos.z;
+          const distSq = dx * dx + dz * dz;
+          if (distSq > maxChainRangeSq) return;
+          if (foundTargets < 3) {
+            const slot = _chainTargetRefs[foundTargets++];
+            slot.x = tx;
+            slot.y = ty;
+            slot.z = tz;
+            slot.distSq = distSq;
+          } else {
+            let worstIdx = 0;
+            if (_chainTargetRefs[1].distSq > _chainTargetRefs[worstIdx].distSq) worstIdx = 1;
+            if (_chainTargetRefs[2].distSq > _chainTargetRefs[worstIdx].distSq) worstIdx = 2;
+            if (distSq < _chainTargetRefs[worstIdx].distSq) {
+              const slot = _chainTargetRefs[worstIdx];
+              slot.x = tx;
+              slot.y = ty;
+              slot.z = tz;
+              slot.distSq = distSq;
+            }
+          }
+        };
+
+        const emEnemies = session.enemyManager?.getEnemies();
+        if (emEnemies) {
+          for (let i = 0; i < emEnemies.length; i++) {
+            const en = emEnemies[i];
+            if (!en.alive || en.dying) continue;
+            considerTarget(en.root.position.x, en.root.position.y + 0.9, en.root.position.z);
+          }
+        }
+        if (session.boss) {
+          const bs = session.boss.getState();
+          if (bs.alive && !bs.dying && bs.hp > 0) {
+            considerTarget(
+              session.boss.root.position.x,
+              session.boss.root.position.y + 1.35,
+              session.boss.root.position.z
+            );
+          }
+        }
+
+        if (foundTargets > 0) {
+          if (foundTargets > 1) {
+            for (let i = 0; i < foundTargets - 1; i++) {
+              for (let j = i + 1; j < foundTargets; j++) {
+                if (_chainTargetRefs[j].distSq < _chainTargetRefs[i].distSq) {
+                  const tmpX = _chainTargetRefs[i].x;
+                  const tmpY = _chainTargetRefs[i].y;
+                  const tmpZ = _chainTargetRefs[i].z;
+                  const tmpD = _chainTargetRefs[i].distSq;
+                  _chainTargetRefs[i].x = _chainTargetRefs[j].x;
+                  _chainTargetRefs[i].y = _chainTargetRefs[j].y;
+                  _chainTargetRefs[i].z = _chainTargetRefs[j].z;
+                  _chainTargetRefs[i].distSq = _chainTargetRefs[j].distSq;
+                  _chainTargetRefs[j].x = tmpX;
+                  _chainTargetRefs[j].y = tmpY;
+                  _chainTargetRefs[j].z = tmpZ;
+                  _chainTargetRefs[j].distSq = tmpD;
+                }
+              }
+            }
+          }
+          _chainPoints.length = 0;
+          _chainPointPool[0].set(pPos.x, pPos.y + 1.0, pPos.z);
+          _chainPoints.push(_chainPointPool[0]);
+          _chainOrigin.copy(pPos);
+          const staggerMult =
+            fashionBonuses.staggerOrBackstabDamageMult > 1
+              ? fashionBonuses.staggerOrBackstabDamageMult
+              : undefined;
+          for (let i = 0; i < foundTargets; i++) {
+            const target = _chainTargetRefs[i];
+            _chainPointPool[i + 1].set(target.x, target.y, target.z);
+            _chainPoints.push(_chainPointPool[i + 1]);
+            const hb = _chainHitboxPool[i];
+            hb.active = true;
+            hb.attackId = ++_chainAttackSeq;
+            hb.damage = chainTrigger.damage;
+            hb.bladeBase.set(target.x, target.y, target.z);
+            hb.bladeTip.set(target.x, target.y, target.z);
+            hb.staggerOrBackstabMult = staggerMult;
+            chainHitboxCount += 1;
+          }
+          session.player.spawnChainLightning(_chainPoints, 0x22d3ee);
+          soundManager.playKatanaDraw();
+        }
+      }
+
+      let activeHitboxes: readonly SwordHitbox[] = hitboxes;
+      if (worldCombat.crystalExplosionHitboxes.length > 0 || chainHitboxCount > 0) {
+        _mergedHitboxes.length = 0;
+        for (let i = 0; i < hitboxes.length; i++) {
+          _mergedHitboxes.push(hitboxes[i]);
+        }
+        for (let i = 0; i < worldCombat.crystalExplosionHitboxes.length; i++) {
+          _mergedHitboxes.push(worldCombat.crystalExplosionHitboxes[i]);
+        }
+        for (let i = 0; i < chainHitboxCount; i++) {
+          _mergedHitboxes.push(_chainHitboxPool[i]);
+        }
+        activeHitboxes = _mergedHitboxes;
+      }
       if (session.enemyManager) {
         const combatResult = session.enemyManager.update(
           worldDt,
@@ -2491,7 +2707,12 @@ function tick(): void {
           pPos,
           activeHitboxes,
           session.player.isInvulnerable(),
-          spiritParams.shardMagnetRadius
+          spiritParams.shardMagnetRadius,
+          {
+            weaponId: selectedWeapon,
+            partBreakSpeedMult: fashionBonuses.partBreakSpeedMult,
+            staggerOrBackstabDamageMult: fashionBonuses.staggerOrBackstabDamageMult,
+          }
         );
         session.boss.root.position.y = session.world.getGroundHeight(
           session.boss.root.position.x,
@@ -2503,6 +2724,11 @@ function tick(): void {
         combatState.bossMaxPoise = bossRes.maxPoise;
         combatState.bossStaggered = bossRes.staggered;
         combatState.bossShielded = Boolean(bossRes.shielded);
+        combatState.bossSeverRatio =
+          bossRes.severMax > 0 ? bossRes.severGauge / bossRes.severMax : 0;
+        combatState.bossShatterRatio =
+          bossRes.shatterMax > 0 ? bossRes.shatterGauge / bossRes.shatterMax : 0;
+        combatState.bossShatterVulnerable = Boolean(bossRes.shatterVulnerable);
         combatState.bossName = bossRes.name;
         bossCrystalResonanceActive = Boolean(bossRes.inCrystalResonance) && bossRes.hp > 0;
 
@@ -2552,6 +2778,15 @@ function tick(): void {
             bossRushPickupShards += bossRes.collectedShards;
           }
           combatState.sessionShards += bossRes.collectedShards;
+        }
+
+        if (bossRes.collectedMaterials) {
+          const dropText = formatMaterialDropsSummary(bossRes.collectedMaterials);
+          if (dropText) {
+            mergeHuntingMaterialDrops(combatState.sessionMaterials, bossRes.collectedMaterials);
+            soundManager.playUnlockSkin();
+            battleHud.showFloatingMessage(`💎 獲得素材：${dropText}`, 2200);
+          }
         }
 
         if (bossRes.cameraShake) {
@@ -2667,10 +2902,20 @@ function tick(): void {
         }
       }
 
+      if (frameKills > 0 && fashionBonuses.killHealRatio > 0) {
+        const healAmt = Math.max(
+          1,
+          Math.round(combatState.maxHp * fashionBonuses.killHealRatio * frameKills)
+        );
+        session.player.heal(healAmt);
+        spawnBurst(pPos.x, pPos.y + 0.9, pPos.z, 0x34d399, 8, 3.2, 0.36);
+      }
+
       if (frameHits > 0 || frameKills > 0) {
         const ultRefund =
-          Math.min(4, frameHits) * awakeningBonuses.ultChargePerHit +
-          frameKills * awakeningBonuses.ultChargePerKill;
+          (Math.min(4, frameHits) * awakeningBonuses.ultChargePerHit +
+            frameKills * awakeningBonuses.ultChargePerKill) *
+          fashionBonuses.ultChargeMult;
         if (ultRefund > 0 && combatState.ultimateCooldownTimer > 0) {
           combatState.ultimateCooldownTimer = Math.max(
             0,
@@ -2728,6 +2973,9 @@ function tick(): void {
           maxPoise: combatState.bossMaxPoise,
           staggered: combatState.bossStaggered,
           shielded: combatState.bossShielded,
+          severRatio: combatState.bossSeverRatio,
+          shatterRatio: combatState.bossShatterRatio,
+          shatterVulnerable: combatState.bossShatterVulnerable,
         },
         stageStatus: {
           visible: showStageStatus,
@@ -2751,6 +2999,11 @@ function tick(): void {
           isInvulnerable: session.player.isInvulnerable(),
           inMoonlightResonance: totalMoonlightResonance,
           hasSkyBuff: session.player.getSkyBuffRemaining() > 0,
+          hasStarShield: session.player.getStarShieldActive(),
+          resonanceBadgeText:
+            fashionBonuses.activeTier > 0
+              ? `✦ ${fashionBonuses.activeSetName} ${fashionBonuses.activeTier}件`
+              : '',
           comboLabel: session.player.getCurrentComboLabel(),
           heavyHintTag: heavyDerivation.tag,
           heavyHintPrimed: heavyDerivation.primed,

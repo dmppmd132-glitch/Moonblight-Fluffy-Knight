@@ -7,7 +7,7 @@ const IMPACT_RING_POOL_SIZE = 16;
 const ULT_SLASH_ARC_POOL_SIZE = 14;
 const ULT_AFTERIMAGE_POOL_SIZE = 12;
 const KATANA_FLASH_POOL_SIZE = 24;
-const KATANA_THUNDER_POOL_SIZE = 16;
+const KATANA_THUNDER_POOL_SIZE = 24;
 const ARROW_MESH_POOL_LIMIT = 32;
 const GLIDE_TRAIL_INTERVAL = 0.075;
 
@@ -594,6 +594,8 @@ export interface PlayerEffectsManager {
     damagePerTick: number
   ) => BeamZoneHandle;
   spawnUltEffect: (spec: UltEffectSpec) => void;
+  setStarShieldVisual: (active: boolean) => void;
+  spawnChainLightning: (points: readonly THREE.Vector3[], colorHex?: number) => void;
   collectHitboxes: (out: SwordHitbox[]) => void;
   update: (dt: number, groundY: number, ctx?: PlayerEffectsUpdateContext) => void;
   clear: () => void;
@@ -653,6 +655,8 @@ export function createPlayerEffects(
     riftBeamOuter: new THREE.BoxGeometry(1.18, 0.42, 1),
     riftBeamCore: new THREE.BoxGeometry(0.44, 0.22, 1),
     riftGroundStrip: new THREE.PlaneGeometry(1.65, 1),
+    starShieldOuter: new THREE.TorusGeometry(0.92, 0.028, 8, 36),
+    starShieldInner: new THREE.TorusGeometry(0.68, 0.02, 6, 30),
   };
 
   const sharedMats = {
@@ -764,6 +768,20 @@ export function createPlayerEffects(
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
+    starShieldOuter: new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+    starShieldInner: new THREE.MeshBasicMaterial({
+      color: 0xfffbeb,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
   };
 
   // =========================================================================
@@ -801,6 +819,24 @@ export function createPlayerEffects(
     floatingOrbGroup.add(node);
     floatingOrbNodes.push(node);
   }
+
+  const starShieldGroup = new THREE.Group();
+  starShieldGroup.position.set(0, 0.84, 0);
+  starShieldGroup.visible = false;
+  const starShieldOuterRing = new THREE.Mesh(
+    sharedGeos.starShieldOuter,
+    sharedMats.starShieldOuter
+  );
+  starShieldOuterRing.rotation.x = Math.PI * 0.5;
+  const starShieldInnerRing = new THREE.Mesh(
+    sharedGeos.starShieldInner,
+    sharedMats.starShieldInner
+  );
+  starShieldInnerRing.rotation.x = Math.PI * 0.34;
+  starShieldInnerRing.rotation.z = Math.PI * 0.16;
+  starShieldGroup.add(starShieldOuterRing);
+  starShieldGroup.add(starShieldInnerRing);
+  orbParent.add(starShieldGroup);
 
   // =========================================================================
   // 2. 預分配物件池（火花粒子、地面衝擊環、雙刀殘影弧、角色殘影、太刀閃斬、箭矢網格）
@@ -1081,6 +1117,20 @@ export function createPlayerEffects(
 
   function resetGlideTrailTimer(): void {
     glideTrailTimer = 0;
+  }
+
+  function setStarShieldVisual(active: boolean): void {
+    starShieldGroup.visible = active;
+  }
+
+  function spawnChainLightning(points: readonly THREE.Vector3[], colorHex = 0x22d3ee): void {
+    if (points.length < 2) return;
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = points[i];
+      const b = points[i + 1];
+      spawnKatanaThunder(a.x, a.y, a.z, b.x, b.y, b.z, 1.12, colorHex, 0.28, 0xe0f2fe);
+      spawnBurstParticles(b.x, b.y, b.z, colorHex, 5, 4.6, 0.22);
+    }
   }
 
   function spawnBurstParticles(
@@ -3732,6 +3782,15 @@ export function createPlayerEffects(
       kt.coreMat.opacity = 0.98 * r;
     }
 
+    if (starShieldGroup.visible) {
+      starShieldOuterRing.rotation.z += dt * 1.9;
+      starShieldInnerRing.rotation.y -= dt * 2.6;
+      starShieldInnerRing.rotation.z += dt * 1.2;
+      const pulse = 0.96 + Math.sin(customEffectElapsed * 6.5) * 0.04;
+      starShieldGroup.scale.setScalar(pulse);
+      sharedMats.starShieldOuter.opacity = 0.65 + Math.sin(customEffectElapsed * 5.2) * 0.16;
+    }
+
     for (let i = ultGreatswordCleaveZones.length - 1; i >= 0; i--) {
       const gc = ultGreatswordCleaveZones[i];
       gc.elapsed += dt;
@@ -3820,6 +3879,7 @@ export function createPlayerEffects(
     glideRibbonGroup.visible = false;
     glideTrailTimer = 0;
     floatingOrbGroup.visible = false;
+    starShieldGroup.visible = false;
 
     for (let i = 0; i < projectiles.length; i++) {
       const p = projectiles[i];
@@ -3961,6 +4021,7 @@ export function createPlayerEffects(
 
     glideParent.remove(glideRibbonGroup);
     orbParent.remove(floatingOrbGroup);
+    orbParent.remove(starShieldGroup);
     glideRibbons.length = 0;
     floatingOrbNodes.length = 0;
 
@@ -4019,6 +4080,8 @@ export function createPlayerEffects(
     spawnZoneEffect,
     spawnBeamZone,
     spawnUltEffect,
+    setStarShieldVisual,
+    spawnChainLightning,
     collectHitboxes,
     update,
     clear,

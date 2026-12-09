@@ -156,7 +156,12 @@ export function spawnDamagePopup(
   }
 }
 
-export function spawnBreakPopup(x: number, y: number, z: number): void {
+export function spawnBreakPopup(
+  x: number,
+  y: number,
+  z: number,
+  label = '💥 破防 BREAK'
+): void {
   const item = acquirePopup();
   if (!item) return;
 
@@ -174,7 +179,7 @@ export function spawnBreakPopup(x: number, y: number, z: number): void {
   item.peakScale = 1.48;
   item.el.style.visibility = 'visible';
   item.el.className = 'dmg-popup break';
-  item.el.textContent = '💥 破防 BREAK';
+  item.el.textContent = label;
 }
 
 export function updateCombatPopups(dt: number, camera: THREE.Camera): void {

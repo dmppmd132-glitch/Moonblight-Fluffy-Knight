@@ -33,6 +33,25 @@ import {
   type CosmeticCategory,
   type EquippedCosmetics,
 } from './cosmeticCatalog';
+import {
+  createEmptyHuntingMaterials,
+  mergeHuntingMaterialDrops,
+  normalizeHuntingMaterials,
+  type HuntingMaterialId,
+  type HuntingMaterialInventory,
+} from '../systems/bossHunt';
+import {
+  canAffordCraftRecipe,
+  canAffordWeaponRefinement,
+  isValidThemeSetId,
+  LUNAR_CRAFT_RECIPE_MAP,
+  normalizeWeaponRefinements,
+  WEAPON_REFINEMENT_ATK_PER_TIER,
+  WEAPON_REFINEMENT_COST_PER_TIER,
+  WEAPON_REFINEMENT_MAX_TIER,
+  type ResonanceLockState,
+  type ThemeSetId,
+} from '../systems/fashionResonance';
 
 export {
   CLOAK_CONFIGS,
@@ -94,6 +113,12 @@ export interface SaveData {
   unlockedCosmetics: AnyCosmeticId[];
   /** 豪華版多部位外觀商城：各部位目前穿戴設定（null 代表跟隨造型／武器預設） */
   equippedCosmetics: EquippedCosmetics;
+  /** 巨獸部位破壞與討伐掉落素材庫存 */
+  huntingMaterials: HuntingMaterialInventory;
+  /** 六把武器的月蝕精煉階級（0~3 階，每階 +12% 基礎攻擊力並強化光暈） */
+  weaponRefinements: Record<WeaponId, number>;
+  /** 自由幻化共鳴鎖定設定（鎖定已啟用的 2/4 件套裝效果，同時自由混搭外表） */
+  resonanceLock: ResonanceLockState;
 }
 
 export interface BattleProgressInput {
@@ -165,6 +190,9 @@ const DEFAULT_SAVE_DATA: SaveData = {
   bossRushBestTimeSec: null,
   unlockedCosmetics: [...DEFAULT_UNLOCKED_COSMETICS],
   equippedCosmetics: { ...DEFAULT_EQUIPPED_COSMETICS },
+  huntingMaterials: createEmptyHuntingMaterials(),
+  weaponRefinements: { ...DEFAULT_WEAPON_LEVELS },
+  resonanceLock: { enabled: false, setId: null },
 };
 
 const VALID_BOSS_TYPES: ReadonlySet<string> = new Set<BossType>([
@@ -234,7 +262,9 @@ export function getMaxHp(data: SaveData): number {
 }
 
 export function getWeaponDamageMultiplier(data: SaveData, weaponId: WeaponId): number {
-  return 1 + (data.weaponLevels[weaponId] || 0) * 0.15;
+  const forgeLv = data.weaponLevels[weaponId] || 0;
+  const refineTier = data.weaponRefinements?.[weaponId] || 0;
+  return (1 + forgeLv * 0.15) * (1 + refineTier * WEAPON_REFINEMENT_ATK_PER_TIER);
 }
 
 export function getHpUpgradeCost(level: number): number {
@@ -268,6 +298,9 @@ function cloneSaveData(data: SaveData): SaveData {
     bossRushBestTimeSec: data.bossRushBestTimeSec,
     unlockedCosmetics: [...data.unlockedCosmetics],
     equippedCosmetics: { ...data.equippedCosmetics },
+    huntingMaterials: { ...data.huntingMaterials },
+    weaponRefinements: { ...data.weaponRefinements },
+    resonanceLock: { ...data.resonanceLock },
   };
 }
 
@@ -446,6 +479,19 @@ function normalizeSaveData(raw: unknown): SaveData {
         : null,
   };
 
+  const huntingMaterials = normalizeHuntingMaterials(record.huntingMaterials);
+  const weaponRefinements = normalizeWeaponRefinements(record.weaponRefinements);
+  const rawLock =
+    record.resonanceLock && typeof record.resonanceLock === 'object'
+      ? (record.resonanceLock as Partial<ResonanceLockState>)
+      : null;
+  const lockedSetId: ThemeSetId | null =
+    rawLock && isValidThemeSetId(rawLock.setId) ? rawLock.setId : null;
+  const resonanceLock: ResonanceLockState = {
+    enabled: Boolean(rawLock?.enabled && lockedSetId),
+    setId: lockedSetId,
+  };
+
   return {
     shards,
     unlockedSkins,
@@ -468,6 +514,9 @@ function normalizeSaveData(raw: unknown): SaveData {
     bossRushBestTimeSec,
     unlockedCosmetics,
     equippedCosmetics,
+    huntingMaterials,
+    weaponRefinements,
+    resonanceLock,
   };
 }
 
@@ -949,6 +998,119 @@ class SaveManager {
       equippedCosmetics: {
         ...current.equippedCosmetics,
         [category]: null,
+      },
+    };
+    this.persist(updated);
+    return { success: true, data: cloneSaveData(updated) };
+  }
+
+  public addHuntingMaterials(
+    drops: Partial<Record<HuntingMaterialId, number>>
+  ): SaveData {
+    const current = this.load();
+    const nextMats = { ...current.huntingMaterials };
+    mergeHuntingMaterialDrops(nextMats, drops);
+    const updated: SaveData = {
+      ...current,
+      huntingMaterials: nextMats,
+    };
+    this.persist(updated);
+    return cloneSaveData(updated);
+  }
+
+  public craftCosmeticWithMaterials(
+    cosmeticId: AnyCosmeticId
+  ): { success: boolean; data: SaveData } {
+    if (!isValidAnyCosmeticId(cosmeticId)) {
+      return { success: false, data: this.load() };
+    }
+    const recipe = LUNAR_CRAFT_RECIPE_MAP[cosmeticId];
+    if (!recipe) {
+      return { success: false, data: this.load() };
+    }
+
+    const current = this.load();
+    if (current.unlockedCosmetics.includes(cosmeticId)) {
+      const updated: SaveData = {
+        ...current,
+        equippedCosmetics: {
+          ...current.equippedCosmetics,
+          [recipe.category]: cosmeticId,
+        },
+      };
+      this.persist(updated);
+      return { success: true, data: cloneSaveData(updated) };
+    }
+
+    if (!canAffordCraftRecipe(recipe, current.shards, current.huntingMaterials)) {
+      return { success: false, data: cloneSaveData(current) };
+    }
+
+    const nextMats = { ...current.huntingMaterials };
+    (Object.entries(recipe.materials) as [HuntingMaterialId, number][]).forEach(([matId, need]) => {
+      nextMats[matId] = Math.max(0, (nextMats[matId] || 0) - need);
+    });
+
+    const updated: SaveData = {
+      ...current,
+      shards: current.shards - recipe.shards,
+      huntingMaterials: nextMats,
+      unlockedCosmetics: [...current.unlockedCosmetics, cosmeticId],
+      equippedCosmetics: {
+        ...current.equippedCosmetics,
+        [recipe.category]: cosmeticId,
+      },
+    };
+    this.persist(updated);
+    return { success: true, data: cloneSaveData(updated) };
+  }
+
+  public refineWeapon(weaponId: WeaponId): { success: boolean; data: SaveData } {
+    if (!isValidWeaponId(weaponId)) {
+      return { success: false, data: this.load() };
+    }
+    const current = this.load();
+    if (!current.unlockedWeapons.includes(weaponId)) {
+      return { success: false, data: cloneSaveData(current) };
+    }
+    const tier = current.weaponRefinements[weaponId] || 0;
+    if (
+      tier >= WEAPON_REFINEMENT_MAX_TIER ||
+      !canAffordWeaponRefinement(tier, current.huntingMaterials)
+    ) {
+      return { success: false, data: cloneSaveData(current) };
+    }
+
+    const nextMats = { ...current.huntingMaterials };
+    nextMats.obsidian_broken_horn = Math.max(
+      0,
+      nextMats.obsidian_broken_horn - WEAPON_REFINEMENT_COST_PER_TIER.obsidian_broken_horn
+    );
+    nextMats.shattered_crystal_core = Math.max(
+      0,
+      nextMats.shattered_crystal_core - WEAPON_REFINEMENT_COST_PER_TIER.shattered_crystal_core
+    );
+
+    const updated: SaveData = {
+      ...current,
+      huntingMaterials: nextMats,
+      weaponRefinements: {
+        ...current.weaponRefinements,
+        [weaponId]: tier + 1,
+      },
+    };
+    this.persist(updated);
+    return { success: true, data: cloneSaveData(updated) };
+  }
+
+  public setResonanceLock(lockState: ResonanceLockState): { success: boolean; data: SaveData } {
+    const current = this.load();
+    const validSetId = lockState.setId && isValidThemeSetId(lockState.setId) ? lockState.setId : null;
+    const updated: SaveData = {
+      ...current,
+      resonanceLock: {
+        enabled: Boolean(lockState.enabled && validSetId),
+        setId: validSetId,
       },
     };
     this.persist(updated);

@@ -23,6 +23,10 @@ import {
 import { createPlayerEffects, type BeamZoneHandle } from './playerEffects';
 import { soundManager } from './sound';
 import { createSpiritCompanions } from './spirits';
+import {
+  createNeutralResonanceBonuses,
+  type FashionResonanceBonuses,
+} from '../systems/fashionResonance';
 
 export type { CloakId, EquippedCosmetics, SkinId, WeaponType, WeaponId };
 
@@ -78,6 +82,8 @@ export interface SwordHitbox {
   isUltFinale?: boolean;
   /** 是否為月光共鳴波動（可用於點亮浮空遺蹟共鳴水晶塔） */
   isResonanceWave?: boolean;
+  /** 【深淵・幽冥死神】4 件套對失衡／暈眩／背刺敵人的額外增傷倍率 */
+  staggerOrBackstabMult?: number;
   /** 命中敵人或 Boss 時觸發的回調（用於單體飛行道具消耗或吸血回復） */
   onHit?: (hitX: number, hitZ: number) => void;
   /** 額外整合的飛行道具與範圍特效判定框（供單一 getSwordHitbox 呼叫者同步取得） */
@@ -136,6 +142,18 @@ export interface PlayerController {
   setSpiritLoadout: (cosmeticId: SpiritCosmeticId, skillId: SpiritSkillId) => void;
   /** 查詢當前武器已覺醒詞條彙整數值（供主迴圈計算擊殺／命中無雙回能） */
   getWeaponAwakeningBonuses: () => Readonly<Required<WeaponAwakeningEffect>>;
+  /** 套用風格共鳴套裝增益與武器熔煉光效等階 */
+  setFashionResonance: (bonuses: FashionResonanceBonuses, weaponRefinementTier?: number) => void;
+  /** 取得當前啟用中的風格共鳴量化數值 */
+  getFashionResonance: () => Readonly<FashionResonanceBonuses>;
+  /** 查詢星穹天翼 4 件套自動星輝護盾是否就緒 */
+  getStarShieldActive: () => boolean;
+  /** 查詢緋紅鬼武龍骨 4 件套大招後月牙劍氣強化剩餘時間（秒） */
+  getPostUltWaveRemaining: () => number;
+  /** 若剛觸發賽博月兔 4 件套第 4 段連鎖閃電，消耗並回傳本次閃電傷害 */
+  consumeChainLightningTrigger: () => { damage: number } | null;
+  /** 渲染連鎖閃電 3D 電弧特效（零分配複用物件池） */
+  spawnChainLightning: (points: readonly THREE.Vector3[], colorHex?: number) => void;
   /** 查詢當前啟用星靈輔助技能的量化參數（碎片磁吸半徑／晶石倍率等） */
   getSpiritSkillParams: () => Readonly<SpiritSkillParams>;
   /** 受到傷害並觸發無敵保護與擊退 */
@@ -410,6 +428,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     slamRing,
     slamRingMat,
     setWeaponVisual,
+    setWeaponRefinementTier,
     applySkin,
     applyCloak,
     applyCustomCosmetics,
@@ -627,6 +646,16 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     skinId: 'moonlight_knight' as SkinId,
     cloakId: 'moonlight_short_cape' as CloakId,
     customCosmetics: { ...DEFAULT_EQUIPPED_COSMETICS } as EquippedCosmetics,
+
+    // 四大風格共鳴套裝與武器熔煉進階加成狀態
+    fashionBonuses: createNeutralResonanceBonuses() as FashionResonanceBonuses,
+    weaponRefinementTier: 0,
+    postUltBladeWaveTimer: 0,
+    postUltWaveFired: false,
+    starShieldActive: false,
+    starShieldCooldown: 0,
+    normalAttackChainCounter: 0,
+    pendingChainLightningTrigger: false,
 
     // 最新移動方向（供連段鎖向、閃避與後空翻使用）
     lastInputX: 0,
@@ -846,7 +875,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     critMult: number
   ): { damage: number; isCrit: boolean } {
     const bonusChance =
-      (state.skyBuffTimer > 0 ? 0.25 : 0) + state.awakeningBonuses.critChanceBonus;
+      (state.skyBuffTimer > 0 ? 0.25 : 0) +
+      state.awakeningBonuses.critChanceBonus +
+      state.fashionBonuses.critChanceBonus;
     const guaranteed = state.perfectDodgeCritCharges > 0;
     const isCrit = guaranteed || Math.random() < Math.min(0.98, critChance + bonusChance);
     const effectiveCritMult = critMult + state.awakeningBonuses.critDamageBonus;
@@ -861,7 +892,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       return { isCrit: true, damageMult: 1.0 };
     }
     const totalChance =
-      (state.skyBuffTimer > 0 ? 0.28 : 0) + state.awakeningBonuses.critChanceBonus;
+      (state.skyBuffTimer > 0 ? 0.28 : 0) +
+      state.awakeningBonuses.critChanceBonus +
+      state.fashionBonuses.critChanceBonus;
     if (totalChance > 0 && Math.random() < Math.min(0.95, totalChance)) {
       return { isCrit: true, damageMult: 1.5 + state.awakeningBonuses.critDamageBonus };
     }
@@ -964,11 +997,13 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   ): void {
     const attackId = allocAttackId();
     const pulseCrit = damage > 0 ? rollExtraHitCrit(isCrit) : { isCrit: false, damageMult: 1.0 };
-    const effectiveDamage = Math.round(damage * pulseCrit.damageMult);
+    const ultFinaleScale = isUltFinale ? state.fashionBonuses.ultFinaleDamageMult : 1;
+    const effectiveDamage = Math.round(damage * pulseCrit.damageMult * ultFinaleScale);
     const poiseBonusMult = 1 + state.awakeningBonuses.poiseBreakMultBonus;
     const basePoise = poiseOverride ?? (comboStep >= 3 ? 52 : 24);
     const mergedShieldBreak =
       (shieldBreakMult ?? 1.0) + state.awakeningBonuses.poiseBreakMultBonus;
+    const backstabMult = state.fashionBonuses.staggerOrBackstabDamageMult;
     frameAoEPulses.push({
       active: true,
       comboStep,
@@ -991,6 +1026,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       isCrit: pulseCrit.isCrit,
       isUlt,
       isUltFinale,
+      staggerOrBackstabMult: backstabMult > 1 ? backstabMult : undefined,
       onHit,
     });
   }
@@ -1014,9 +1050,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   ): void {
     const attackId = allocAttackId();
     const pulseCrit = damage > 0 ? rollExtraHitCrit(isCrit) : { isCrit: false, damageMult: 1.0 };
-    const effectiveDamage = Math.round(damage * pulseCrit.damageMult);
+    const ultFinaleScale = isUltFinale ? state.fashionBonuses.ultFinaleDamageMult : 1;
+    const effectiveDamage = Math.round(damage * pulseCrit.damageMult * ultFinaleScale);
     const poiseBonusMult = 1 + state.awakeningBonuses.poiseBreakMultBonus;
     const mergedShieldBreak = shieldBreakMult + state.awakeningBonuses.poiseBreakMultBonus;
+    const backstabMult = state.fashionBonuses.staggerOrBackstabDamageMult;
     frameAoEPulses.push({
       active: true,
       comboStep: 3,
@@ -1036,6 +1074,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       isCrit: pulseCrit.isCrit,
       isUlt,
       isUltFinale,
+      staggerOrBackstabMult: backstabMult > 1 ? backstabMult : undefined,
       onHit,
     });
   }
@@ -1420,6 +1459,14 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     state.slamImpactDone = false;
     state.crimsonHealNotified = false;
     state.resonanceWaveFired = false;
+    state.postUltWaveFired = false;
+    state.normalAttackChainCounter += 1;
+    if (
+      state.fashionBonuses.chainLightningEvery4th &&
+      state.normalAttackChainCounter % 4 === 0
+    ) {
+      state.pendingChainLightningTrigger = true;
+    }
     state.bodyBackflipAngle = 0;
     state.currentIsCrit = false;
     state.currentPoiseDamage = step === 4 ? 28 : 20;
@@ -2621,7 +2668,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     state.gliding = false;
     state.dodgeTimer = 0;
     state.dodgeCooldown = state.dodgeMaxCooldown;
-    state.invulnTimer = Math.max(state.invulnTimer, 0.34);
+    state.invulnTimer = Math.max(state.invulnTimer, 0.34 + state.fashionBonuses.dodgeInvulnBonus);
     state.lungeVx = 0;
     state.lungeVz = 0;
     state.comboLabelTimer = 0;
@@ -2647,7 +2694,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   function triggerPerfectDodge(threatPos?: THREE.Vector3 | null): boolean {
     if (!triggerDodge(true)) return false;
 
-    state.invulnTimer = Math.max(state.invulnTimer, 0.65);
+    state.invulnTimer = Math.max(state.invulnTimer, 0.65 + state.fashionBonuses.dodgeInvulnBonus);
     soundManager.playPerfectDodge();
     if (state.awakeningBonuses.perfectDodgeGuaranteedCritCharges > 0) {
       state.perfectDodgeCritCharges = state.awakeningBonuses.perfectDodgeGuaranteedCritCharges;
@@ -2785,8 +2832,26 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       return false;
     }
 
-    const dmg = Math.max(0, amount);
+    let dmg = Math.max(0, amount);
     if (dmg <= 0) return false;
+
+    if (state.starShieldActive) {
+      state.starShieldActive = false;
+      state.starShieldCooldown = Math.max(0.5, state.fashionBonuses.starShieldIntervalSec);
+      playerEffects.setStarShieldVisual(false);
+      dmg = Math.max(1, Math.round(dmg * 0.45));
+      spawnSkillBurst(state.x, state.y + 0.95, state.z, 0xfde047, 14, 5.8, 0.34);
+      playerEffects.spawnWeaponSlash({
+        kind: 'impact_ring',
+        x: state.x,
+        z: state.z,
+        colorHex: 0xfde047,
+        startScale: 0.45,
+        endScale: 3.1,
+        life: 0.3,
+        y: state.currentGroundY + 0.1,
+      });
+    }
 
     state.hp = Math.max(0, state.hp - dmg);
     state.hurtInvulnTimer = 1.1;
@@ -2884,6 +2949,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     state.ultEclipseDuration = totalDur;
     state.ultEclipseTimer = totalDur;
     state.ultBeatShake = 0.44;
+    if (state.fashionBonuses.postUltBladeWaveDuration > 0) {
+      state.postUltBladeWaveTimer = state.fashionBonuses.postUltBladeWaveDuration;
+    }
     grantSuperArmor(totalDur + 0.3);
 
     // 月蝕降臨共用起手震盪波（+0.06 與 +0.088 錯開地面防閃爍）
@@ -3255,6 +3323,17 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
     if (state.skyBuffTimer > 0) {
       state.skyBuffTimer = Math.max(0, state.skyBuffTimer - dt);
+    }
+    if (state.postUltBladeWaveTimer > 0) {
+      state.postUltBladeWaveTimer = Math.max(0, state.postUltBladeWaveTimer - dt);
+    }
+    if (state.fashionBonuses.starShieldIntervalSec > 0 && !state.starShieldActive && state.hp > 0) {
+      state.starShieldCooldown = Math.max(0, state.starShieldCooldown - dt);
+      if (state.starShieldCooldown <= 0) {
+        state.starShieldActive = true;
+        playerEffects.setStarShieldVisual(true);
+        spawnSkillBurst(state.x, state.y + 0.9, state.z, 0xfde047, 10, 4.2, 0.28);
+      }
     }
     if (state.perfectDodgeCritTimer > 0) {
       state.perfectDodgeCritTimer = Math.max(0, state.perfectDodgeCritTimer - dt);
@@ -3981,7 +4060,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       speedRatio = 0.6;
     } else if (input.lenSq > 0.001) {
       const baseSpeed =
-        currentWeapon === 'twinblades' ? 6.1 * 1.15 : currentWeapon === 'katana' ? 6.1 * 1.1 : 6.1;
+        (currentWeapon === 'twinblades' ? 6.1 * 1.15 : currentWeapon === 'katana' ? 6.1 * 1.1 : 6.1) *
+        state.fashionBonuses.moveSpeedMult;
       let moveSpeed = baseSpeed;
       if (state.gliding && !state.grounded && state.actionMode === 'idle') {
         moveSpeed = 7.6;
@@ -4252,7 +4332,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.snapFreezeTimer = Math.max(0, state.snapFreezeTimer - dt);
         actionDt = dt * 0.14;
       }
-      state.attackTimer += actionDt * (1 + state.awakeningBonuses.attackSpeedBonus);
+      state.attackTimer +=
+        actionDt *
+        (1 + state.awakeningBonuses.attackSpeedBonus + state.fashionBonuses.attackSpeedBonus);
       const t = Math.min(1, state.attackTimer / state.attackDuration);
       const step = state.lightComboStep;
       const curve = evalSlashCurve(t);
@@ -5055,6 +5137,26 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         spirits.onResonancePulse(_vec3A, targets, state.hasLockedTarget ? state.lockedTarget : null);
       }
 
+      // 【緋紅・鬼武龍骨】4 件套：奧義施放後 6 秒內，普攻連段同步擊出緋紅月牙劍氣波
+      if (state.postUltBladeWaveTimer > 0 && state.inHitWindow && !state.postUltWaveFired) {
+        state.postUltWaveFired = true;
+        _vec3A.set(state.x + fwdX * 0.95, state.y + 0.92, state.z + fwdZ * 0.95);
+        const aimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
+        playerEffects.spawnProjectile({
+          kind: 'crescent_wave',
+          startPos: _vec3A,
+          dirX: Math.sin(aimYaw),
+          dirZ: Math.cos(aimYaw),
+          damage: 28,
+          speed: 24,
+          life: 0.48,
+          scale: 0.78,
+          colorHex: 0xf43f5e,
+          poiseDamage: 24,
+          isHeavyOrUlt: false,
+        });
+      }
+
       // 輸入預讀緩衝可取消點：判定窗口結束（約進度 72%~75%）無縫銜接下一段連招
       const cancelPoint = isBow || isTwin || isKatana ? 0.72 : 0.75;
       if (state.queuedAction && t >= cancelPoint) {
@@ -5082,7 +5184,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.snapFreezeTimer = Math.max(0, state.snapFreezeTimer - dt);
         actionDt = dt * 0.14;
       }
-      state.attackTimer += actionDt * (1 + state.awakeningBonuses.attackSpeedBonus);
+      state.attackTimer +=
+        actionDt *
+        (1 + state.awakeningBonuses.attackSpeedBonus + state.fashionBonuses.attackSpeedBonus);
       const t = Math.min(1, state.attackTimer / state.attackDuration);
       const hk = state.heavyKind;
       const curve = evalSlashCurve(t);
@@ -7068,6 +7172,10 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     hitboxCache.isCrit = state.currentIsCrit;
     hitboxCache.isUlt = false;
     hitboxCache.isUltFinale = false;
+    hitboxCache.staggerOrBackstabMult =
+      state.fashionBonuses.staggerOrBackstabDamageMult > 1
+        ? state.fashionBonuses.staggerOrBackstabDamageMult
+        : undefined;
     hitboxCache.onHit = onHit;
     hitboxCache.origin.set(state.x, state.y, state.z);
     hitboxCache.forward.set(forwardX, 0, forwardZ);
@@ -7170,6 +7278,36 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       spirits.setLoadout(cosmeticId, skillId);
     },
     getWeaponAwakeningBonuses: () => state.awakeningBonuses,
+    setFashionResonance: (bonuses: FashionResonanceBonuses, weaponRefinementTier?: number) => {
+      state.fashionBonuses = bonuses;
+      if (weaponRefinementTier !== undefined && Number.isFinite(weaponRefinementTier)) {
+        state.weaponRefinementTier = Math.max(0, Math.floor(weaponRefinementTier));
+        setWeaponRefinementTier(state.weaponRefinementTier);
+      }
+      if (bonuses.starShieldIntervalSec > 0) {
+        if (!state.starShieldActive && state.starShieldCooldown <= 0) {
+          state.starShieldActive = true;
+          playerEffects.setStarShieldVisual(true);
+        }
+      } else {
+        state.starShieldActive = false;
+        state.starShieldCooldown = 0;
+        playerEffects.setStarShieldVisual(false);
+      }
+    },
+    getFashionResonance: () => state.fashionBonuses,
+    getStarShieldActive: () => state.starShieldActive,
+    getPostUltWaveRemaining: () => state.postUltBladeWaveTimer,
+    consumeChainLightningTrigger: () => {
+      if (!state.pendingChainLightningTrigger || state.actionMode !== 'light' || !state.inHitWindow) {
+        return null;
+      }
+      state.pendingChainLightningTrigger = false;
+      return { damage: scaleDamage(46) };
+    },
+    spawnChainLightning: (points: readonly THREE.Vector3[], colorHex = 0x22d3ee) => {
+      playerEffects.spawnChainLightning(points, colorHex);
+    },
     getSpiritSkillParams: () => state.spiritSkillParams,
     takeDamage,
     usePotion,
@@ -7230,9 +7368,21 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.dodging = false;
       state.hasSoftLockTarget = false;
       state.facingYaw = facingYaw;
+      state.postUltBladeWaveTimer = 0;
+      state.postUltWaveFired = false;
+      state.normalAttackChainCounter = 0;
+      state.pendingChainLightningTrigger = false;
       root.position.set(x, y, z);
       root.rotation.y = facingYaw;
       playerEffects.clear();
+      if (state.fashionBonuses.starShieldIntervalSec > 0) {
+        state.starShieldActive = true;
+        state.starShieldCooldown = 0;
+        playerEffects.setStarShieldVisual(true);
+      } else {
+        state.starShieldActive = false;
+        state.starShieldCooldown = 0;
+      }
     },
     notifyCombatHit: (targetPos?: THREE.Vector3 | null) => {
       spirits.notifyAttackHit(targetPos);

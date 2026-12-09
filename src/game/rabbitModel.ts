@@ -1207,6 +1207,7 @@ export interface RabbitModelRefs {
   getCurrentCloak: () => CloakId;
   applyCustomCosmetics: (loadout: EquippedCosmetics) => void;
   getCustomCosmetics: () => EquippedCosmetics;
+  setWeaponRefinementTier: (tier: number) => void;
   updateVisuals: (elapsed: number) => void;
   dispose: () => void;
 }
@@ -4671,6 +4672,14 @@ export function buildRabbitModel(
       darkGoldMat.color.setHex(furOverride.trimColor);
       astralBlueArmorMat.color.setHex(furOverride.armorColor);
       astralGoldMat.color.setHex(furOverride.trimColor);
+      if (furOverride.cloakColor !== undefined) {
+        cloakVelvetMat.color.setHex(furOverride.cloakColor);
+        cloakVelvetMat.sheenColor.setHex(furOverride.sheenColor);
+        hunterCrimsonMat.color.setHex(furOverride.cloakColor);
+        hunterCrimsonMat.sheenColor.setHex(furOverride.sheenColor);
+        mikoVermilionMat.color.setHex(furOverride.cloakColor);
+        mikoVermilionMat.sheenColor.setHex(furOverride.sheenColor);
+      }
       blushMat.color.setHex(furOverride.blushColor);
       noseMat.color.setHex(furOverride.noseColor);
     }
@@ -4717,6 +4726,14 @@ export function buildRabbitModel(
 
   function applyCloak(cloakId: CloakId): void {
     applySkin(currentSkin, cloakId);
+  }
+
+  let weaponRefinementTier = 0;
+
+  function setWeaponRefinementTier(tier: number): void {
+    weaponRefinementTier = Number.isFinite(tier) ? Math.max(0, Math.min(3, Math.floor(tier))) : 0;
+    heroLight.intensity = 2.4 + weaponRefinementTier * 0.45;
+    heroLight.distance = 10.5 + weaponRefinementTier * 1.2;
   }
 
   function applyCustomCosmetics(loadout: EquippedCosmetics): void {
@@ -4799,6 +4816,7 @@ export function buildRabbitModel(
     getCurrentCloak: () => currentCloak,
     applyCustomCosmetics,
     getCustomCosmetics: () => ({ ...currentCosmetics }),
+    setWeaponRefinementTier,
     updateVisuals,
     dispose,
   };

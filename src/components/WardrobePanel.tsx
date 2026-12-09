@@ -24,28 +24,20 @@ import {
   type CosmeticCategory,
 } from '../game/cosmeticCatalog';
 
-export type WardrobeTab =
-  | 'all'
-  | 'skins'
-  | 'cloaks'
-  | 'weapons'
-  | CosmeticCategory;
+import type { ResonanceLockState } from '../systems/fashionResonance';
+import { ResonancePanelCard } from './ResonancePanelCard';
+
+export type WardrobeTab = 'all' | 'skins' | 'cloaks' | 'weapons' | CosmeticCategory;
 
 export interface WardrobePanelProps {
-  /** 本地存檔資料（碎片數、已解鎖造型與披風、目前穿戴項目） */
   saveData: SaveData;
-  /** 關閉衣櫃返回篝火主選單 */
   onClose: () => void;
-  /** 點擊解鎖或穿戴指定造型 */
   onUnlockOrEquipSkin: (skinId: SkinId) => void;
-  /** 點擊解鎖或裝備指定短版肩披風 */
   onUnlockOrEquipCloak?: (cloakId: CloakId) => void;
-  /** 點擊解鎖或裝備指定武器 */
   onUnlockOrEquipWeapon: (weaponId: WeaponId) => void;
-  /** 點擊解鎖或穿戴豪華版多部位外觀（頭飾 / 背飾 / 毛色 / 刀光） */
   onUnlockOrEquipCosmetic?: (cosmeticId: AnyCosmeticId) => void;
-  /** 卸下指定部位的自訂外觀（恢復造型／武器預設） */
   onUnequipCosmetic?: (category: CosmeticCategory) => void;
+  onSetResonanceLock?: (lockState: ResonanceLockState) => void;
 }
 
 function toHexColor(colorNum: number): string {
@@ -54,6 +46,10 @@ function toHexColor(colorNum: number): string {
 
 const THEME_SET_FILTERS = [
   '全部',
+  '鬼武龍骨',
+  '聖輝天翼',
+  '幽冥死神',
+  '賽博月兔',
   '羽翼光翼',
   '血月神官',
   '星界機甲',
@@ -81,6 +77,7 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
   onUnlockOrEquipWeapon,
   onUnlockOrEquipCosmetic,
   onUnequipCosmetic,
+  onSetResonanceLock,
 }) => {
   const [wardrobeTab, setWardrobeTab] = React.useState<WardrobeTab>('headgear');
   const [themeFilter, setThemeFilter] = React.useState<(typeof THEME_SET_FILTERS)[number]>('全部');
@@ -161,8 +158,8 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
         </div>
       </div>
 
-      {/* 中間獨立垂直捲動內容區 */}
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-2.5 sm:p-3 flex flex-col gap-3">
+        <ResonancePanelCard saveData={saveData} onSetResonanceLock={onSetResonanceLock} />
         {(wardrobeTab === 'all' ||
           wardrobeTab === 'headgear' ||
           wardrobeTab === 'back' ||
@@ -795,5 +792,4 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
     </aside>
   );
 };
-
 export default WardrobePanel;

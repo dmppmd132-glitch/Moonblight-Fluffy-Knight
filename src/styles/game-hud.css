@@ -573,6 +573,78 @@ body.phase-combat.mode-boss-rush #boss-hud {
   background: #94a3b8;
 }
 
+.boss-break-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.boss-break-chip {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.boss-break-lbl {
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.boss-break-chip.sever .boss-break-lbl {
+  color: #fda4af;
+}
+
+.boss-break-chip.shatter .boss-break-lbl {
+  color: #7dd3fc;
+}
+
+.boss-break-track {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(6, 9, 16, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  overflow: hidden;
+  display: block;
+}
+
+.boss-break-fill {
+  display: block;
+  width: 0%;
+  height: 100%;
+  transition: width 0.1s ease-out;
+}
+
+.boss-break-fill.sever {
+  background: linear-gradient(90deg, #e11d48, #fb7185);
+}
+
+.boss-break-fill.shatter {
+  background: linear-gradient(90deg, #0284c7, #38bdf8);
+}
+
+.boss-vuln-badge {
+  display: none;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(127, 29, 29, 0.72);
+  border: 1px solid rgba(251, 146, 60, 0.75);
+  color: #fed7aa;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.boss-vuln-badge.active {
+  display: inline-flex;
+}
+
 /* Non-Blocking Translucent Stage / Boss Toast */
 #boss-alert-banner {
   position: fixed;
@@ -1282,6 +1354,18 @@ body.phase-combat.mode-boss-rush #boss-alert-banner {
   background: rgba(159, 18, 57, 0.5);
   border: 1px solid rgba(251, 113, 133, 0.62);
   color: #ffe4e6;
+}
+
+.hud-buff-chip.star-shield {
+  background: rgba(113, 63, 18, 0.62);
+  border: 1px solid rgba(253, 224, 71, 0.72);
+  color: #fef08a;
+}
+
+.hud-buff-chip.fashion-resonance {
+  background: rgba(49, 46, 129, 0.58);
+  border: 1px solid rgba(196, 181, 253, 0.58);
+  color: #ede9fe;
 }
 
 #musou-combo-badge {

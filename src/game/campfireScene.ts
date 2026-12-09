@@ -40,6 +40,8 @@ export interface CampfireSceneController {
   setCustomCosmetics: (loadout: EquippedCosmetics) => void;
   /** 即時切換展示武器（動態切換圓木旁斜插的發光武器） */
   setWeapon: (weapon: WeaponType) => void;
+  /** 套用月蝕熔煉等階（0~3），強化展示騎士武器的靈光強度 */
+  setWeaponRefinementTier: (tier: number) => void;
   /** 衣櫃預覽 360 度水平旋轉（依拖曳增量調整角度並施加慣性速度） */
   rotateWardrobePreview: (deltaYaw: number, impulseVel?: number) => void;
   /** 衣櫃預覽一鍵轉向背面／正面（180° 平滑翻轉） */
@@ -2490,6 +2492,10 @@ export function createCampfireScene(
     syncLeaningWeapon(weapon);
   }
 
+  function setWeaponRefinementTier(tier: number): void {
+    rabbit.setWeaponRefinementTier(tier);
+  }
+
   function resize(nextAspect: number): void {
     if (!Number.isFinite(nextAspect) || nextAspect <= 0) return;
     camera.aspect = nextAspect;
@@ -2822,6 +2828,7 @@ export function createCampfireScene(
     setCloak,
     setCustomCosmetics,
     setWeapon,
+    setWeaponRefinementTier,
     rotateWardrobePreview,
     flipWardrobePreview,
     resetWardrobePreview,

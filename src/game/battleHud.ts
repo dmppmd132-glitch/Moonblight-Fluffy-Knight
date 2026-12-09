@@ -33,6 +33,9 @@ export interface BossHudState {
   maxPoise: number;
   staggered: boolean;
   shielded: boolean;
+  severRatio?: number;
+  shatterRatio?: number;
+  shatterVulnerable?: boolean;
 }
 
 export interface StageStatusHudState {
@@ -57,6 +60,8 @@ export interface StatusBarsHudState {
   isInvulnerable: boolean;
   inMoonlightResonance: boolean;
   hasSkyBuff: boolean;
+  hasStarShield?: boolean;
+  resonanceBadgeText?: string;
   comboLabel: string;
   heavyHintTag?: string;
   heavyHintPrimed?: boolean;
@@ -185,12 +190,17 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
   const bossHudName = document.getElementById('boss-hud-name') as HTMLElement;
   const bossHpFill = document.getElementById('boss-hp-fill') as HTMLElement;
   const bossPoiseFill = document.getElementById('boss-poise-fill') as HTMLElement;
+  const bossSeverFill = document.getElementById('boss-sever-fill') as HTMLElement | null;
+  const bossShatterFill = document.getElementById('boss-shatter-fill') as HTMLElement | null;
+  const bossVulnBadge = document.getElementById('boss-vuln-badge') as HTMLElement | null;
   const bossHpText = document.getElementById('boss-hud-hp-text') as HTMLElement;
   const bossAlertBanner = document.getElementById('boss-alert-banner') as HTMLElement;
   const musouComboBadge = document.getElementById('musou-combo-badge') as HTMLElement;
   const comboHudEl = document.getElementById('combo-counter-hud') as HTMLElement;
   const comboNumEl = document.getElementById('combo-num') as HTMLElement;
   const comboRankEl = document.getElementById('combo-rank') as HTMLElement;
+  const buffStarShieldEl = document.getElementById('buff-star-shield') as HTMLElement | null;
+  const buffFashionResonanceEl = document.getElementById('buff-fashion-resonance') as HTMLElement | null;
   const buffResonanceEl = document.getElementById('buff-resonance') as HTMLElement;
   const buffSkyResonanceEl = document.getElementById('buff-sky-resonance') as HTMLElement;
   const buffArmorEl = document.getElementById('buff-armor') as HTMLElement;
@@ -243,6 +253,8 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
   let lastInvulnUi = false;
   let lastResonanceUi = false;
   let lastSkyBuffUi = false;
+  let lastStarShieldUi = false;
+  let lastFashionResText = '';
   let lastBulletTimeUi = false;
   let lastEclipseUi = false;
   let lastDodgeScaleStr = '';
@@ -274,6 +286,9 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
   let lastBossShielded = false;
   let lastBossPoisePctStr = '';
   let lastBossStaggered = false;
+  let lastBossSeverPctStr = '';
+  let lastBossShatterPctStr = '';
+  let lastBossVuln = false;
 
   let lastComboVisible = false;
   let lastComboCount = -1;
@@ -706,6 +721,24 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
       lastBossStaggered = state.staggered;
       bossPoiseFill.classList.toggle('broken', state.staggered);
     }
+
+    const severPctStr = `${Math.max(0, Math.min(100, (state.severRatio ?? 0) * 100)).toFixed(1)}%`;
+    if (bossSeverFill && severPctStr !== lastBossSeverPctStr) {
+      lastBossSeverPctStr = severPctStr;
+      bossSeverFill.style.width = severPctStr;
+    }
+
+    const shatterPctStr = `${Math.max(0, Math.min(100, (state.shatterRatio ?? 0) * 100)).toFixed(1)}%`;
+    if (bossShatterFill && shatterPctStr !== lastBossShatterPctStr) {
+      lastBossShatterPctStr = shatterPctStr;
+      bossShatterFill.style.width = shatterPctStr;
+    }
+
+    const vuln = Boolean(state.shatterVulnerable);
+    if (bossVulnBadge && vuln !== lastBossVuln) {
+      lastBossVuln = vuln;
+      bossVulnBadge.classList.toggle('active', vuln);
+    }
   }
 
   function syncUltimate(cooldownTimer: number, maxCooldown: number, isUltActive = false): void {
@@ -775,6 +808,19 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
     if (state.hasSkyBuff !== lastSkyBuffUi) {
       lastSkyBuffUi = state.hasSkyBuff;
       buffSkyResonanceEl.classList.toggle('active', state.hasSkyBuff);
+    }
+
+    const starShield = Boolean(state.hasStarShield);
+    if (buffStarShieldEl && starShield !== lastStarShieldUi) {
+      lastStarShieldUi = starShield;
+      buffStarShieldEl.classList.toggle('active', starShield);
+    }
+
+    const resText = state.resonanceBadgeText ?? '';
+    if (buffFashionResonanceEl && resText !== lastFashionResText) {
+      lastFashionResText = resText;
+      buffFashionResonanceEl.textContent = resText;
+      buffFashionResonanceEl.classList.toggle('active', resText.length > 0);
     }
 
     const dodgeScale = Math.max(0, Math.min(1, state.dodgeCooldownRatio)).toFixed(3);
@@ -977,6 +1023,11 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
     lastInvulnUi = false;
     lastResonanceUi = false;
     lastSkyBuffUi = false;
+    lastStarShieldUi = false;
+    lastFashionResText = '';
+    lastBossSeverPctStr = '';
+    lastBossShatterPctStr = '';
+    lastBossVuln = false;
     lastDodgeScaleStr = '0.000';
     lastPotionScaleStr = '0.000';
     lastPotionCooling = false;
@@ -988,6 +1039,12 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
 
     playerStaminaFill.style.width = '100%';
     playerStaminaFill.classList.remove('invuln');
+    buffStarShieldEl?.classList.remove('active');
+    buffFashionResonanceEl?.classList.remove('active');
+    if (buffFashionResonanceEl) buffFashionResonanceEl.textContent = '';
+    bossVulnBadge?.classList.remove('active');
+    if (bossSeverFill) bossSeverFill.style.width = '0%';
+    if (bossShatterFill) bossShatterFill.style.width = '0%';
     buffResonanceEl.classList.remove('active');
     buffSkyResonanceEl.classList.remove('active');
     buffArmorEl.classList.remove('active');
@@ -1028,12 +1085,17 @@ export function createBattleHud(initialMapId: MapId = 'moonlight_ruins'): Battle
     }
     musouComboBadge.classList.remove('visible');
     musouComboBadge.textContent = '';
+    buffStarShieldEl?.classList.remove('active');
+    buffFashionResonanceEl?.classList.remove('active');
+    if (buffFashionResonanceEl) buffFashionResonanceEl.textContent = '';
     buffResonanceEl.classList.remove('active');
     buffSkyResonanceEl.classList.remove('active');
     buffArmorEl.classList.remove('active');
     buffComboBonusEl.classList.remove('active');
     lastResonanceUi = false;
     lastSkyBuffUi = false;
+    lastStarShieldUi = false;
+    lastFashionResText = '';
     lastInvulnUi = false;
 
     setBulletTimeActive(false);

@@ -26,6 +26,7 @@ import type { WeaponType } from '../game/rabbitModel';
 import type { CloakId, SkinId } from '../game/skinConfigs';
 import { soundManager } from '../game/sound';
 import type { WeaponId } from '../game/weapons';
+import type { ResonanceLockState } from '../systems/fashionResonance';
 import { ForgePanel } from './ForgePanel';
 import { WardrobePanel } from './WardrobePanel';
 
@@ -64,6 +65,12 @@ export interface CampfireMenuProps {
   onUpgradeMaxHp?: () => void;
   /** 點擊強化指定武器鍛造等級 */
   onUpgradeWeapon?: (weaponId: WeaponId) => void;
+  /** 使用巨獸素材鑄造主題傳說外觀 */
+  onCraftCosmeticWithMaterials?: (cosmeticId: AnyCosmeticId) => void;
+  /** 使用巨獸素材執行武器月蝕熔煉 */
+  onRefineWeapon?: (weaponId: WeaponId) => void;
+  /** 切換自由幻化鎖定共鳴套裝狀態 */
+  onSetResonanceLock?: (lockState: ResonanceLockState) => void;
   /** 點擊解鎖或切換隨行星靈外觀頭飾／光暈 */
   onUnlockOrEquipSpiritCosmetic?: (cosmeticId: SpiritCosmeticId) => void;
   /** 點擊切換隨行星靈輔助技能（二選一） */
@@ -98,6 +105,9 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
   onUnlockMap,
   onUpgradeMaxHp,
   onUpgradeWeapon,
+  onCraftCosmeticWithMaterials,
+  onRefineWeapon,
+  onSetResonanceLock,
   onUnlockOrEquipSpiritCosmetic,
   onEquipSpiritSkill,
   onFlipWardrobePreview,
@@ -258,6 +268,7 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
           onUnlockOrEquipWeapon={onUnlockOrEquipWeapon}
           onUnlockOrEquipCosmetic={onUnlockOrEquipCosmetic}
           onUnequipCosmetic={onUnequipCosmetic}
+          onSetResonanceLock={onSetResonanceLock}
         />
       )}
 
@@ -268,6 +279,8 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
           onClose={() => onChangeMode('menu')}
           onUpgradeMaxHp={onUpgradeMaxHp}
           onUpgradeWeapon={onUpgradeWeapon}
+          onCraftCosmeticWithMaterials={onCraftCosmeticWithMaterials}
+          onRefineWeapon={onRefineWeapon}
           onUnlockOrEquipSpiritCosmetic={onUnlockOrEquipSpiritCosmetic}
           onEquipSpiritSkill={onEquipSpiritSkill}
         />
