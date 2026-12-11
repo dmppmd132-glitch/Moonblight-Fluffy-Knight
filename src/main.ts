@@ -71,6 +71,19 @@ import {
   resolveActiveResonance,
   type ResonanceLockState,
 } from './systems/fashionResonance';
+import {
+  createEclipseFamiliar,
+  type EclipseFamiliarController,
+  type EclipseFamiliarId,
+} from './systems/eclipseFamiliar';
+import type { BestiaryEncounterInput } from './systems/huntingBestiary';
+import { resolveTemperedStageStats } from './systems/temperedBloodmoon';
+import {
+  applyRendererQualitySettings,
+  getGraphicsQualityPreset,
+  resolveStageAtmosphereTuning,
+  resolveTargetPixelRatio,
+} from './systems/visualAtmosphere';
 import './index.css';
 import './pwa';
 
@@ -144,11 +157,6 @@ const isSoftwareGl = (() => {
   return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
 })();
 
-function getTargetPixelRatio(): number {
-  if (isSoftwareGl) return 1;
-  return Math.min(window.devicePixelRatio || 1, 2);
-}
-
 const container = document.getElementById('game-container') as HTMLElement;
 const renderer = new THREE.WebGLRenderer({
   antialias: !isSoftwareGl,
@@ -157,8 +165,8 @@ const renderer = new THREE.WebGLRenderer({
 });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.08;
-renderer.setPixelRatio(getTargetPixelRatio());
+renderer.toneMappingExposure = 1.12;
+renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = !isSoftwareGl;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -290,6 +298,9 @@ interface CombatSession {
   enemyManager: EnemyManager | null;
   boss: BossController | null;
   prewarmedBoss: BossController | null;
+  activeBossType: BossType | null;
+  eclipseFamiliar: EclipseFamiliarController | null;
+  temperedActive: boolean;
   lockReticle: LockOnReticle;
   outpostGuards: Map<string, OutpostGuardState>;
   levelConfig: BattlefieldLevelConfig;
@@ -341,6 +352,7 @@ const envTexture = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture
 pmremGenerator.dispose();
 
 let saveData = saveManager.load();
+applyRendererQualitySettings(renderer, saveData.graphicsQuality, isSoftwareGl);
 let gamePhase: GamePhase = 'campfire';
 let menuMode: CampfireMenuMode = 'menu';
 let combatMode: 'stage' | 'boss_rush' = 'stage';
@@ -484,6 +496,7 @@ const combatState = {
   battleResult: 'playing' as BattleResult,
   hitstopTimer: 0,
   bulletTimeTimer: 0,
+  partBreakSlowTimer: 0,
   comboCount: 0,
   maxCombo: 0,
   comboTimer: 0,
@@ -492,6 +505,10 @@ const combatState = {
   newlyUnlockedCosmetics: [] as string[],
   sessionMaterials: createEmptyHuntingMaterials(),
   activeResonanceLabel: '',
+  temperedActive: false,
+  bestiaryEncounters: {} as Partial<
+    Record<BossType, { kills: number; tailSevers: number; armorShatters: number }>
+  >,
   bossHp: 0,
   bossMaxHp: 650,
   bossPoise: 210,
@@ -501,6 +518,7 @@ const combatState = {
   bossSeverRatio: 0,
   bossShatterRatio: 0,
   bossShatterVulnerable: false,
+  bossWeakPointActive: false,
   bossName: '',
   bossSpawned: false,
   bossVictoryDelayTimer: -1,
@@ -512,6 +530,36 @@ const combatState = {
   lockedTarget: null as LockedTargetRef | null,
 };
 
+function recordBestiaryEvent(
+  bossType: BossType | null,
+  field: 'kills' | 'tailSevers' | 'armorShatters'
+): void {
+  if (!bossType) return;
+  const existing = combatState.bestiaryEncounters[bossType] ?? {
+    kills: 0,
+    tailSevers: 0,
+    armorShatters: 0,
+  };
+  existing[field] += 1;
+  combatState.bestiaryEncounters[bossType] = existing;
+}
+
+function buildBestiaryEncounterList(): BestiaryEncounterInput[] {
+  const out: BestiaryEncounterInput[] = [];
+  for (const key of Object.keys(combatState.bestiaryEncounters) as BossType[]) {
+    const rec = combatState.bestiaryEncounters[key];
+    if (rec && (rec.kills > 0 || rec.tailSevers > 0 || rec.armorShatters > 0)) {
+      out.push({
+        bossType: key,
+        kills: rec.kills,
+        tailSevers: rec.tailSevers,
+        armorShatters: rec.armorShatters,
+      });
+    }
+  }
+  return out;
+}
+
 const ultimateCutin = createUltimateCutinController();
 const bossIntroCutin = createBossIntroCutinController();
 
@@ -519,6 +567,7 @@ const cameraState = {
   yaw: 0,
   pitch: 0.42,
   distance: 6.4,
+  zoomBoost: 0,
   targetX: 0,
   targetY: 0.9,
   targetZ: 4.5,
@@ -1268,6 +1317,34 @@ function renderCampfireMenu(): void {
         }
         renderCampfireMenu();
       },
+      onUnlockOrEquipFamiliar: (familiarId: EclipseFamiliarId) => {
+        soundManager.unlock();
+        const result = saveManager.unlockAndEquipFamiliar(familiarId);
+        saveData = result.data;
+        if (result.success) {
+          if (result.unlockedNew) {
+            soundManager.playUnlockSkin();
+          } else {
+            soundManager.playSwitchWeapon();
+          }
+        }
+        renderCampfireMenu();
+      },
+      onClaimBestiaryMilestone: (milestoneId: string) => {
+        soundManager.unlock();
+        const result = saveManager.claimBestiaryMilestone(milestoneId);
+        saveData = result.data;
+        if (result.success) {
+          soundManager.playUnlockSkin();
+        }
+        renderCampfireMenu();
+      },
+      onSetTemperedEnabled: (enabled: boolean) => {
+        soundManager.unlock();
+        const result = saveManager.setTemperedBloodmoonEnabled(enabled);
+        saveData = result.data;
+        renderCampfireMenu();
+      },
       onFlipWardrobePreview: () => {
         soundManager.unlock();
         campfire?.flipWardrobePreview();
@@ -1448,6 +1525,24 @@ function renderCampfireMenu(): void {
         }
         renderCampfireMenu();
       },
+      onToggleGraphicsQuality: () => {
+        soundManager.unlock();
+        const nextMode = saveData.graphicsQuality === 'balanced' ? 'high' : 'balanced';
+        const result = saveManager.setGraphicsQuality(nextMode);
+        saveData = result.data;
+        const preset = getGraphicsQualityPreset(saveData.graphicsQuality);
+        if (campfire) {
+          campfire.scene.environmentIntensity = preset.campfireEnvIntensity;
+          applyRendererQualitySettings(renderer, saveData.graphicsQuality, isSoftwareGl, [
+            campfire.moonLight,
+            campfire.fireLight,
+          ]);
+        } else {
+          applyRendererQualitySettings(renderer, saveData.graphicsQuality, isSoftwareGl);
+        }
+        soundManager.playSwitchWeapon();
+        renderCampfireMenu();
+      },
       onToggleMute: toggleAudioMute,
     })
   );
@@ -1470,6 +1565,7 @@ function renderBattleResultOverlay(): void {
       sessionMaterials: combatState.sessionMaterials,
       activeResonanceLabel: combatState.activeResonanceLabel,
       bossRushSummary: combatState.bossRushSummary,
+      temperedActive: combatState.temperedActive,
       onReturnToCampfire: () => {
         soundManager.unlock();
         enterCampfirePhase();
@@ -1503,14 +1599,23 @@ function spawnBossRushWaveBoss(session: CombatSession, spec: BossRushWaveSpec): 
   syncLockOnUi();
   session.lockReticle.group.visible = false;
 
+  const waveTempered = resolveTemperedStageStats(
+    spec.hpMultiplier,
+    spec.damageMultiplier,
+    1.0,
+    session.temperedActive
+  );
+  session.activeBossType = spec.bossType;
   session.boss = createBoss(session.scene, spec.bossType, {
     spawnPosition: { x: 0, y: 9, z: -61 },
     obstacles: session.world.getObstacles(),
     getGroundHeight: (x, z) => session.world.getGroundHeight(x, z),
     resolveWorldCollision: (pos, r) => session.world.resolveCollisions(pos, r),
-    hpMultiplier: spec.hpMultiplier,
-    damageMultiplier: spec.damageMultiplier,
-    titleOverride: spec.title,
+    hpMultiplier: waveTempered.bossHpMult,
+    damageMultiplier: waveTempered.bossDamageMult,
+    attackCooldownMult: waveTempered.bossAttackCooldownMult,
+    rareDropBoost: waveTempered.rareDropBoost,
+    titleOverride: session.temperedActive ? `🩸 ${spec.title}` : spec.title,
     isBossRushWave: true,
   });
 
@@ -1595,9 +1700,12 @@ function finalizeOverlayUiCleanup(): void {
 function settleBossRushBattle(summary: BossRushTrialCompletionSummary): void {
   if (combatState.battleResult !== 'playing') return;
   combatState.bossRushChoiceOpen = false;
+  combatState.partBreakSlowTimer = 0;
+  cameraState.zoomBoost = 0;
   combatState.battleResult = summary.phase === 'victory_settled' ? 'victory' : 'defeat';
 
-  const banked = summary.rewards.totalShards + bossRushPickupShards;
+  const temperedMult = combatState.temperedActive ? 1.4 : 1.0;
+  const banked = Math.round((summary.rewards.totalShards + bossRushPickupShards) * temperedMult);
   combatState.sessionShards = banked;
   combatState.bankedShards = banked;
 
@@ -1607,6 +1715,9 @@ function settleBossRushBattle(summary: BossRushTrialCompletionSummary): void {
     shardsEarned: banked,
     defeatedBosses: summary.defeatedBosses,
     maxCombo: combatState.maxCombo,
+    weaponUsed: selectedWeapon,
+    temperedVictory: combatState.temperedActive,
+    bestiaryEncounters: buildBestiaryEncounterList(),
   });
   saveData = saveManager.addHuntingMaterials(combatState.sessionMaterials);
   combatState.bossRushSummary = {
@@ -1629,10 +1740,13 @@ function settleBossRushBattle(summary: BossRushTrialCompletionSummary): void {
 
 function settleBattle(result: 'victory' | 'defeat'): void {
   if (combatState.battleResult !== 'playing') return;
+  combatState.partBreakSlowTimer = 0;
+  cameraState.zoomBoost = 0;
   combatState.battleResult = result;
+  const temperedMult = result === 'victory' && combatState.temperedActive ? 1.4 : 1.0;
   const kept =
     result === 'victory'
-      ? combatState.sessionShards
+      ? Math.round(combatState.sessionShards * temperedMult)
       : Math.floor(combatState.sessionShards * 0.5);
   combatState.bankedShards = kept;
 
@@ -1643,6 +1757,9 @@ function settleBattle(result: 'victory' | 'defeat'): void {
     bossDefeated: combatState.defeatedBossType,
     maxCombo: combatState.maxCombo,
     shardsEarned: kept,
+    weaponUsed: selectedWeapon,
+    temperedVictory: combatState.temperedActive,
+    bestiaryEncounters: buildBestiaryEncounterList(),
   });
   saveData = saveManager.addHuntingMaterials(combatState.sessionMaterials);
   combatState.bossRushSummary = null;
@@ -1660,6 +1777,8 @@ function settleBattle(result: 'victory' | 'defeat'): void {
 function disposeCombatSession(): void {
   combatState.cutinActive = false;
   combatState.bossIntroActive = false;
+  combatState.partBreakSlowTimer = 0;
+  cameraState.zoomBoost = 0;
   ultimateCutin.forceClose();
   bossIntroCutin.forceClose();
   if (!combatSession) return;
@@ -1673,6 +1792,7 @@ function disposeCombatSession(): void {
   clearBurstParticles();
   disposeCombatPopups();
   combatSession.lockReticle.dispose();
+  combatSession.eclipseFamiliar?.dispose();
   combatSession.enemyManager?.dispose();
   combatSession.prewarmedBoss?.dispose();
   combatSession.boss?.dispose();
@@ -1684,12 +1804,15 @@ function disposeCombatSession(): void {
 function enterCampfirePhase(): void {
   combatState.cutinActive = false;
   combatState.bossIntroActive = false;
+  combatState.partBreakSlowTimer = 0;
+  cameraState.zoomBoost = 0;
   ultimateCutin.forceClose();
   bossIntroCutin.forceClose();
   combatSession?.player.setHeavyHeld(false);
   combatState.lockedTarget = null;
   bossCrystalResonanceActive = false;
   combatState.bossShielded = false;
+  combatState.bossWeakPointActive = false;
   combatState.bulletTimeTimer = 0;
   combatState.comboCount = 0;
   combatState.comboTimer = 0;
@@ -1717,8 +1840,13 @@ function enterCampfirePhase(): void {
     aspect: window.innerWidth / window.innerHeight,
   });
   campfire.setWeaponRefinementTier(saveData.weaponRefinements?.[selectedWeapon] || 0);
+  const campfireQualityPreset = getGraphicsQualityPreset(saveData.graphicsQuality);
   campfire.scene.environment = envTexture;
-  campfire.scene.environmentIntensity = 0.34;
+  campfire.scene.environmentIntensity = campfireQualityPreset.campfireEnvIntensity;
+  applyRendererQualitySettings(renderer, saveData.graphicsQuality, isSoftwareGl, [
+    campfire.moonLight,
+    campfire.fireLight,
+  ]);
 
   if (!isSoftwareGl) {
     renderer.compile(campfire.scene, campfire.camera);
@@ -1742,9 +1870,10 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
   gamePhase = 'combat';
   campfireMenuRoot.render(null);
 
+  const combatQualityPreset = getGraphicsQualityPreset(saveData.graphicsQuality);
   const combatScene = new THREE.Scene();
   combatScene.environment = envTexture;
-  combatScene.environmentIntensity = 0.36;
+  combatScene.environmentIntensity = combatQualityPreset.combatEnvIntensity;
 
   const combatCamera = new THREE.PerspectiveCamera(
     56,
@@ -1752,12 +1881,48 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
     0.25,
     180
   );
+  const temperedActive = Boolean(saveData.temperedBloodmoonEnabled);
   const effectiveMapId: MapId = isBossRush ? 'moonlight_ruins' : selectedMapId;
   const mapConfig = MAP_CONFIGS[effectiveMapId];
+  const temperedStageStats = resolveTemperedStageStats(
+    mapConfig.bossHpMultiplier ?? 1.0,
+    mapConfig.bossDamageMultiplier ?? 1.0,
+    mapConfig.enemyHpMultiplier ?? 1.0,
+    temperedActive
+  );
+  const enemyMapConfig = temperedActive
+    ? { ...mapConfig, enemyHpMultiplier: temperedStageStats.enemyHpMult }
+    : mapConfig;
   const isSkyRuins = !isBossRush && effectiveMapId === 'abyssal_throne';
   const isMoonlightStage1 = !isBossRush && effectiveMapId === 'moonlight_ruins';
   battleHud.resetForCombat(effectiveMapId, isBossRush);
   const world = createWorld(combatScene, mapConfig);
+  const atmosphereTuning = resolveStageAtmosphereTuning(effectiveMapId, temperedActive);
+  if (world.rimLight) {
+    world.rimLight.color.setHex(atmosphereTuning.rimColorHex);
+    world.rimLight.intensity = atmosphereTuning.rimIntensity;
+  }
+  if (world.ambientLight) {
+    world.ambientLight.intensity *= atmosphereTuning.ambientBoost;
+  }
+  world.moonLight.color.lerp(
+    new THREE.Color(atmosphereTuning.moonBlendHex),
+    atmosphereTuning.moonBlendFactor
+  );
+  const stageFogTint = new THREE.Color(atmosphereTuning.fogBlendHex);
+  if (combatScene.background instanceof THREE.Color) {
+    combatScene.background.lerp(stageFogTint, atmosphereTuning.fogBlendFactor);
+  }
+  if (combatScene.fog instanceof THREE.FogExp2) {
+    combatScene.fog.color.lerp(stageFogTint, atmosphereTuning.fogBlendFactor);
+    if (temperedActive) {
+      combatScene.fog.density = Math.max(combatScene.fog.density, mapConfig.fogDensity * 1.12);
+    }
+  }
+  world.setDustOpacity?.(combatQualityPreset.dustOpacityScale);
+  applyRendererQualitySettings(renderer, saveData.graphicsQuality, isSoftwareGl, [
+    world.moonLight,
+  ]);
   initBurstParticlePool(combatScene);
   const player = createPlayer(combatScene);
   player.setSkin(saveData.equippedSkin);
@@ -1781,6 +1946,7 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
   player.setFashionResonance(activeResonance, equippedRefineTier);
   player.setSpiritLoadout(saveData.equippedSpiritCosmetic, saveData.equippedSpiritSkill);
   setWeaponType(selectedWeapon);
+  const eclipseFamiliar = createEclipseFamiliar(combatScene, saveData.equippedFamiliar);
 
   const levelConfig = BATTLEFIELD_LEVEL_CONFIGS[effectiveMapId];
   const outpostSystem = createOutpostSystem(levelConfig, { initialCapturedAll: isBossRush });
@@ -1813,7 +1979,7 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
   ];
   const enemyManager = isBossRush
     ? null
-    : createEnemyManager(combatScene, mapConfig, {
+    : createEnemyManager(combatScene, enemyMapConfig, {
         camera: combatCamera,
         obstacles: world.getObstacles(),
         spawnPoints: pathSpawnPoints,
@@ -1843,6 +2009,15 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
     bossRushManager.reset();
   }
 
+  const wave1Tempered = wave1Spec
+    ? resolveTemperedStageStats(
+        wave1Spec.hpMultiplier,
+        wave1Spec.damageMultiplier,
+        1.0,
+        temperedActive
+      )
+    : null;
+
   const prewarmedBoss = isBossRush
     ? null
     : createBoss(combatScene, mapConfig.bossType, {
@@ -1851,22 +2026,28 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
         getGroundHeight: (x, z) => world.getGroundHeight(x, z),
         resolveWorldCollision: (pos, r) => world.resolveCollisions(pos, r),
         initiallyActive: true,
-        hpMultiplier: mapConfig.bossHpMultiplier,
-        damageMultiplier: mapConfig.bossDamageMultiplier,
+        hpMultiplier: temperedStageStats.bossHpMult,
+        damageMultiplier: temperedStageStats.bossDamageMult,
+        attackCooldownMult: temperedStageStats.bossAttackCooldownMult,
+        rareDropBoost: temperedStageStats.rareDropBoost,
+        titleOverride: temperedActive ? `🩸 歷戰・${MAP_CONFIGS[effectiveMapId].name}首領` : undefined,
       });
-  const boss: BossController | null = wave1Spec
-    ? createBoss(combatScene, wave1Spec.bossType, {
-        spawnPosition: { x: 0, y: 9, z: -61 },
-        obstacles: world.getObstacles(),
-        getGroundHeight: (x, z) => world.getGroundHeight(x, z),
-        resolveWorldCollision: (pos, r) => world.resolveCollisions(pos, r),
-        initiallyActive: true,
-        hpMultiplier: wave1Spec.hpMultiplier,
-        damageMultiplier: wave1Spec.damageMultiplier,
-        titleOverride: wave1Spec.title,
-        isBossRushWave: true,
-      })
-    : null;
+  const boss: BossController | null =
+    wave1Spec && wave1Tempered
+      ? createBoss(combatScene, wave1Spec.bossType, {
+          spawnPosition: { x: 0, y: 9, z: -61 },
+          obstacles: world.getObstacles(),
+          getGroundHeight: (x, z) => world.getGroundHeight(x, z),
+          resolveWorldCollision: (pos, r) => world.resolveCollisions(pos, r),
+          initiallyActive: true,
+          hpMultiplier: wave1Tempered.bossHpMult,
+          damageMultiplier: wave1Tempered.bossDamageMult,
+          attackCooldownMult: wave1Tempered.bossAttackCooldownMult,
+          rareDropBoost: wave1Tempered.rareDropBoost,
+          titleOverride: temperedActive ? `🩸 ${wave1Spec.title}` : wave1Spec.title,
+          isBossRushWave: true,
+        })
+      : null;
 
   const outpostGuards = new Map<string, OutpostGuardState>();
   for (const op of world.getOutposts()) {
@@ -1903,6 +2084,9 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
     enemyManager,
     boss,
     prewarmedBoss,
+    activeBossType: wave1Spec ? wave1Spec.bossType : null,
+    eclipseFamiliar,
+    temperedActive,
     lockReticle,
     outpostGuards,
     levelConfig,
@@ -1926,6 +2110,7 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
   combatState.battleResult = 'playing';
   combatState.hitstopTimer = 0;
   combatState.bulletTimeTimer = 0;
+  combatState.partBreakSlowTimer = 0;
   combatState.comboCount = 0;
   combatState.maxCombo = 0;
   combatState.comboTimer = 0;
@@ -1933,6 +2118,8 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
   combatState.defeatedBossType = null;
   combatState.newlyUnlockedCosmetics = [];
   combatState.sessionMaterials = createEmptyHuntingMaterials();
+  combatState.temperedActive = temperedActive;
+  combatState.bestiaryEncounters = {};
   combatState.activeResonanceLabel =
     activeResonance.activeTier > 0
       ? `${activeResonance.activeSetName}（${activeResonance.activeTier}件共鳴）`
@@ -1942,6 +2129,7 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
   combatState.bossRushChoiceOpen = false;
   combatState.cutinActive = false;
   combatState.bossIntroActive = false;
+  combatState.bossWeakPointActive = false;
   ultimateCutin.forceClose();
   bossIntroCutin.forceClose();
   combatState.bossRushSummary = null;
@@ -1992,6 +2180,7 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
 
   cameraState.yaw = 0;
   cameraState.pitch = 0.42;
+  cameraState.zoomBoost = 0;
   cameraState.targetX = 0;
   cameraState.targetY = isBossRush ? 9.92 : 0.92;
   cameraState.targetZ = isBossRush ? -42 : 70;
@@ -2005,11 +2194,18 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
   prewarmedBoss?.setActive(false);
 
   if (wave1Spec) {
-    battleHud.showFloatingMessage(`⚔️ WAVE 1/3 · ${wave1Spec.title}降臨神殿競技場！`, 3200);
+    battleHud.showFloatingMessage(
+      temperedActive
+        ? `🩸 歷戰血月 WAVE 1/3 · ${wave1Spec.title}降臨！`
+        : `⚔️ WAVE 1/3 · ${wave1Spec.title}降臨神殿競技場！`,
+      3200
+    );
     triggerBossEntranceCutin(wave1Spec.bossType, {
-      titleOverride: wave1Spec.title,
+      titleOverride: temperedActive ? `🩸 ${wave1Spec.title}` : wave1Spec.title,
       waveLabel: 'WAVE 1/3',
     });
+  } else if (temperedActive) {
+    battleHud.showFloatingMessage('🩸 歷戰・血月開啟：巨獸攻勢強化 · 稀有素材爆率與碎片 +40%！', 3000);
   }
 }
 
@@ -2080,9 +2276,11 @@ function updateCamera(dt: number, session: CombatSession): void {
   cameraState.targetX = THREE.MathUtils.lerp(cameraState.targetX, desiredFocusX, followRate);
   cameraState.targetY = THREE.MathUtils.lerp(cameraState.targetY, desiredFocusY, followRate);
   cameraState.targetZ = THREE.MathUtils.lerp(cameraState.targetZ, desiredFocusZ, followRate);
+  cameraState.zoomBoost = THREE.MathUtils.damp(cameraState.zoomBoost, 0, 7.5, dt);
 
-  const horizDist = Math.cos(cameraState.pitch) * cameraState.distance;
-  const vertDist = Math.sin(cameraState.pitch) * cameraState.distance;
+  const effectiveDistance = Math.max(3.6, cameraState.distance + cameraState.zoomBoost);
+  const horizDist = Math.cos(cameraState.pitch) * effectiveDistance;
+  const vertDist = Math.sin(cameraState.pitch) * effectiveDistance;
 
   let shakeX = 0;
   let shakeY = 0;
@@ -2169,6 +2367,8 @@ function tick(): void {
       bossIntroCutin.forceClose();
       combatState.bulletTimeTimer = 0;
       combatState.hitstopTimer = 0;
+      combatState.partBreakSlowTimer = 0;
+      cameraState.zoomBoost = 0;
       battleHud.setBulletTimeActive(false);
       battleHud.setEclipseActive(false);
       applyEclipseAtmosphere(session, 0);
@@ -2177,8 +2377,10 @@ function tick(): void {
       updateCombatPopups(rawDt, session.camera);
       updateCamera(rawDt, session);
     } else if (combatState.bossIntroActive) {
+      combatState.partBreakSlowTimer = 0;
       bossIntroCutin.update(rawDt);
     } else if (combatState.cutinActive) {
+      combatState.partBreakSlowTimer = 0;
       ultimateCutin.update(rawDt);
     } else {
       if (combatMode === 'boss_rush') {
@@ -2196,7 +2398,15 @@ function tick(): void {
           battleHud.setBulletTimeActive(false);
         }
       }
-      const worldDt = (combatState.bulletTimeTimer > 0 ? rawDt * 0.22 : rawDt) * hitstopScale;
+      let partBreakScale = 1.0;
+      if (combatState.partBreakSlowTimer > 0) {
+        combatState.partBreakSlowTimer = Math.max(0, combatState.partBreakSlowTimer - rawDt);
+        partBreakScale = 0.24;
+      }
+      const worldDt =
+        (combatState.bulletTimeTimer > 0 ? rawDt * 0.22 : rawDt) *
+        hitstopScale *
+        partBreakScale;
 
       if (combatState.comboTimer > 0) {
         combatState.comboTimer = Math.max(0, combatState.comboTimer - rawDt);
@@ -2294,6 +2504,26 @@ function tick(): void {
 
       const spiritParams = session.player.getSpiritSkillParams();
       const awakeningBonuses = session.player.getWeaponAwakeningBonuses();
+      const familiarRes = session.eclipseFamiliar
+        ? session.eclipseFamiliar.update(rawDt, {
+            playerX: pPos.x,
+            playerY: pPos.y,
+            playerZ: pPos.z,
+            facingYaw: session.player.mesh.rotation.y,
+            bossWeakPointActive: Boolean(session.boss && combatState.bossWeakPointActive),
+          })
+        : {
+            orbMagnetBonusRadius: 0,
+            ultCooldownTrickleRate: 0,
+            ultHitBonusPerHit: 0,
+            weakPointAlertTriggered: false,
+          };
+      if (familiarRes.weakPointAlertTriggered) {
+        soundManager.playLanternChime();
+        battleHud.showFloatingMessage('⚠️ 使魔警示：首領蓄力破綻！施展重擊／躍斬可打斷！', 1800);
+      }
+      const combinedMagnetRadius = spiritParams.shardMagnetRadius + familiarRes.orbMagnetBonusRadius;
+
       const hitboxes = session.player.getActiveHitboxes();
       const meleeHitbox = session.player.getSwordHitbox();
       const worldCombat = session.world.updateCombatInteractions(
@@ -2302,7 +2532,7 @@ function tick(): void {
         pPos,
         hitboxes,
         session.player.isInvulnerable(),
-        spiritParams.shardMagnetRadius,
+        combinedMagnetRadius,
         spiritParams.crystalDamageMult
       );
       if (worldCombat.grantedSkyResonanceBuff) {
@@ -2358,7 +2588,9 @@ function tick(): void {
       if (combatState.ultimateCooldownTimer > 0) {
         const hasSkyBuff = session.player.getSkyBuffRemaining() > 0;
         const ultCdRate =
-          ((worldCombat.inMoonlightResonance ? 2.0 : 1.0) + (hasSkyBuff ? 1.2 : 0)) *
+          ((worldCombat.inMoonlightResonance ? 2.0 : 1.0) +
+            (hasSkyBuff ? 1.2 : 0) +
+            familiarRes.ultCooldownTrickleRate) *
           fashionBonuses.ultChargeMult;
         combatState.ultimateCooldownTimer = Math.max(
           0,
@@ -2488,7 +2720,7 @@ function tick(): void {
           session.camera,
           session.player.isInvulnerable(),
           comboShardMult,
-          spiritParams.shardMagnetRadius
+          combinedMagnetRadius
         );
 
         // 同步怪物座標貼合三層立體地形高度（墜落懸崖時保留重力高度）
@@ -2724,19 +2956,28 @@ function tick(): void {
         ) {
           combatState.bossSpawned = true;
           const mapBossCfg = MAP_CONFIGS[selectedMapId];
+          session.activeBossType = mapBossCfg.bossType;
           if (session.prewarmedBoss) {
             session.boss = session.prewarmedBoss;
             session.prewarmedBoss = null;
             session.boss.setObstacles(session.world.getObstacles());
             session.boss.setActive(true);
           } else {
+            const stageTempered = resolveTemperedStageStats(
+              mapBossCfg.bossHpMultiplier ?? 1.0,
+              mapBossCfg.bossDamageMultiplier ?? 1.0,
+              mapBossCfg.enemyHpMultiplier ?? 1.0,
+              session.temperedActive
+            );
             session.boss = createBoss(session.scene, mapBossCfg.bossType, {
               spawnPosition: mapBossCfg.bossSpawnPosition,
               obstacles: session.world.getObstacles(),
               getGroundHeight: (x, z) => session.world.getGroundHeight(x, z),
               resolveWorldCollision: (pos, r) => session.world.resolveCollisions(pos, r),
-              hpMultiplier: mapBossCfg.bossHpMultiplier,
-              damageMultiplier: mapBossCfg.bossDamageMultiplier,
+              hpMultiplier: stageTempered.bossHpMult,
+              damageMultiplier: stageTempered.bossDamageMult,
+              attackCooldownMult: stageTempered.bossAttackCooldownMult,
+              rareDropBoost: stageTempered.rareDropBoost,
             });
           }
           const spawnedState = session.boss.getState();
@@ -2794,7 +3035,7 @@ function tick(): void {
           pPos,
           activeHitboxes,
           session.player.isInvulnerable(),
-          spiritParams.shardMagnetRadius,
+          combinedMagnetRadius,
           {
             weaponId: selectedWeapon,
             partBreakSpeedMult: fashionBonuses.partBreakSpeedMult,
@@ -2817,6 +3058,7 @@ function tick(): void {
         combatState.bossShatterRatio =
           bossRes.shatterMax > 0 ? bossRes.shatterGauge / bossRes.shatterMax : 0;
         combatState.bossShatterVulnerable = Boolean(bossRes.shatterVulnerable);
+        combatState.bossWeakPointActive = Boolean(bossRes.weakPointActive);
         combatState.bossName = bossRes.name;
         bossCrystalResonanceActive = Boolean(bossRes.inCrystalResonance) && bossRes.hp > 0;
 
@@ -2825,6 +3067,18 @@ function tick(): void {
             bossRes.alertMessage.text,
             bossRes.alertMessage.duration ?? 2400
           );
+        }
+
+        if (bossRes.partBrokenEvent) {
+          combatState.partBreakSlowTimer = Math.max(combatState.partBreakSlowTimer, 0.16);
+          cameraState.zoomBoost = -1.15;
+          recordBestiaryEvent(
+            session.activeBossType,
+            bossRes.partBrokenEvent.kind === 'sever' ? 'tailSevers' : 'armorShatters'
+          );
+        } else if (bossRes.chargeInterrupted) {
+          combatState.partBreakSlowTimer = Math.max(combatState.partBreakSlowTimer, 0.12);
+          cameraState.zoomBoost = -0.85;
         }
 
         if (bossRes.bossPoiseBroken) {
@@ -2908,6 +3162,8 @@ function tick(): void {
         if (bossRes.bossKilled) {
           bossCrystalResonanceActive = false;
           combatState.bossShielded = false;
+          combatState.bossWeakPointActive = false;
+          recordBestiaryEvent(session.activeBossType, 'kills');
           frameKills += 1;
           combatState.sessionKills += 1;
 
@@ -3003,7 +3259,8 @@ function tick(): void {
 
       if (frameHits > 0 || frameKills > 0) {
         const ultRefund =
-          (Math.min(4, frameHits) * awakeningBonuses.ultChargePerHit +
+          (Math.min(4, frameHits) *
+            (awakeningBonuses.ultChargePerHit + familiarRes.ultHitBonusPerHit) +
             frameKills * awakeningBonuses.ultChargePerKill) *
           fashionBonuses.ultChargeMult;
         if (ultRefund > 0 && combatState.ultimateCooldownTimer > 0) {
@@ -3150,7 +3407,7 @@ function onResize(): void {
     combatSession.camera.updateProjectionMatrix();
   }
   renderer.setSize(w, h);
-  renderer.setPixelRatio(getTargetPixelRatio());
+  renderer.setPixelRatio(resolveTargetPixelRatio(saveData.graphicsQuality, isSoftwareGl));
 }
 window.addEventListener('resize', onResize);
 window.addEventListener('orientationchange', () => window.setTimeout(onResize, 120));

@@ -30,6 +30,8 @@ export interface CampfireSceneOptions {
 export interface CampfireSceneController {
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
+  readonly moonLight: THREE.DirectionalLight;
+  readonly fireLight: THREE.PointLight;
   /** 切換多模式鏡頭：'menu'/'main'（主選單庇護所全景）、'wardrobe'（衣櫃正面特寫）或 'forge'（月光鍛造特寫） */
   setCameraMode: (mode: CampfireCameraMode) => void;
   /** 即時切換兔子造型 */
@@ -451,7 +453,7 @@ export function createCampfireScene(
   // =========================================================================
   // 1. 深藍月夜冷光、朦朧滿月背景與多層暖冷光源
   // =========================================================================
-  const moonLight = addObj(new THREE.DirectionalLight(0x88b4ff, 1.95));
+  const moonLight = addObj(new THREE.DirectionalLight(0x88b4ff, 2.18));
   moonLight.position.set(-9, 15, -8);
   moonLight.castShadow = true;
   moonLight.shadow.mapSize.set(1024, 1024);
@@ -465,18 +467,22 @@ export function createCampfireScene(
   moonLight.shadow.bias = -0.0005;
   moonLight.shadow.normalBias = 0.02;
 
-  const hemiLight = addObj(new THREE.HemisphereLight(0x304e82, 0x0c1512, 0.72));
-  const ambientLight = addObj(new THREE.AmbientLight(0x162238, 0.34));
+  // 衣櫃 360° 預覽與主選單冷冽月光輪廓邊光，襯托絨毛耳廓、披風與羽翼層次
+  const rimLight = addObj(new THREE.DirectionalLight(0x60a5fa, 1.38));
+  rimLight.position.set(3.4, 4.2, -5.2);
+
+  const hemiLight = addObj(new THREE.HemisphereLight(0x385890, 0x0b1411, 0.78));
+  const ambientLight = addObj(new THREE.AmbientLight(0x162238, 0.28));
 
   const BONFIRE_POS = new THREE.Vector3(-0.22, 0, 0.42);
-  const fireLight = addObj(new THREE.PointLight(0xff741c, 5.1, 15.5, 1.35));
+  const fireLight = addObj(new THREE.PointLight(0xff741c, 5.25, 15.5, 1.35));
   fireLight.position.set(BONFIRE_POS.x, 0.65, BONFIRE_POS.z);
   fireLight.castShadow = true;
   fireLight.shadow.mapSize.set(512, 512);
   fireLight.shadow.bias = -0.0012;
 
   // 兔子身前（篝火方向）的柔和暖橘補光，突顯暗影黑兔的頭盔與披風輪廓細節
-  const rabbitWarmFillLight = addObj(new THREE.PointLight(0xff9442, 2.25, 6.8, 1.25));
+  const rabbitWarmFillLight = addObj(new THREE.PointLight(0xff9442, 2.35, 6.8, 1.25));
   rabbitWarmFillLight.position.set(0.58, 1.18, 1.32);
 
   // 遠方林間朦朧滿月剪影（位於巨樹左後方霧氣中）
@@ -539,9 +545,10 @@ export function createCampfireScene(
     new THREE.MeshStandardMaterial({
       map: groundTextures.map,
       bumpMap: groundTextures.bumpMap,
-      bumpScale: 0.07,
-      roughness: 0.94,
-      metalness: 0.04,
+      bumpScale: 0.095,
+      roughness: 0.95,
+      metalness: 0.03,
+      envMapIntensity: 0.48,
     })
   );
   const groundMesh = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(32, 64)), groundMat);
@@ -2808,6 +2815,7 @@ export function createCampfireScene(
     disposableTextures.length = 0;
 
     moonLight.dispose();
+    rimLight.dispose();
     hemiLight.dispose();
     ambientLight.dispose();
     fireLight.dispose();
@@ -2823,6 +2831,8 @@ export function createCampfireScene(
   return {
     scene,
     camera,
+    moonLight,
+    fireLight,
     setCameraMode,
     setSkin,
     setCloak,

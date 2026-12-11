@@ -85,6 +85,12 @@ export interface WorldCombatResult {
 export interface WorldController {
   /** 平行月光（供主程式或測試微調） */
   readonly moonLight: THREE.DirectionalLight;
+  /** 逆光輪廓補光（強化角色、使魔與巨獸剪影立體感） */
+  readonly rimLight?: THREE.DirectionalLight;
+  readonly hemiLight?: THREE.HemisphereLight;
+  readonly ambientLight?: THREE.AmbientLight;
+  /** 依畫質檔位調整微塵透明度 */
+  setDustOpacity?: (scale: number) => void;
   /** 每幀更新神環旋轉、水面微光、飄浮微塵、燈籠／據點方尖碑發光與陰影跟隨目標 */
   update: (delta: number, elapsed: number, followTarget?: THREE.Vector3) => void;
   /** 每幀更新戰場互動地形（可破壞黑蝕水晶柱、地面月光共鳴陣與週期噴火陷阱） */
@@ -389,7 +395,7 @@ export function createWorld(
   const crystalBaseColor = new THREE.Color(mapConfig.crystalColor);
   const moonlightBaseColor = new THREE.Color(mapConfig.moonlightColor);
 
-  const moonLight = new THREE.DirectionalLight(mapConfig.moonlightColor, 2.45);
+  const moonLight = new THREE.DirectionalLight(mapConfig.moonlightColor, 2.68);
   moonLight.position.set(-18, 36, 52);
   moonLight.target.position.set(0, 0, 70);
   moonLight.castShadow = enableShadows;
@@ -406,11 +412,21 @@ export function createWorld(
   addToScene(moonLight);
   addToScene(moonLight.target);
 
-  const hemiSkyColor = moonlightBaseColor.clone().lerp(ambientTintColor, 0.38);
-  const hemiLight = addToScene(
-    new THREE.HemisphereLight(hemiSkyColor, mapConfig.fogColor, 0.92)
+  // 側背輪廓補光（不投影陰影，零額外 shadow pass 成本，勾勒絨毛騎士與巨獸立體輪廓）
+  const rimLight = new THREE.DirectionalLight(
+    crystalBaseColor.clone().lerp(new THREE.Color(0xe0f2fe), 0.35),
+    1.28
   );
-  const ambientLight = addToScene(new THREE.AmbientLight(mapConfig.ambientColor, 0.56));
+  rimLight.position.set(20, 18, 90);
+  rimLight.target.position.set(0, 0, 70);
+  addToScene(rimLight);
+  addToScene(rimLight.target);
+
+  const hemiSkyColor = moonlightBaseColor.clone().lerp(ambientTintColor, 0.32);
+  const hemiLight = addToScene(
+    new THREE.HemisphereLight(hemiSkyColor, mapConfig.fogColor, 0.98)
+  );
+  const ambientLight = addToScene(new THREE.AmbientLight(mapConfig.ambientColor, 0.4));
 
   // =========================================================================
   // 2. 程序化石磚、大理石、水鏡波紋與古代符文貼圖
@@ -560,15 +576,16 @@ export function createWorld(
   const waterNormalTex = createWaterRippleNormalMap();
   const runeTex = createRuneTrimTexture();
 
-  // 共用 PBR 材質庫（地面主體強制關閉雙面渲染改用 FrontSide，貼地層與橋面啟用 polygonOffset）
+  // 共用 PBR 材質庫（強化岩石粗糙啞光 vs 古金／水面光澤反差，地面主體強制 FrontSide）
   const slateFloorMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: floorTintColor.clone().lerp(new THREE.Color(0x94a3b8), 0.35),
       map: darkSlateTex.map,
       bumpMap: darkSlateTex.bumpMap,
-      bumpScale: 0.08,
-      roughness: 0.78,
-      metalness: 0.14,
+      bumpScale: 0.11,
+      roughness: 0.82,
+      metalness: 0.09,
+      envMapIntensity: 0.62,
       side: THREE.FrontSide,
     })
   );
@@ -578,9 +595,10 @@ export function createWorld(
       color: floorTintColor.clone().lerp(new THREE.Color(0x94a3b8), 0.35),
       map: darkSlateTex.map,
       bumpMap: darkSlateTex.bumpMap,
-      bumpScale: 0.08,
-      roughness: 0.78,
-      metalness: 0.14,
+      bumpScale: 0.11,
+      roughness: 0.82,
+      metalness: 0.09,
+      envMapIntensity: 0.62,
       side: THREE.FrontSide,
     })
   );
@@ -590,9 +608,10 @@ export function createWorld(
       color: new THREE.Color(0xb89ca4).lerp(floorTintColor, 0.25),
       map: shrineStoneTex.map,
       bumpMap: shrineStoneTex.bumpMap,
-      bumpScale: 0.08,
-      roughness: 0.84,
-      metalness: 0.08,
+      bumpScale: 0.11,
+      roughness: 0.86,
+      metalness: 0.06,
+      envMapIntensity: 0.56,
       side: THREE.FrontSide,
     })
   );
@@ -602,9 +621,10 @@ export function createWorld(
       color: 0xe2e8f0,
       map: marbleTex.map,
       bumpMap: marbleTex.bumpMap,
-      bumpScale: 0.06,
-      roughness: 0.58,
-      metalness: 0.16,
+      bumpScale: 0.08,
+      roughness: 0.5,
+      metalness: 0.15,
+      envMapIntensity: 0.95,
       side: THREE.FrontSide,
     })
   );
@@ -614,9 +634,10 @@ export function createWorld(
       color: floorTintColor.clone().lerp(new THREE.Color(0x9fb0c9), 0.35),
       map: rampStoneTex.map,
       bumpMap: rampStoneTex.bumpMap,
-      bumpScale: 0.07,
-      roughness: 0.76,
-      metalness: 0.15,
+      bumpScale: 0.095,
+      roughness: 0.8,
+      metalness: 0.11,
+      envMapIntensity: 0.64,
       side: THREE.FrontSide,
     })
   );
@@ -624,8 +645,9 @@ export function createWorld(
   const cliffBaseMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: fogTintColor.clone().lerp(new THREE.Color(0x1b2232), 0.75),
-      roughness: 0.94,
-      metalness: 0.06,
+      roughness: 0.95,
+      metalness: 0.03,
+      envMapIntensity: 0.38,
       side: THREE.FrontSide,
     })
   );
@@ -633,8 +655,9 @@ export function createWorld(
   const darkTrimMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x262d3d,
-      roughness: 0.62,
-      metalness: 0.32,
+      roughness: 0.52,
+      metalness: 0.42,
+      envMapIntensity: 0.85,
       side: THREE.FrontSide,
     })
   );
@@ -643,9 +666,10 @@ export function createWorld(
     new THREE.MeshStandardMaterial({
       color: 0xd4a74a,
       emissive: 0x5c3c08,
-      emissiveIntensity: 0.35,
-      roughness: 0.26,
-      metalness: 0.88,
+      emissiveIntensity: 0.38,
+      roughness: 0.22,
+      metalness: 0.92,
+      envMapIntensity: 1.35,
       side: THREE.FrontSide,
     })
   );
@@ -654,9 +678,10 @@ export function createWorld(
     new THREE.MeshStandardMaterial({
       color: 0xd4a74a,
       emissive: 0x5c3c08,
-      emissiveIntensity: 0.38,
-      roughness: 0.26,
-      metalness: 0.88,
+      emissiveIntensity: 0.42,
+      roughness: 0.23,
+      metalness: 0.92,
+      envMapIntensity: 1.35,
       side: THREE.FrontSide,
       depthWrite: false,
       polygonOffset: true,
@@ -669,7 +694,8 @@ export function createWorld(
     new THREE.MeshStandardMaterial({
       color: 0x991b1b,
       roughness: 0.56,
-      metalness: 0.12,
+      metalness: 0.1,
+      envMapIntensity: 0.65,
       side: THREE.FrontSide,
     })
   );
@@ -677,8 +703,9 @@ export function createWorld(
   const marbleColumnMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xe5eaf2,
-      roughness: 0.48,
+      roughness: 0.46,
       metalness: 0.1,
+      envMapIntensity: 0.85,
       side: THREE.FrontSide,
     })
   );
@@ -687,13 +714,14 @@ export function createWorld(
     new THREE.MeshStandardMaterial({
       color: 0x164e63,
       emissive: 0x0ea5e9,
-      emissiveIntensity: 0.36,
+      emissiveIntensity: 0.42,
       normalMap: waterNormalTex,
-      normalScale: new THREE.Vector2(0.42, 0.42),
-      roughness: 0.1,
-      metalness: 0.58,
+      normalScale: new THREE.Vector2(0.46, 0.46),
+      roughness: 0.07,
+      metalness: 0.68,
+      envMapIntensity: 1.4,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.8,
       side: THREE.FrontSide,
       depthWrite: false,
       polygonOffset: true,
@@ -706,8 +734,8 @@ export function createWorld(
     new THREE.MeshStandardMaterial({
       color: 0xe0f2fe,
       emissive: 0x38bdf8,
-      emissiveIntensity: 1.95,
-      roughness: 0.2,
+      emissiveIntensity: 2.2,
+      roughness: 0.16,
       metalness: 0.25,
       side: THREE.FrontSide,
     })
@@ -717,8 +745,8 @@ export function createWorld(
     new THREE.MeshStandardMaterial({
       color: 0xe0f2fe,
       emissive: 0x38bdf8,
-      emissiveIntensity: 1.95,
-      roughness: 0.2,
+      emissiveIntensity: 2.2,
+      roughness: 0.16,
       metalness: 0.25,
       side: THREE.FrontSide,
       depthWrite: false,
@@ -3022,10 +3050,12 @@ export function createWorld(
     // 微塵漂浮
     dustMotes.position.y = Math.sin(elapsed * 0.45) * 0.35;
 
-    // 平行月光與陰影盒跟隨玩家（含海拔 Y 跟隨，三層地形皆享高清即時陰影）
+    // 平行月光與側背輪廓光跟隨玩家（含海拔 Y 跟隨，三層地形皆享高清即時陰影與立體輪廓）
     if (followTarget) {
       moonLight.position.set(followTarget.x - 18, followTarget.y + 30, followTarget.z - 18);
       moonLight.target.position.set(followTarget.x, followTarget.y, followTarget.z);
+      rimLight.position.set(followTarget.x + 20, followTarget.y + 18, followTarget.z + 20);
+      rimLight.target.position.set(followTarget.x, followTarget.y, followTarget.z);
     }
   }
 
@@ -3715,6 +3745,7 @@ export function createWorld(
     hemiLight.dispose();
     ambientLight.dispose();
     moonLight.dispose();
+    rimLight.dispose();
   }
 
   function syncOutpostVisuals(
@@ -3726,6 +3757,12 @@ export function createWorld(
 
   return {
     moonLight,
+    rimLight,
+    hemiLight,
+    ambientLight,
+    setDustOpacity: (scale: number) => {
+      moteMat.opacity = 0.72 * Math.max(0.2, Math.min(1, scale));
+    },
     update,
     updateCombatInteractions,
     getGroundHeight,

@@ -267,30 +267,39 @@ export interface MaterialDropEntry {
 
 export function rollPartBreakDrops(
   kind: PartBreakKind,
-  isHighTierBoss: boolean
+  isHighTierBoss: boolean,
+  temperedBoost = false
 ): MaterialDropEntry[] {
   const rareId: HuntingMaterialId =
     kind === 'sever' ? 'obsidian_broken_horn' : 'shattered_crystal_core';
   const epicId: HuntingMaterialId =
     kind === 'sever' ? 'eclipse_dragon_tail' : 'starcore_carapace';
 
-  const rareCount = Math.random() < 0.6 ? 2 : 1;
+  const rareCount = temperedBoost ? (Math.random() < 0.85 ? 2 : 1) : Math.random() < 0.6 ? 2 : 1;
   const entries: MaterialDropEntry[] = [{ materialId: rareId, count: rareCount }];
 
-  const epicChance = isHighTierBoss ? 0.85 : 0.55;
+  const epicChance = temperedBoost ? 0.95 : isHighTierBoss ? 0.85 : 0.55;
   if (Math.random() < epicChance) {
-    entries.push({ materialId: epicId, count: 1 });
+    entries.push({ materialId: epicId, count: temperedBoost && Math.random() < 0.35 ? 2 : 1 });
   }
   return entries;
 }
 
-export function rollBossKillDrop(isHighTierBoss = false): MaterialDropEntry[] {
+export function rollBossKillDrop(
+  isHighTierBoss = false,
+  temperedBoost = false
+): MaterialDropEntry[] {
   const idx = Math.floor(Math.random() * HUNTING_MATERIAL_ORDER.length);
   const firstId = HUNTING_MATERIAL_ORDER[idx];
   const entries: MaterialDropEntry[] = [{ materialId: firstId, count: 1 }];
-  if (isHighTierBoss && Math.random() < 0.5) {
+  if (temperedBoost || (isHighTierBoss && Math.random() < 0.5)) {
     const bonusId = HUNTING_MATERIAL_ORDER[(idx + 2) % HUNTING_MATERIAL_ORDER.length];
     entries.push({ materialId: bonusId, count: 1 });
+  }
+  if (temperedBoost && Math.random() < 0.65) {
+    const epicPool: readonly HuntingMaterialId[] = ['eclipse_dragon_tail', 'starcore_carapace'];
+    const epicId = epicPool[Math.floor(Math.random() * epicPool.length)];
+    entries.push({ materialId: epicId, count: 1 });
   }
   return entries;
 }

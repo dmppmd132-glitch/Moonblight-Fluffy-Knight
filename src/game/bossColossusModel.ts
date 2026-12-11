@@ -44,14 +44,15 @@ export interface BoneColossusBuilderContext {
 export function buildBoneColossusModel(ctx: BoneColossusBuilderContext): BoneColossusParts {
   const { bodyRig, trackGeo, trackMat, createHexCrystalGeometry } = ctx;
 
-  // 深紫風化岩骨材質
+  // 深紫風化岩骨材質（啞光骨質對比玄鐵盔甲）
   const weatheredBoneMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x372d49,
-      metalness: 0.34,
-      roughness: 0.68,
+      metalness: 0.12,
+      roughness: 0.85,
       emissive: 0x090612,
-      emissiveIntensity: 0.14,
+      emissiveIntensity: 0.12,
+      envMapIntensity: 0.55,
       flatShading: true,
     })
   );
@@ -59,10 +60,11 @@ export function buildBoneColossusModel(ctx: BoneColossusBuilderContext): BoneCol
   const darkStoneArmorMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x4b3d63,
-      metalness: 0.56,
-      roughness: 0.48,
+      metalness: 0.74,
+      roughness: 0.32,
       emissive: 0x110a24,
-      emissiveIntensity: 0.2,
+      emissiveIntensity: 0.22,
+      envMapIntensity: 1.28,
       flatShading: true,
     })
   );
@@ -71,8 +73,8 @@ export function buildBoneColossusModel(ctx: BoneColossusBuilderContext): BoneCol
     new THREE.MeshStandardMaterial({
       color: 0x5eead4,
       emissive: 0x14b8a6,
-      emissiveIntensity: 2.6,
-      roughness: 0.16,
+      emissiveIntensity: 3.0,
+      roughness: 0.14,
       metalness: 0.22,
       flatShading: true,
     })
@@ -82,8 +84,8 @@ export function buildBoneColossusModel(ctx: BoneColossusBuilderContext): BoneCol
     new THREE.MeshStandardMaterial({
       color: 0x2dd4bf,
       emissive: 0x0d9488,
-      emissiveIntensity: 1.85,
-      roughness: 0.24,
+      emissiveIntensity: 2.15,
+      roughness: 0.2,
       metalness: 0.3,
       flatShading: true,
     })
@@ -93,8 +95,8 @@ export function buildBoneColossusModel(ctx: BoneColossusBuilderContext): BoneCol
     new THREE.MeshStandardMaterial({
       color: 0xc084fc,
       emissive: 0x9333ea,
-      emissiveIntensity: 2.15,
-      roughness: 0.18,
+      emissiveIntensity: 2.55,
+      roughness: 0.15,
       metalness: 0.28,
       flatShading: true,
     })

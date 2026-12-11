@@ -19,6 +19,11 @@ import {
 } from '../game/saveData';
 import { soundManager } from '../game/sound';
 import { WEAPON_LIST, type WeaponId } from '../game/weapons';
+import {
+  ECLIPSE_FAMILIARS,
+  ECLIPSE_FAMILIAR_ORDER,
+  type EclipseFamiliarId,
+} from '../systems/eclipseFamiliar';
 import { EclipseCraftTab } from './EclipseCraftTab';
 
 export type ForgeTab = 'all' | 'craft' | 'weapons' | 'spirits';
@@ -40,6 +45,8 @@ export interface ForgePanelProps {
   onUnlockOrEquipSpiritCosmetic?: (cosmeticId: SpiritCosmeticId) => void;
   /** 點擊切換隨行星靈輔助技能（二選一） */
   onEquipSpiritSkill?: (skillId: SpiritSkillId) => void;
+  /** 點擊解鎖或切換隨行月蝕使魔 */
+  onUnlockOrEquipFamiliar?: (familiarId: EclipseFamiliarId) => void;
 }
 
 function toHexColor(colorNum: number): string {
@@ -55,6 +62,7 @@ export const ForgePanel: React.FC<ForgePanelProps> = ({
   onRefineWeapon,
   onUnlockOrEquipSpiritCosmetic,
   onEquipSpiritSkill,
+  onUnlockOrEquipFamiliar,
 }) => {
   const [forgeTab, setForgeTab] = React.useState<ForgeTab>('all');
 
@@ -549,6 +557,110 @@ export const ForgePanel: React.FC<ForgePanelProps> = ({
 
                     <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300/90">
                       {skill.summary}
+                    </p>
+                  </button>
+                );
+              })}
+            </section>
+
+            {/* 區塊五：隨行月蝕使魔 */}
+            <section className="flex flex-col gap-2">
+              <div className="flex items-baseline justify-between gap-2">
+                <h3 className="text-xs font-semibold tracking-wider text-purple-200">
+                  🦊 隨行月蝕使魔（自動吸材＋破綻警示）
+                </h3>
+                <span className="text-[11px] text-slate-400 truncate">
+                  伴隨：{ECLIPSE_FAMILIARS[saveData.equippedFamiliar]?.name ?? '影絨使魔'}
+                </span>
+              </div>
+
+              {ECLIPSE_FAMILIAR_ORDER.map((familiarId) => {
+                const cfg = ECLIPSE_FAMILIARS[familiarId];
+                const isUnlocked = saveData.unlockedFamiliars.includes(familiarId);
+                const isEquipped = saveData.equippedFamiliar === familiarId;
+                const canAfford = saveData.shards >= cfg.unlockCost;
+
+                return (
+                  <button
+                    key={familiarId}
+                    type="button"
+                    onClick={() => {
+                      soundManager.unlock();
+                      if (!isUnlocked && !canAfford) {
+                        soundManager.playUiLocked();
+                        return;
+                      }
+                      onUnlockOrEquipFamiliar?.(familiarId);
+                    }}
+                    style={
+                      isEquipped
+                        ? {
+                            borderColor: cfg.accentCss,
+                            boxShadow: `0 0 16px ${cfg.accentCss}2e`,
+                          }
+                        : undefined
+                    }
+                    className={`w-full min-h-[48px] text-left rounded-xl border p-2.5 transition-all duration-150 touch-manipulation cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-300 ${
+                      isEquipped
+                        ? 'bg-slate-900/90'
+                        : isUnlocked
+                          ? 'border-slate-500/35 bg-slate-900/65 hover:border-slate-400/60 active:scale-[0.985]'
+                          : 'border-slate-700/60 bg-slate-900/45 hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="shrink-0 w-6 h-6 rounded-full border-2"
+                          style={{
+                            borderColor: toHexColor(cfg.secondaryHex),
+                            backgroundColor: toHexColor(cfg.primaryHex),
+                            boxShadow: `0 0 10px ${cfg.accentCss}`,
+                          }}
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs sm:text-sm font-semibold text-slate-100 truncate">
+                            {cfg.name}
+                          </div>
+                          <div className="text-[10px] tracking-wider uppercase text-slate-400 truncate">
+                            {cfg.subtitle} · 吸材 +{cfg.orbMagnetBonusRadius}m
+                          </div>
+                        </div>
+                      </div>
+
+                      {isEquipped ? (
+                        <span
+                          className="shrink-0 px-2 py-1 rounded-md border text-[11px] font-bold flex items-center gap-1 whitespace-nowrap"
+                          style={{
+                            borderColor: `${cfg.accentCss}88`,
+                            backgroundColor: `${cfg.accentCss}22`,
+                            color: cfg.accentCss,
+                          }}
+                        >
+                          <Check className="w-3 h-3" aria-hidden="true" />
+                          <span>同行中</span>
+                        </span>
+                      ) : isUnlocked ? (
+                        <span className="shrink-0 px-2 py-1 rounded-md border border-slate-500/45 bg-slate-800/80 text-[11px] font-semibold text-slate-200 whitespace-nowrap">
+                          點擊切換
+                        </span>
+                      ) : (
+                        <span
+                          className={`shrink-0 px-2 py-1 rounded-md border text-[11px] font-semibold tabular-nums flex items-center gap-1 whitespace-nowrap ${
+                            canAfford
+                              ? 'border-purple-400/65 bg-purple-500/20 text-purple-100'
+                              : 'border-slate-700 bg-slate-900/80 text-slate-500'
+                          }`}
+                        >
+                          <Lock className="w-3 h-3" aria-hidden="true" />
+                          <span>💎 {cfg.unlockCost} 解鎖</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300/90">
+                      {cfg.summary}
                     </p>
                   </button>
                 );

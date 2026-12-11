@@ -585,6 +585,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     dodgeBufferTimer: 0,
     dodgeAttackWindowTimer: 0,
     isDodgeLeapSlash: false,
+    leapImpactPending: false,
     dodgeDirX: 0,
     dodgeDirZ: -1,
     invulnTimer: 0,
@@ -1517,6 +1518,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   function beginDodgeLeapSlashImpl(): void {
     state.actionMode = 'light';
     state.isDodgeLeapSlash = true;
+    state.leapImpactPending = true;
     state.dodgeAttackWindowTimer = 0;
     state.gliding = false;
     state.lightComboStep = 1;
@@ -1663,6 +1665,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   function beginLightStepImpl(step: number): void {
     state.actionMode = 'light';
     state.isDodgeLeapSlash = false;
+    state.leapImpactPending = false;
     state.dodgeAttackWindowTimer = 0;
     state.gliding = false;
     state.lightComboStep = step;
@@ -1926,6 +1929,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   function beginHeavyActionImpl(kind: HeavyKind, chainStep = 1): void {
     state.actionMode = 'heavy';
     state.isDodgeLeapSlash = false;
+    state.leapImpactPending = false;
     state.dodgeAttackWindowTimer = 0;
     state.gliding = false;
     state.heavyKind = kind;
@@ -2850,6 +2854,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
   function resetComboTransientState(clearEffects = false): void {
     state.actionMode = 'idle';
     state.isDodgeLeapSlash = false;
+    state.leapImpactPending = false;
     state.hasSoftLockTarget = false;
     state.queuedAction = null;
     state.inHitWindow = false;
@@ -4413,6 +4418,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
 
     // 重力、披風滑翔氣流緩降、斜坡貼合與落地彈壓
+    const wasGrounded = state.grounded;
     if (!state.grounded) {
       if (state.gliding && state.actionMode === 'idle' && !state.dodging) {
         state.vy = Math.max(state.vy - 8.5 * dt, -2.3);
@@ -4427,6 +4433,50 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         state.gliding = false;
         state.squash = 0.76;
         state.earPitchVel -= 7.5;
+        if (!wasGrounded && state.leapImpactPending) {
+          state.leapImpactPending = false;
+          const { trailColor, accentColor } = getActiveTrailColors();
+          const impactFwdX = Math.sin(state.facingYaw);
+          const impactFwdZ = Math.cos(state.facingYaw);
+          const impactX = state.x + impactFwdX * 0.85;
+          const impactZ = state.z + impactFwdZ * 0.85;
+          playerEffects.spawnWeaponSlash({
+            kind: 'impact_ring',
+            x: impactX,
+            z: impactZ,
+            colorHex: trailColor,
+            startScale: 0.45,
+            endScale: 3.1,
+            life: 0.28,
+            y: resolvedGroundY + 0.12,
+          });
+          playerEffects.spawnWeaponSlash({
+            kind: 'impact_ring',
+            x: impactX,
+            z: impactZ,
+            colorHex: accentColor,
+            startScale: 0.3,
+            endScale: 2.1,
+            life: 0.22,
+            y: resolvedGroundY + 0.14,
+          });
+          spawnSkillBurst(impactX, resolvedGroundY + 0.45, impactZ, trailColor, 14, 5.8, 0.32);
+          emitRadialPulse(
+            impactX,
+            impactZ,
+            2.55,
+            16,
+            0.78,
+            undefined,
+            3,
+            resolvedGroundY,
+            undefined,
+            28,
+            1.35
+          );
+          state.slamRingTimer = Math.max(state.slamRingTimer, 0.22);
+          soundManager.playSkillBurst();
+        }
       }
     } else {
       state.gliding = false;
@@ -4472,6 +4522,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     const shadowScale = Math.max(0.45, 1 - heightAboveGround * 0.25);
     contactShadow.scale.setScalar(shadowScale);
     contactShadow.position.y = -(state.y - resolvedGroundY) + 0.082;
+    (contactShadow.material as THREE.MeshBasicMaterial).opacity =
+      0.64 * Math.max(0.28, 1 - heightAboveGround * 0.26);
 
     // 待機呼吸與奔跑彈跳（弓箭全速走射亦維持流暢奔跑腳步！）
     let targetWaistYaw = 0;
@@ -7801,6 +7853,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.grounded = true;
       state.gliding = false;
       state.dodging = false;
+      state.leapImpactPending = false;
       state.hasSoftLockTarget = false;
       state.hurtInvulnTimer = Math.max(state.hurtInvulnTimer, 0.9);
       root.position.set(x, y, z);

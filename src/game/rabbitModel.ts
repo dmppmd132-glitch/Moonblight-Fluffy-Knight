@@ -16,6 +16,7 @@ import {
   FUR_COLOR_COSMETIC_MAP,
   type EquippedCosmetics,
 } from './cosmeticCatalog';
+import { getSoftContactShadowTexture } from '../systems/visualAtmosphere';
 
 export {
   CLOAK_CONFIGS,
@@ -1255,14 +1256,15 @@ export function buildRabbitModel(
   const furMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: 0xe8eaf0,
-      roughness: 0.9,
+      roughness: 0.92,
       metalness: 0.0,
       bumpMap: furTextures.bumpMap,
-      bumpScale: 0.0085,
+      bumpScale: 0.011,
       roughnessMap: furTextures.roughnessMap,
-      sheen: 0.72,
-      sheenRoughness: 0.84,
+      sheen: 0.86,
+      sheenRoughness: 0.72,
       sheenColor: new THREE.Color(0xcffafe),
+      envMapIntensity: 0.62,
     })
   );
   furMat.customProgramCacheKey = () => 'rabbit_fur_moon_fresnel_v2';
@@ -1285,19 +1287,21 @@ export function buildRabbitModel(
   const innerEarMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xf4aec2,
-      roughness: 0.85,
+      roughness: 0.88,
       metalness: 0.0,
+      envMapIntensity: 0.55,
     })
   );
 
-  // 戰損迷你騎士半盔材質（霧面鍛造鐵灰：金屬度 0.88、粗糙度 0.42）
+  // 戰損迷你騎士半盔材質（霧面鍛造鐵灰：強化金屬光影對比）
   const knightHelmMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x3b424e,
-      metalness: 0.88,
-      roughness: 0.42,
+      metalness: 0.9,
+      roughness: 0.36,
       bumpMap: metalBumpTex,
-      bumpScale: 0.009,
+      bumpScale: 0.01,
+      envMapIntensity: 1.28,
       side: THREE.DoubleSide,
     })
   );
@@ -1306,10 +1310,11 @@ export function buildRabbitModel(
   const knightSilverMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x566070,
-      metalness: 0.86,
-      roughness: 0.32,
+      metalness: 0.88,
+      roughness: 0.28,
       bumpMap: metalBumpTex,
-      bumpScale: 0.006,
+      bumpScale: 0.007,
+      envMapIntensity: 1.32,
       side: THREE.DoubleSide,
     })
   );
@@ -1317,19 +1322,21 @@ export function buildRabbitModel(
   const darkMetalMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x1b202b,
-      metalness: 0.9,
-      roughness: 0.26,
+      metalness: 0.92,
+      roughness: 0.22,
+      envMapIntensity: 1.35,
     })
   );
 
   const cloakVelvetMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: 0x451238,
-      roughness: 0.82,
-      metalness: 0.05,
-      sheen: 0.9,
-      sheenRoughness: 0.65,
+      roughness: 0.86,
+      metalness: 0.03,
+      sheen: 0.95,
+      sheenRoughness: 0.62,
       sheenColor: new THREE.Color(0xa855f7),
+      envMapIntensity: 0.58,
       side: THREE.DoubleSide,
     })
   );
@@ -1337,8 +1344,9 @@ export function buildRabbitModel(
   const darkGoldMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xcf9e3e,
-      metalness: 0.88,
-      roughness: 0.24,
+      metalness: 0.92,
+      roughness: 0.2,
+      envMapIntensity: 1.38,
     })
   );
 
@@ -1346,8 +1354,9 @@ export function buildRabbitModel(
   const valkyrieSilverMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xd9e2ec,
-      metalness: 0.88,
-      roughness: 0.2,
+      metalness: 0.9,
+      roughness: 0.18,
+      envMapIntensity: 1.35,
       side: THREE.DoubleSide,
     })
   );
@@ -1355,12 +1364,13 @@ export function buildRabbitModel(
   const valkyrieWingMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: 0xf4f7fb,
-      roughness: 0.38,
-      metalness: 0.14,
-      clearcoat: 0.36,
+      roughness: 0.42,
+      metalness: 0.1,
+      clearcoat: 0.34,
       clearcoatRoughness: 0.28,
-      sheen: 0.55,
+      sheen: 0.65,
       sheenColor: new THREE.Color(0xe0f2fe),
+      envMapIntensity: 0.85,
     })
   );
 
@@ -1368,9 +1378,9 @@ export function buildRabbitModel(
     new THREE.MeshStandardMaterial({
       color: 0x67e8f9,
       emissive: 0x06b6d4,
-      emissiveIntensity: 2.35,
-      roughness: 0.14,
-      metalness: 0.16,
+      emissiveIntensity: 2.65,
+      roughness: 0.12,
+      metalness: 0.18,
     })
   );
 
@@ -1378,8 +1388,9 @@ export function buildRabbitModel(
   const crusaderIronMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x323947,
-      metalness: 0.72,
-      roughness: 0.42,
+      metalness: 0.78,
+      roughness: 0.36,
+      envMapIntensity: 1.2,
       flatShading: true,
       side: THREE.DoubleSide,
     })
@@ -1388,8 +1399,9 @@ export function buildRabbitModel(
   const crusaderGoldMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xc89b3c,
-      metalness: 0.85,
-      roughness: 0.26,
+      metalness: 0.9,
+      roughness: 0.22,
+      envMapIntensity: 1.35,
       flatShading: true,
     })
   );
@@ -1734,18 +1746,20 @@ export function buildRabbitModel(
   const astralBlueArmorMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x1d4ed8,
-      metalness: 0.82,
-      roughness: 0.28,
+      metalness: 0.86,
+      roughness: 0.24,
       bumpMap: metalBumpTex,
-      bumpScale: 0.005,
+      bumpScale: 0.006,
+      envMapIntensity: 1.32,
       side: THREE.DoubleSide,
     })
   );
   const astralGoldMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xfacc15,
-      metalness: 0.9,
-      roughness: 0.22,
+      metalness: 0.92,
+      roughness: 0.19,
+      envMapIntensity: 1.38,
       side: THREE.DoubleSide,
     })
   );
@@ -1753,19 +1767,19 @@ export function buildRabbitModel(
     new THREE.MeshStandardMaterial({
       color: 0x10b981,
       emissive: 0x059669,
-      emissiveIntensity: 1.15,
-      roughness: 0.14,
-      metalness: 0.18,
+      emissiveIntensity: 1.45,
+      roughness: 0.12,
+      metalness: 0.2,
     })
   );
   const astralLightWingMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xe0f2fe,
       emissive: 0x38bdf8,
-      emissiveIntensity: 1.65,
+      emissiveIntensity: 1.9,
       transparent: true,
-      opacity: 0.85,
-      roughness: 0.2,
+      opacity: 0.86,
+      roughness: 0.18,
       metalness: 0.1,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -1775,20 +1789,22 @@ export function buildRabbitModel(
   const hunterCoatMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: 0x1f242d,
-      roughness: 0.78,
-      metalness: 0.12,
-      sheen: 0.4,
+      roughness: 0.84,
+      metalness: 0.08,
+      sheen: 0.55,
       sheenColor: new THREE.Color(0x4b5563),
+      envMapIntensity: 0.6,
       side: THREE.DoubleSide,
     })
   );
   const hunterCrimsonMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: 0x7f1d1d,
-      roughness: 0.82,
-      metalness: 0.05,
-      sheen: 0.75,
+      roughness: 0.86,
+      metalness: 0.04,
+      sheen: 0.85,
       sheenColor: new THREE.Color(0xef4444),
+      envMapIntensity: 0.58,
       side: THREE.DoubleSide,
     })
   );
@@ -1797,23 +1813,25 @@ export function buildRabbitModel(
       color: 0xef4444,
       emissive: 0x991b1b,
       emissiveIntensity: 0.35,
-      roughness: 0.48,
-      metalness: 0.05,
+      roughness: 0.58,
+      metalness: 0.04,
       side: THREE.DoubleSide,
     })
   );
   const hunterStrapMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x5c3a21,
-      roughness: 0.68,
-      metalness: 0.08,
+      roughness: 0.72,
+      metalness: 0.06,
+      envMapIntensity: 0.65,
     })
   );
   const hunterSilverMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x9ca3af,
-      metalness: 0.88,
-      roughness: 0.25,
+      metalness: 0.9,
+      roughness: 0.21,
+      envMapIntensity: 1.32,
     })
   );
 
@@ -1822,45 +1840,50 @@ export function buildRabbitModel(
     new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
       map: mikoSakuraTex,
-      roughness: 0.82,
-      metalness: 0.04,
-      sheen: 0.55,
+      roughness: 0.85,
+      metalness: 0.03,
+      sheen: 0.65,
       sheenColor: new THREE.Color(0xfda4af),
+      envMapIntensity: 0.62,
       side: THREE.DoubleSide,
     })
   );
   const mikoVermilionMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: 0xdc2626,
-      roughness: 0.76,
-      metalness: 0.05,
-      sheen: 0.6,
+      roughness: 0.8,
+      metalness: 0.04,
+      sheen: 0.72,
       sheenColor: new THREE.Color(0xfca5a5),
+      envMapIntensity: 0.62,
       side: THREE.DoubleSide,
     })
   );
   const mikoWhiteMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xfff1f2,
-      roughness: 0.85,
+      roughness: 0.88,
       metalness: 0.02,
+      envMapIntensity: 0.58,
       side: THREE.DoubleSide,
     })
   );
   const mikoGoldMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xfbbf24,
-      metalness: 0.86,
-      roughness: 0.24,
+      metalness: 0.9,
+      roughness: 0.2,
+      envMapIntensity: 1.35,
     })
   );
   const foxPorcelainMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
-      roughness: 0.3,
+      roughness: 0.26,
       metalness: 0.04,
-      clearcoat: 0.65,
-      clearcoatRoughness: 0.2,
+      clearcoat: 0.75,
+      clearcoatRoughness: 0.16,
+      envMapIntensity: 1.15,
       side: THREE.DoubleSide,
     })
   );
@@ -3211,16 +3234,17 @@ export function buildRabbitModel(
     new THREE.MeshStandardMaterial({
       color: 0x252d3d,
       metalness: 0.94,
-      roughness: 0.2,
+      roughness: 0.17,
+      envMapIntensity: 1.38,
     })
   );
   const bladeRuneMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x67e8f9,
       emissive: 0x06b6d4,
-      emissiveIntensity: 2.35,
-      roughness: 0.2,
-      metalness: 0.1,
+      emissiveIntensity: 2.65,
+      roughness: 0.16,
+      metalness: 0.14,
     })
   );
 
@@ -4477,9 +4501,10 @@ export function buildRabbitModel(
 
   const contactShadowMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: 0x020409,
+      map: getSoftContactShadowTexture(),
+      color: 0xffffff,
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.64,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -4487,7 +4512,7 @@ export function buildRabbitModel(
     })
   );
   const contactShadow = new THREE.Mesh(
-    trackGeo(new THREE.CircleGeometry(0.46, 24)),
+    trackGeo(new THREE.CircleGeometry(0.62, 24)),
     contactShadowMat
   );
   contactShadow.rotation.x = -Math.PI / 2;

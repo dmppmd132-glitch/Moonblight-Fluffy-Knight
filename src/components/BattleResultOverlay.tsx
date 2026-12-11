@@ -23,6 +23,7 @@ export interface BattleResultOverlayProps {
   activeResonanceLabel?: string;
   newlyUnlockedCosmetics?: readonly string[];
   bossRushSummary?: BossRushResultSummary | null;
+  temperedActive?: boolean;
   onReturnToCampfire: () => void;
 }
 
@@ -36,6 +37,7 @@ export const BattleResultOverlay: React.FC<BattleResultOverlayProps> = ({
   activeResonanceLabel,
   newlyUnlockedCosmetics,
   bossRushSummary,
+  temperedActive,
   onReturnToCampfire,
 }) => {
   const isVictory = battleResult === 'victory';
@@ -57,9 +59,16 @@ export const BattleResultOverlay: React.FC<BattleResultOverlayProps> = ({
       >
         {/* 魂系結算大字標語 */}
         <div className="w-full flex flex-col items-center gap-1.5">
-          <span className="text-[11px] font-semibold tracking-[0.26em] uppercase text-slate-400">
-            {mapName}
-          </span>
+          <div className="flex items-center justify-center gap-2 flex-wrap">
+            <span className="text-[11px] font-semibold tracking-[0.26em] uppercase text-slate-400">
+              {mapName}
+            </span>
+            {temperedActive && (
+              <span className="px-2 py-0.5 rounded border border-rose-400/60 bg-rose-500/20 text-[10px] font-bold text-rose-200">
+                🩸 歷戰・血月 (+40% 碎片)
+              </span>
+            )}
+          </div>
           <h2
             className={`text-2xl sm:text-3xl font-black tracking-[0.14em] ${
               isVictory

@@ -52,6 +52,23 @@ import {
   type ResonanceLockState,
   type ThemeSetId,
 } from '../systems/fashionResonance';
+import {
+  ECLIPSE_FAMILIARS,
+  isValidEclipseFamiliarId,
+  type EclipseFamiliarId,
+} from '../systems/eclipseFamiliar';
+import {
+  applyBestiaryRunUpdate,
+  BESTIARY_MILESTONES,
+  createEmptyBestiaryState,
+  normalizeBestiaryState,
+  type BestiaryEncounterInput,
+  type BestiaryState,
+} from '../systems/huntingBestiary';
+import {
+  isValidGraphicsQualityMode,
+  type GraphicsQualityMode,
+} from '../systems/visualAtmosphere';
 
 export {
   CLOAK_CONFIGS,
@@ -64,8 +81,11 @@ export {
   SPIRIT_SKILL_CONFIGS,
   SPIRIT_SKILL_ORDER,
   type AnyCosmeticId,
+  type BestiaryState,
   type CosmeticCategory,
+  type EclipseFamiliarId,
   type EquippedCosmetics,
+  type GraphicsQualityMode,
   type SpiritCosmeticId,
   type SpiritSkillId,
 };
@@ -119,6 +139,16 @@ export interface SaveData {
   weaponRefinements: Record<WeaponId, number>;
   /** 自由幻化共鳴鎖定設定（鎖定已啟用的 2/4 件套裝效果，同時自由混搭外表） */
   resonanceLock: ResonanceLockState;
+  /** 已解鎖隨行月蝕使魔列表 */
+  unlockedFamiliars: EclipseFamiliarId[];
+  /** 目前出戰隨行月蝕使魔 */
+  equippedFamiliar: EclipseFamiliarId;
+  /** 巨獸狩獵圖鑑與兵器統計紀錄 */
+  bestiary: BestiaryState;
+  /** 是否啟用「歷戰・血月」高難度挑戰模式 */
+  temperedBloodmoonEnabled: boolean;
+  /** 畫面質感檔位（'high' 高畫質 / 'balanced' 60FPS 穩跑） */
+  graphicsQuality: GraphicsQualityMode;
 }
 
 export interface BattleProgressInput {
@@ -129,6 +159,9 @@ export interface BattleProgressInput {
   bossDefeated?: BossType | null;
   maxCombo?: number;
   shardsEarned?: number;
+  weaponUsed?: WeaponId;
+  temperedVictory?: boolean;
+  bestiaryEncounters?: readonly BestiaryEncounterInput[];
 }
 
 export interface BossRushRecordInput {
@@ -142,6 +175,9 @@ export interface BossRushRecordInput {
   defeatedBosses?: readonly BossType[];
   /** 本場試煉期間最高連擊數 */
   maxCombo?: number;
+  weaponUsed?: WeaponId;
+  temperedVictory?: boolean;
+  bestiaryEncounters?: readonly BestiaryEncounterInput[];
 }
 
 export interface BossRushRecordResult extends CosmeticUnlockResult {
@@ -193,6 +229,11 @@ const DEFAULT_SAVE_DATA: SaveData = {
   huntingMaterials: createEmptyHuntingMaterials(),
   weaponRefinements: { ...DEFAULT_WEAPON_LEVELS },
   resonanceLock: { enabled: false, setId: null },
+  unlockedFamiliars: ['shadow_fluff'],
+  equippedFamiliar: 'shadow_fluff',
+  bestiary: createEmptyBestiaryState(),
+  temperedBloodmoonEnabled: false,
+  graphicsQuality: 'high',
 };
 
 const VALID_BOSS_TYPES: ReadonlySet<string> = new Set<BossType>([
@@ -301,6 +342,13 @@ function cloneSaveData(data: SaveData): SaveData {
     huntingMaterials: { ...data.huntingMaterials },
     weaponRefinements: { ...data.weaponRefinements },
     resonanceLock: { ...data.resonanceLock },
+    unlockedFamiliars: [...data.unlockedFamiliars],
+    equippedFamiliar: data.equippedFamiliar,
+    bestiary: normalizeBestiaryState(data.bestiary),
+    temperedBloodmoonEnabled: Boolean(data.temperedBloodmoonEnabled),
+    graphicsQuality: isValidGraphicsQualityMode(data.graphicsQuality)
+      ? data.graphicsQuality
+      : 'high',
   };
 }
 
@@ -492,6 +540,26 @@ function normalizeSaveData(raw: unknown): SaveData {
     setId: lockedSetId,
   };
 
+  const unlockedFamiliarSet = new Set<EclipseFamiliarId>(['shadow_fluff']);
+  if (Array.isArray(record.unlockedFamiliars)) {
+    for (const item of record.unlockedFamiliars) {
+      if (isValidEclipseFamiliarId(item)) {
+        unlockedFamiliarSet.add(item);
+      }
+    }
+  }
+  const unlockedFamiliars = Array.from(unlockedFamiliarSet);
+  const equippedFamiliar: EclipseFamiliarId =
+    isValidEclipseFamiliarId(record.equippedFamiliar) &&
+    unlockedFamiliarSet.has(record.equippedFamiliar)
+      ? record.equippedFamiliar
+      : 'shadow_fluff';
+  const bestiary = normalizeBestiaryState(record.bestiary);
+  const temperedBloodmoonEnabled = Boolean(record.temperedBloodmoonEnabled);
+  const graphicsQuality: GraphicsQualityMode = isValidGraphicsQualityMode(record.graphicsQuality)
+    ? record.graphicsQuality
+    : 'high';
+
   return {
     shards,
     unlockedSkins,
@@ -517,6 +585,11 @@ function normalizeSaveData(raw: unknown): SaveData {
     huntingMaterials,
     weaponRefinements,
     resonanceLock,
+    unlockedFamiliars,
+    equippedFamiliar,
+    bestiary,
+    temperedBloodmoonEnabled,
+    graphicsQuality,
   };
 }
 
@@ -699,6 +772,13 @@ class SaveManager {
       bossSet.add(progress.bossDefeated);
     }
 
+    const updatedBestiary = applyBestiaryRunUpdate(current.bestiary, {
+      weaponId: progress.weaponUsed,
+      countWeaponSortie: Boolean(progress.victory && progress.stageCleared),
+      temperedVictory: Boolean(progress.temperedVictory && progress.victory && progress.stageCleared),
+      encounters: progress.bestiaryEncounters,
+    });
+
     const next: SaveData = {
       ...current,
       shards: Math.max(0, current.shards + earnedShards),
@@ -706,6 +786,7 @@ class SaveManager {
       bestCombo: Math.max(current.bestCombo, runCombo),
       clearedMaps: Array.from(clearedSet),
       defeatedBosses: Array.from(bossSet),
+      bestiary: updatedBestiary,
     };
 
     return this.evaluateAndUnlockCosmetics(next);
@@ -755,6 +836,13 @@ class SaveManager {
 
     const nextBestTimeSec = isNewBestTime ? validTimeSec : current.bossRushBestTimeSec;
 
+    const updatedBestiary = applyBestiaryRunUpdate(current.bestiary, {
+      weaponId: input.weaponUsed,
+      countWeaponSortie: clearedWaves > 0,
+      temperedVictory: Boolean(input.temperedVictory && clearedWaves >= 3),
+      encounters: input.bestiaryEncounters,
+    });
+
     const next: SaveData = {
       ...current,
       shards: Math.max(0, current.shards + earnedShards),
@@ -763,6 +851,7 @@ class SaveManager {
       defeatedBosses: Array.from(bossSet),
       bossRushBestWave: nextBestWave,
       bossRushBestTimeSec: nextBestTimeSec,
+      bestiary: updatedBestiary,
     };
 
     const evaluated = this.evaluateAndUnlockCosmetics(next);
@@ -1116,6 +1205,92 @@ class SaveManager {
         enabled: Boolean(lockState.enabled && validSetId),
         setId: validSetId,
       },
+    };
+    this.persist(updated);
+    return { success: true, data: cloneSaveData(updated) };
+  }
+
+  public unlockAndEquipFamiliar(
+    familiarId: EclipseFamiliarId
+  ): { success: boolean; data: SaveData; unlockedNew: boolean } {
+    if (!isValidEclipseFamiliarId(familiarId)) {
+      return { success: false, data: this.load(), unlockedNew: false };
+    }
+    const current = this.load();
+    if (current.unlockedFamiliars.includes(familiarId)) {
+      const updated: SaveData = {
+        ...current,
+        equippedFamiliar: familiarId,
+      };
+      this.persist(updated);
+      return { success: true, data: cloneSaveData(updated), unlockedNew: false };
+    }
+
+    const cost = ECLIPSE_FAMILIARS[familiarId].unlockCost;
+    if (current.shards < cost) {
+      return { success: false, data: cloneSaveData(current), unlockedNew: false };
+    }
+
+    const updated: SaveData = {
+      ...current,
+      shards: current.shards - cost,
+      unlockedFamiliars: [...current.unlockedFamiliars, familiarId],
+      equippedFamiliar: familiarId,
+    };
+    this.persist(updated);
+    return { success: true, data: cloneSaveData(updated), unlockedNew: true };
+  }
+
+  public claimBestiaryMilestone(milestoneId: string): { success: boolean; data: SaveData } {
+    const milestone = BESTIARY_MILESTONES.find((m) => m.id === milestoneId);
+    if (!milestone) {
+      return { success: false, data: this.load() };
+    }
+    const current = this.load();
+    if (current.bestiary.claimedMilestones.includes(milestoneId)) {
+      return { success: false, data: cloneSaveData(current) };
+    }
+    if (milestone.getProgress(current.bestiary) < milestone.target) {
+      return { success: false, data: cloneSaveData(current) };
+    }
+
+    const nextMats = { ...current.huntingMaterials };
+    if (milestone.reward.materials) {
+      mergeHuntingMaterialDrops(nextMats, milestone.reward.materials);
+    }
+
+    const nextBestiary: BestiaryState = {
+      ...current.bestiary,
+      claimedMilestones: [...current.bestiary.claimedMilestones, milestoneId],
+    };
+
+    const next: SaveData = {
+      ...current,
+      shards: current.shards + milestone.reward.shards,
+      totalShardsCollected: current.totalShardsCollected + milestone.reward.shards,
+      huntingMaterials: nextMats,
+      bestiary: nextBestiary,
+    };
+    const evaluated = this.evaluateAndUnlockCosmetics(next);
+    return { success: true, data: evaluated.data };
+  }
+
+  public setTemperedBloodmoonEnabled(enabled: boolean): { success: boolean; data: SaveData } {
+    const current = this.load();
+    const updated: SaveData = {
+      ...current,
+      temperedBloodmoonEnabled: Boolean(enabled),
+    };
+    this.persist(updated);
+    return { success: true, data: cloneSaveData(updated) };
+  }
+
+  public setGraphicsQuality(mode: GraphicsQualityMode): { success: boolean; data: SaveData } {
+    const current = this.load();
+    const nextMode: GraphicsQualityMode = isValidGraphicsQualityMode(mode) ? mode : 'high';
+    const updated: SaveData = {
+      ...current,
+      graphicsQuality: nextMode,
     };
     this.persist(updated);
     return { success: true, data: cloneSaveData(updated) };

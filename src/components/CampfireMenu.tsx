@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   Compass,
   Flame,
   Lock,
@@ -26,11 +27,15 @@ import type { WeaponType } from '../game/rabbitModel';
 import type { CloakId, SkinId } from '../game/skinConfigs';
 import { soundManager } from '../game/sound';
 import type { WeaponId } from '../game/weapons';
+import type { EclipseFamiliarId } from '../systems/eclipseFamiliar';
 import type { ResonanceLockState } from '../systems/fashionResonance';
+import { getClaimableBestiaryMilestoneCount } from '../systems/huntingBestiary';
+import { TEMPERED_BLOODMOON_CONFIG } from '../systems/temperedBloodmoon';
+import { BestiaryPanel } from './BestiaryPanel';
 import { ForgePanel } from './ForgePanel';
 import { WardrobePanel } from './WardrobePanel';
 
-export type CampfireMenuMode = CampfireCameraMode | 'map_select' | 'forge';
+export type CampfireMenuMode = CampfireCameraMode | 'map_select' | 'forge' | 'bestiary';
 
 export interface CampfireMenuProps {
   /** 目前場景鏡頭與介面模式：主選單、衣櫃預覽、鍛造台或關卡選擇 */
@@ -75,12 +80,20 @@ export interface CampfireMenuProps {
   onUnlockOrEquipSpiritCosmetic?: (cosmeticId: SpiritCosmeticId) => void;
   /** 點擊切換隨行星靈輔助技能（二選一） */
   onEquipSpiritSkill?: (skillId: SpiritSkillId) => void;
+  /** 點擊解鎖或切換隨行月蝕使魔 */
+  onUnlockOrEquipFamiliar?: (familiarId: EclipseFamiliarId) => void;
+  /** 領取狩獵圖鑑里程碑獎勵 */
+  onClaimBestiaryMilestone?: (milestoneId: string) => void;
+  /** 切換歷戰・血月挑戰模式 */
+  onSetTemperedEnabled?: (enabled: boolean) => void;
   /** 切換預覽武器（向下相容） */
   onSelectWeapon?: (weapon: WeaponType) => void;
   /** 衣櫃預覽一鍵轉向背面／正面 */
   onFlipWardrobePreview?: () => void;
   /** 衣櫃預覽重置為正面 */
   onResetWardrobePreview?: () => void;
+  /** 切換畫質檔位（高畫質 / 60FPS 穩跑） */
+  onToggleGraphicsQuality?: () => void;
   /** 切換音效靜音狀態 */
   onToggleMute: () => void;
 }
@@ -110,11 +123,17 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
   onSetResonanceLock,
   onUnlockOrEquipSpiritCosmetic,
   onEquipSpiritSkill,
+  onUnlockOrEquipFamiliar,
+  onClaimBestiaryMilestone,
+  onSetTemperedEnabled,
   onFlipWardrobePreview,
   onResetWardrobePreview,
+  onToggleGraphicsQuality,
   onToggleMute,
 }) => {
   const [mapTab, setMapTab] = useState<'stages' | 'boss_rush'>('stages');
+  const claimableMilestones = getClaimableBestiaryMilestoneCount(saveData.bestiary);
+  const temperedEnabled = Boolean(saveData.temperedBloodmoonEnabled);
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] sm:pt-[max(1rem,env(safe-area-inset-top))] sm:pr-[max(1.25rem,env(safe-area-inset-right))] sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:pl-[max(1.25rem,env(safe-area-inset-left))] select-none">
@@ -141,6 +160,17 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
             <span aria-hidden="true">💎</span>
             <span className="whitespace-nowrap">微光碎片：{saveData.shards}</span>
           </div>
+
+          {onToggleGraphicsQuality && (
+            <button
+              type="button"
+              onClick={onToggleGraphicsQuality}
+              aria-label={`切換畫質模式（目前：${saveData.graphicsQuality === 'balanced' ? '60FPS 穩跑' : '高畫質'}）`}
+              className="h-10 px-3 rounded-lg border border-slate-400/25 bg-slate-950/82 text-slate-100 hover:border-amber-300/50 hover:bg-slate-900/90 active:scale-95 transition-all duration-150 flex items-center gap-1.5 text-xs sm:text-sm font-medium cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+            >
+              <span>{saveData.graphicsQuality === 'balanced' ? '⚡ 60FPS' : '✨ 高畫質'}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -217,6 +247,30 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
               </span>
             </div>
           </button>
+
+          <button
+            type="button"
+            onClick={() => onChangeMode('bestiary')}
+            className="group w-full px-4 py-3 rounded-xl border border-rose-400/30 bg-slate-950/82 text-left hover:border-rose-300/75 hover:bg-slate-900/90 active:scale-[0.98] transition-all duration-200 shadow-[0_12px_30px_rgba(0,0,0,0.45)] cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-semibold tracking-wide text-rose-100 group-hover:text-white flex items-center gap-1.5 whitespace-nowrap">
+                <BookOpen className="w-4 h-4 text-rose-300 shrink-0" aria-hidden="true" />
+                <span>狩獵圖鑑</span>
+                {claimableMilestones > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-400/25 border border-amber-300/60 text-[10px] font-bold text-amber-200 tabular-nums">
+                    +{claimableMilestones}
+                  </span>
+                )}
+              </span>
+              <span
+                aria-hidden="true"
+                className="text-rose-300/70 group-hover:text-rose-200 group-hover:translate-x-0.5 transition-all duration-200 text-sm"
+              >
+                →
+              </span>
+            </div>
+          </button>
         </nav>
       )}
 
@@ -283,6 +337,16 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
           onRefineWeapon={onRefineWeapon}
           onUnlockOrEquipSpiritCosmetic={onUnlockOrEquipSpiritCosmetic}
           onEquipSpiritSkill={onEquipSpiritSkill}
+          onUnlockOrEquipFamiliar={onUnlockOrEquipFamiliar}
+        />
+      )}
+
+      {/* 右側滑出狩獵圖鑑面板 */}
+      {mode === 'bestiary' && (
+        <BestiaryPanel
+          saveData={saveData}
+          onClose={() => onChangeMode('menu')}
+          onClaimMilestone={onClaimBestiaryMilestone}
         />
       )}
 
@@ -357,6 +421,48 @@ export const CampfireMenu: React.FC<CampfireMenuProps> = ({
 
             {/* 中間獨立垂直捲動內容區 */}
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-4 sm:p-5 flex flex-col gap-3">
+              {/* 歷戰・血月挑戰模式切換卡（適用迷霧關卡與月蝕試煉） */}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={temperedEnabled}
+                onClick={() => {
+                  soundManager.unlock();
+                  soundManager.playUiClick(temperedEnabled ? 0.94 : 1.12);
+                  onSetTemperedEnabled?.(!temperedEnabled);
+                }}
+                className={`w-full rounded-xl border p-3 text-left transition-all duration-150 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 ${
+                  temperedEnabled
+                    ? 'border-rose-400/75 bg-gradient-to-r from-rose-950/65 via-slate-900/90 to-red-950/45 shadow-[0_0_20px_rgba(244,63,94,0.2)]'
+                    : 'border-slate-600/40 bg-slate-900/65 hover:border-rose-400/40'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs sm:text-sm font-bold text-rose-100">
+                        {TEMPERED_BLOODMOON_CONFIG.badgeText}
+                      </span>
+                      <span className="text-[10px] tracking-wider uppercase text-rose-300/80">
+                        {TEMPERED_BLOODMOON_CONFIG.subtitle}
+                      </span>
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 px-2 py-0.5 rounded-md border text-[10.5px] font-bold whitespace-nowrap ${
+                      temperedEnabled
+                        ? 'border-rose-300/80 bg-rose-500/30 text-rose-100'
+                        : 'border-slate-600 bg-slate-800/80 text-slate-400'
+                    }`}
+                  >
+                    {temperedEnabled ? '已開啟 · +40% 碎片' : '標準難度'}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] leading-snug text-slate-300/85">
+                  Boss 血量 +28% · 傷害 +32% · 攻勢加速 ｜ 稀有素材爆率↑ · 結算碎片 +40%
+                </p>
+              </button>
+
               {mapTab === 'boss_rush' ? (
                 <article className="rounded-xl border border-amber-300/50 bg-gradient-to-b from-slate-900/85 via-slate-950/90 to-amber-950/25 p-4 flex flex-col gap-3 shadow-[0_0_24px_rgba(251,191,36,0.12)]">
                   <div className="flex items-start justify-between gap-2.5">

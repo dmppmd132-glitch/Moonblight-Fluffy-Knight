@@ -85,7 +85,7 @@ export function createSkyRuinsWorld(
   scene.background = new THREE.Color(mapConfig.fogColor);
   scene.fog = new THREE.FogExp2(mapConfig.fogColor, Math.min(mapConfig.fogDensity, 0.0085));
 
-  const moonLight = new THREE.DirectionalLight(mapConfig.moonlightColor, 2.55);
+  const moonLight = new THREE.DirectionalLight(mapConfig.moonlightColor, 2.75);
   moonLight.position.set(-20, 38, 48);
   moonLight.target.position.set(0, 0, 66);
   moonLight.castShadow = enableShadows;
@@ -102,10 +102,17 @@ export function createSkyRuinsWorld(
   addToScene(moonLight);
   addToScene(moonLight.target);
 
+  // 蒼穹側背冷青輪廓光（強化浮空白石遺跡與角色銀甲剪影邊緣）
+  const rimLight = new THREE.DirectionalLight(0x7dd3fc, 1.38);
+  rimLight.position.set(22, 20, 86);
+  rimLight.target.position.set(0, 0, 66);
+  addToScene(rimLight);
+  addToScene(rimLight.target);
+
   const hemiLight = addToScene(
-    new THREE.HemisphereLight(0xc7d2fe, 0x0b1124, 0.96)
+    new THREE.HemisphereLight(0xc7d2fe, 0x0b1124, 1.02)
   );
-  const ambientLight = addToScene(new THREE.AmbientLight(mapConfig.ambientColor, 0.62));
+  const ambientLight = addToScene(new THREE.AmbientLight(mapConfig.ambientColor, 0.42));
 
   // 遠方「月蝕星海」天體與星空（關閉霧效使星光與日蝕金環清晰映照浮空遺蹟）
   const starCount = 420;
@@ -320,9 +327,10 @@ export function createSkyRuinsWorld(
       color: 0xdbe3ef,
       map: whiteStoneTex.map,
       bumpMap: whiteStoneTex.bumpMap,
-      bumpScale: 0.08,
-      roughness: 0.66,
-      metalness: 0.12,
+      bumpScale: 0.1,
+      roughness: 0.72,
+      metalness: 0.08,
+      envMapIntensity: 0.72,
       side: THREE.FrontSide,
     })
   );
@@ -332,9 +340,10 @@ export function createSkyRuinsWorld(
       color: 0xeaf0fa,
       map: altarMarbleTex.map,
       bumpMap: altarMarbleTex.bumpMap,
-      bumpScale: 0.06,
-      roughness: 0.54,
-      metalness: 0.16,
+      bumpScale: 0.08,
+      roughness: 0.48,
+      metalness: 0.15,
+      envMapIntensity: 0.96,
       side: THREE.FrontSide,
     })
   );
@@ -344,9 +353,10 @@ export function createSkyRuinsWorld(
       color: 0xcbd5e1,
       map: whiteStoneTex.map,
       bumpMap: whiteStoneTex.bumpMap,
-      bumpScale: 0.08,
-      roughness: 0.68,
-      metalness: 0.14,
+      bumpScale: 0.1,
+      roughness: 0.74,
+      metalness: 0.1,
+      envMapIntensity: 0.7,
       side: THREE.FrontSide,
     })
   );
@@ -354,8 +364,9 @@ export function createSkyRuinsWorld(
   const islandUnderMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x334155,
-      roughness: 0.9,
-      metalness: 0.1,
+      roughness: 0.94,
+      metalness: 0.05,
+      envMapIntensity: 0.4,
       flatShading: true,
       side: THREE.FrontSide,
     })
@@ -364,8 +375,9 @@ export function createSkyRuinsWorld(
   const darkTrimMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x1e293b,
-      roughness: 0.55,
-      metalness: 0.38,
+      roughness: 0.48,
+      metalness: 0.48,
+      envMapIntensity: 0.92,
       side: THREE.FrontSide,
     })
   );
@@ -374,9 +386,10 @@ export function createSkyRuinsWorld(
     new THREE.MeshStandardMaterial({
       color: 0xd9ab48,
       emissive: 0x6b4506,
-      emissiveIntensity: 0.42,
-      roughness: 0.25,
-      metalness: 0.88,
+      emissiveIntensity: 0.46,
+      roughness: 0.21,
+      metalness: 0.92,
+      envMapIntensity: 1.38,
       side: THREE.FrontSide,
     })
   );
@@ -385,9 +398,10 @@ export function createSkyRuinsWorld(
     new THREE.MeshStandardMaterial({
       color: 0xd9ab48,
       emissive: 0x6b4506,
-      emissiveIntensity: 0.42,
-      roughness: 0.26,
-      metalness: 0.88,
+      emissiveIntensity: 0.46,
+      roughness: 0.22,
+      metalness: 0.92,
+      envMapIntensity: 1.38,
       side: THREE.FrontSide,
       depthWrite: false,
       polygonOffset: true,
@@ -399,8 +413,9 @@ export function createSkyRuinsWorld(
   const whiteColumnMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xe6ecf5,
-      roughness: 0.48,
-      metalness: 0.1,
+      roughness: 0.46,
+      metalness: 0.08,
+      envMapIntensity: 0.85,
       side: THREE.FrontSide,
     })
   );
@@ -409,8 +424,8 @@ export function createSkyRuinsWorld(
     new THREE.MeshStandardMaterial({
       color: 0xe0f2fe,
       emissive: 0x38bdf8,
-      emissiveIntensity: 2.0,
-      roughness: 0.18,
+      emissiveIntensity: 2.3,
+      roughness: 0.16,
       metalness: 0.24,
       side: THREE.FrontSide,
     })
@@ -1726,6 +1741,8 @@ export function createSkyRuinsWorld(
     if (followTarget) {
       moonLight.position.set(followTarget.x - 18, followTarget.y + 32, followTarget.z - 16);
       moonLight.target.position.set(followTarget.x, followTarget.y, followTarget.z);
+      rimLight.position.set(followTarget.x + 22, followTarget.y + 20, followTarget.z + 20);
+      rimLight.target.position.set(followTarget.x, followTarget.y, followTarget.z);
     }
   }
 
@@ -2031,10 +2048,17 @@ export function createSkyRuinsWorld(
     hemiLight.dispose();
     ambientLight.dispose();
     moonLight.dispose();
+    rimLight.dispose();
   }
 
   return {
     moonLight,
+    rimLight,
+    hemiLight,
+    ambientLight,
+    setDustOpacity: (scale: number) => {
+      moteMat.opacity = 0.72 * Math.max(0.2, Math.min(1, scale));
+    },
     update,
     updateCombatInteractions,
     getGroundHeight,

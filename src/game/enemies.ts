@@ -5,6 +5,7 @@ import type { SwordHitbox } from './player';
 import { isMythicWalkablePoint } from './world';
 import { spawnBreakPopup, spawnDamagePopup } from './combatPopups';
 import { createEnemyHud, type EnemyHudProjectionItem } from './enemyHud';
+import { getSoftContactShadowTexture } from '../systems/visualAtmosphere';
 
 export interface EnemyObstacle {
   x: number;
@@ -417,7 +418,7 @@ export function createEnemyManager(
     aura: new THREE.RingGeometry(0.48, 0.62, 24),
     eliteHalo: new THREE.RingGeometry(0.76, 0.94, 32),
     eliteCrown: new THREE.TorusGeometry(0.54, 0.055, 8, 28),
-    shadow: new THREE.CircleGeometry(0.55, 20),
+    shadow: new THREE.CircleGeometry(0.68, 20),
     particle: new THREE.OctahedronGeometry(0.08, 0),
     lootShard: new THREE.OctahedronGeometry(0.14, 0),
     slamRing: new THREE.RingGeometry(ENEMY_SLAM_RADIUS - 0.16, ENEMY_SLAM_RADIUS, 44),
@@ -449,9 +450,10 @@ export function createEnemyManager(
   };
 
   const shadowMat = new THREE.MeshBasicMaterial({
-    color: 0x020409,
+    map: getSoftContactShadowTexture(),
+    color: 0xffffff,
     transparent: true,
-    opacity: 0.45,
+    opacity: 0.62,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -1,
@@ -461,9 +463,10 @@ export function createEnemyManager(
   const lootShardMat = new THREE.MeshStandardMaterial({
     color: 0x67e8f9,
     emissive: 0x06b6d4,
-    emissiveIntensity: 2.6,
-    roughness: 0.14,
-    metalness: 0.25,
+    emissiveIntensity: 2.9,
+    roughness: 0.12,
+    metalness: 0.3,
+    envMapIntensity: 1.4,
   });
 
   const ENEMY_PARTICLE_POOL_SIZE = 64;
@@ -1341,9 +1344,10 @@ export function createEnemyManager(
           : archetype === 'ranged'
             ? new THREE.Color(0x9a3412)
             : coreBaseEmissive,
-      emissiveIntensity: isBlademaster ? 1.45 : isElite ? 1.55 : coreBaseEmissiveIntensity,
-      roughness: isElite ? 0.25 : 0.35,
-      metalness: isElite ? 0.88 : 0.75,
+      emissiveIntensity: isBlademaster ? 1.55 : isElite ? 1.68 : coreBaseEmissiveIntensity,
+      roughness: isElite ? 0.22 : 0.32,
+      metalness: isElite ? 0.9 : 0.78,
+      envMapIntensity: isElite ? 1.28 : 1.16,
     });
     const spikeMat = new THREE.MeshStandardMaterial({
       color: isBlademaster
@@ -1359,8 +1363,9 @@ export function createEnemyManager(
                 : archetype === 'dasher'
                   ? 0x2e1726
                   : 0x1c192b,
-      roughness: 0.25,
+      roughness: 0.24,
       metalness: 0.88,
+      envMapIntensity: 1.24,
     });
     const baseEyeHex = isBlademaster
       ? 0xf43f5e

@@ -167,16 +167,18 @@ export function buildStarcoreDragonModel(ctx: StarcoreDragonBuilderContext): Sta
   const obsidianMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x181a24,
-      metalness: 0.48,
-      roughness: 0.56,
+      metalness: 0.28,
+      roughness: 0.72,
+      envMapIntensity: 0.72,
       flatShading: true,
     })
   );
   const darkSlateArmorMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x262938,
-      metalness: 0.58,
-      roughness: 0.44,
+      metalness: 0.72,
+      roughness: 0.34,
+      envMapIntensity: 1.25,
       flatShading: true,
     })
   );
@@ -189,18 +191,20 @@ export function buildStarcoreDragonModel(ctx: StarcoreDragonBuilderContext): Sta
       map: crackTex.map,
       emissiveMap: crackTex.emissiveMap,
       emissive: 0xffffff,
-      emissiveIntensity: 1.85,
-      metalness: 0.42,
-      roughness: 0.52,
+      emissiveIntensity: 2.25,
+      metalness: 0.38,
+      roughness: 0.58,
+      envMapIntensity: 0.85,
     })
   );
   const starcoreCrystalMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x67e8f9,
       emissive: 0x38bdf8,
-      emissiveIntensity: 2.35,
-      roughness: 0.14,
-      metalness: 0.25,
+      emissiveIntensity: 2.85,
+      roughness: 0.11,
+      metalness: 0.22,
+      envMapIntensity: 1.45,
       flatShading: true,
     })
   );
@@ -208,8 +212,8 @@ export function buildStarcoreDragonModel(ctx: StarcoreDragonBuilderContext): Sta
     new THREE.MeshStandardMaterial({
       color: 0xfb7185,
       emissive: 0xd946ef,
-      emissiveIntensity: 2.4,
-      roughness: 0.18,
+      emissiveIntensity: 2.8,
+      roughness: 0.15,
       metalness: 0.2,
     })
   );
