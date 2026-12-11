@@ -187,6 +187,51 @@ export function buildThemeHeadgearTemplate(
       return true;
     }
 
+    case 'obsidian_eclipsesun_crown': {
+      const band = new THREE.Mesh(sharedUnitGeos.browBand, primaryMat);
+      band.position.set(0, 0.145, 0.01);
+      group.add(band);
+
+      const goldRing = new THREE.Mesh(sharedUnitGeos.torusThin, secondaryMat);
+      goldRing.scale.setScalar(0.24);
+      goldRing.rotation.x = Math.PI * 0.5 - 0.12;
+      goldRing.position.set(0, 0.28, 0.01);
+      group.add(goldRing);
+
+      const sunDisc = new THREE.Mesh(sharedUnitGeos.octaGem, glowMat);
+      sunDisc.scale.set(0.052, 0.078, 0.03);
+      sunDisc.position.set(0, 0.26, 0.415);
+      group.add(sunDisc);
+
+      const crownHalo = new THREE.Group();
+      crownHalo.position.set(0, 0.34, -0.09);
+      group.add(crownHalo);
+
+      const innerSunRing = new THREE.Mesh(sharedUnitGeos.torusThin, glowMat);
+      innerSunRing.scale.setScalar(0.23);
+      crownHalo.add(innerSunRing);
+
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2;
+        const ray = new THREE.Mesh(sharedUnitGeos.coneSpike, i % 2 === 0 ? glowMat : secondaryMat);
+        ray.scale.set(0.022, 0.11, 0.022);
+        ray.position.set(Math.cos(ang) * 0.27, Math.sin(ang) * 0.27, 0);
+        ray.rotation.z = ang - Math.PI * 0.5;
+        crownHalo.add(ray);
+      }
+
+      animatedTargets.push({
+        rootGroup: group,
+        type: 'rotate_z',
+        obj: crownHalo,
+        base: 0,
+        speed: 0.9,
+        amp: 1,
+        phase: 0,
+      });
+      return true;
+    }
+
     default:
       return false;
   }
@@ -404,6 +449,133 @@ export function buildThemeBackTemplate(
           speed: 3.9,
           amp: 0.12,
           phase: 0,
+        });
+      }
+      return true;
+    }
+
+    case 'eclipsesun_golden_wheel': {
+      const wheelRoot = new THREE.Group();
+      wheelRoot.position.set(0, 0.64, -0.35);
+      group.add(wheelRoot);
+
+      const outerPivot = new THREE.Group();
+      const innerPivot = new THREE.Group();
+      wheelRoot.add(outerPivot);
+      wheelRoot.add(innerPivot);
+
+      const obsidianRing = new THREE.Mesh(sharedUnitGeos.torusThin, primaryMat);
+      obsidianRing.scale.setScalar(0.58);
+      outerPivot.add(obsidianRing);
+
+      const goldRing = new THREE.Mesh(sharedUnitGeos.torusThin, secondaryMat);
+      goldRing.scale.setScalar(0.42);
+      innerPivot.add(goldRing);
+
+      const solarCore = new THREE.Mesh(sharedUnitGeos.octaGem, glowMat);
+      solarCore.scale.set(0.085, 0.12, 0.045);
+      wheelRoot.add(solarCore);
+
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        const wedge = new THREE.Mesh(sharedUnitGeos.coneSpike, i % 2 === 0 ? glowMat : secondaryMat);
+        wedge.scale.set(0.032, 0.17, 0.026);
+        wedge.position.set(Math.cos(ang) * 0.61, Math.sin(ang) * 0.61, 0);
+        wedge.rotation.z = ang - Math.PI * 0.5;
+        outerPivot.add(wedge);
+
+        const innerSpike = new THREE.Mesh(sharedUnitGeos.octaGem, glowMat);
+        innerSpike.scale.set(0.026, 0.05, 0.024);
+        innerSpike.position.set(Math.cos(ang) * 0.42, Math.sin(ang) * 0.42, 0.02);
+        innerPivot.add(innerSpike);
+      }
+
+      animatedTargets.push(
+        { rootGroup: group, type: 'rotate_z', obj: outerPivot, base: 0, speed: 0.68, amp: 1, phase: 0 },
+        { rootGroup: group, type: 'rotate_z', obj: innerPivot, base: 0, speed: -1.15, amp: 1, phase: 0 },
+        { rootGroup: group, type: 'float_y', obj: wheelRoot, base: 0.64, speed: 2.3, amp: 0.034, phase: 0 }
+      );
+      return true;
+    }
+
+    case 'traveler_cloak': {
+      const clothMat = getCachedMat(item.primaryColor, 0.78, 0.12, item.glowColor, 0.08, 0.96, THREE.DoubleSide);
+      const collar = new THREE.Mesh(sharedUnitGeos.boxUnit, secondaryMat);
+      collar.scale.set(0.56, 0.1, 0.16);
+      collar.position.set(0, 0.69, -0.14);
+      group.add(collar);
+
+      const clasp = new THREE.Mesh(sharedUnitGeos.octaGem, glowMat);
+      clasp.scale.set(0.045, 0.045, 0.035);
+      clasp.position.set(0, 0.68, -0.22);
+      group.add(clasp);
+
+      const capePivot = new THREE.Group();
+      capePivot.position.set(0, 0.68, -0.21);
+      capePivot.rotation.x = 0.2;
+      group.add(capePivot);
+
+      const mainDrape = new THREE.Mesh(sharedUnitGeos.boxUnit, clothMat);
+      mainDrape.scale.set(0.62, 0.88, 0.035);
+      mainDrape.position.set(0, -0.44, -0.02);
+      mainDrape.castShadow = true;
+      capePivot.add(mainDrape);
+
+      const trimStripe = new THREE.Mesh(sharedUnitGeos.boxUnit, secondaryMat);
+      trimStripe.scale.set(0.56, 0.06, 0.04);
+      trimStripe.position.set(0, -0.84, -0.02);
+      capePivot.add(trimStripe);
+
+      animatedTargets.push({
+        rootGroup: group,
+        type: 'sway_x',
+        obj: capePivot,
+        base: 0.2,
+        speed: 2.6,
+        amp: 0.08,
+        phase: 0.4,
+      });
+      return true;
+    }
+
+    case 'assassin_cloak': {
+      const cloakMat = getCachedMat(item.primaryColor, 0.72, 0.22, item.secondaryColor, 0.18, 0.95, THREE.DoubleSide);
+      const cowl = new THREE.Mesh(sharedUnitGeos.torusThin, secondaryMat);
+      cowl.scale.setScalar(0.28);
+      cowl.rotation.x = Math.PI * 0.48;
+      cowl.position.set(0, 0.73, -0.04);
+      group.add(cowl);
+
+      const runeBrooch = new THREE.Mesh(sharedUnitGeos.octaGem, glowMat);
+      runeBrooch.scale.set(0.042, 0.068, 0.032);
+      runeBrooch.position.set(0, 0.68, -0.23);
+      group.add(runeBrooch);
+
+      for (const side of [-1, 1]) {
+        const tailPivot = new THREE.Group();
+        tailPivot.position.set(side * 0.13, 0.68, -0.21);
+        tailPivot.rotation.set(0.22, side * 0.08, side * -0.1);
+        group.add(tailPivot);
+
+        const tailBlade = new THREE.Mesh(sharedUnitGeos.boxUnit, cloakMat);
+        tailBlade.scale.set(0.26, 0.94, 0.032);
+        tailBlade.position.set(side * 0.04, -0.46, -0.02);
+        tailBlade.castShadow = true;
+        tailPivot.add(tailBlade);
+
+        const edgeGlow = new THREE.Mesh(sharedUnitGeos.boxUnit, glowMat);
+        edgeGlow.scale.set(0.035, 0.86, 0.036);
+        edgeGlow.position.set(side * 0.15, -0.46, -0.02);
+        tailPivot.add(edgeGlow);
+
+        animatedTargets.push({
+          rootGroup: group,
+          type: 'sway_x',
+          obj: tailPivot,
+          base: 0.22,
+          speed: 3.4,
+          amp: 0.11,
+          phase: side > 0 ? 0.5 : 1.3,
         });
       }
       return true;

@@ -45,16 +45,8 @@ function toHexColor(colorNum: number): string {
 }
 
 const THEME_SET_FILTERS = [
-  '全部',
-  '鬼武龍骨',
-  '聖輝天翼',
-  '幽冥死神',
-  '賽博月兔',
-  '羽翼光翼',
-  '血月神官',
-  '星界機甲',
-  '雷鳴妖狐',
-  '深淵幽靈',
+  '全部', '鬼武龍骨', '聖輝天翼', '幽冥死神', '賽博月兔',
+  '蝕日古神', '羽翼光翼', '血月神官', '星界機甲', '雷鳴妖狐', '深淵幽靈',
 ] as const;
 
 const WING_BACK_TEMPLATES = new Set([
@@ -125,18 +117,12 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
         </div>
 
         <div className="grid grid-cols-4 gap-1" role="tablist" aria-label="衣櫃分類切換">
-          {(
-            [
-              { id: 'headgear', label: '👑 頭飾' },
-              { id: 'back', label: '🪽 背飾' },
-              { id: 'furColor', label: '🎨 毛色' },
-              { id: 'trailStyle', label: '✨ 刀光' },
-              { id: 'skins', label: '🎭 造型' },
-              { id: 'cloaks', label: '🧥 披風' },
-              { id: 'weapons', label: '⚔️ 武器' },
-              { id: 'all', label: '📦 全部' },
-            ] as const
-          ).map((tab) => {
+          {([
+            { id: 'headgear', label: '👑 頭飾' }, { id: 'back', label: '🪽 背飾' },
+            { id: 'furColor', label: '🎨 毛色' }, { id: 'trailStyle', label: '✨ 刀光' },
+            { id: 'skins', label: '🎭 造型' }, { id: 'cloaks', label: '🧥 披風' },
+            { id: 'weapons', label: '⚔️ 武器' }, { id: 'all', label: '📦 全部' },
+          ] as const).map((tab) => {
             const active = wardrobeTab === tab.id;
             return (
               <button
@@ -251,10 +237,10 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
 
               <div className="grid grid-cols-2 gap-1.5">
                 {items.map((item) => {
-                  const isUnlocked =
-                    item.price <= 0 || saveData.unlockedCosmetics.includes(item.id);
+                  const isUnlocked = item.price <= 0 || saveData.unlockedCosmetics.includes(item.id);
+                  const isCraftOnly = Boolean(item.craftOnly) && !isUnlocked;
                   const isEquipped = currentEquippedId === item.id;
-                  const canAfford = saveData.shards >= item.price;
+                  const canAfford = !isCraftOnly && saveData.shards >= item.price;
                   const rarityMeta = COSMETIC_RARITY_LABELS[item.rarity];
 
                   return (
@@ -268,20 +254,13 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
                           onUnequipCosmetic?.(category);
                           return;
                         }
-                        if (!isUnlocked && !canAfford) {
+                        if (isCraftOnly || (!isUnlocked && !canAfford)) {
                           soundManager.playUiLocked();
                           return;
                         }
                         onUnlockOrEquipCosmetic?.(item.id);
                       }}
-                      style={
-                        isEquipped
-                          ? {
-                              borderColor: item.accentHex,
-                              boxShadow: `0 0 14px ${item.accentHex}30`,
-                            }
-                          : undefined
-                      }
+                      style={isEquipped ? { borderColor: item.accentHex, boxShadow: `0 0 14px ${item.accentHex}30` } : undefined}
                       className={`p-2 rounded-xl border text-left transition-all duration-150 cursor-pointer touch-manipulation active:scale-[0.98] flex flex-col justify-between gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                         isEquipped
                           ? 'bg-slate-900/90'
@@ -296,10 +275,7 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
                         <div className="flex items-center justify-between gap-1">
                           <span
                             className="inline-block w-2.5 h-2.5 rounded-sm shrink-0 border border-white/25"
-                            style={{
-                              backgroundColor: item.swatchHex,
-                              boxShadow: `0 0 8px ${item.accentHex}`,
-                            }}
+                            style={{ backgroundColor: item.swatchHex, boxShadow: `0 0 8px ${item.accentHex}` }}
                             aria-hidden="true"
                           />
                           <div className="flex items-center gap-1 min-w-0">
@@ -308,30 +284,20 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
                                 {item.themeSet}
                               </span>
                             )}
-                            <span
-                              className={`text-[9px] px-1.5 py-0.2 rounded border font-semibold shrink-0 ${rarityMeta.badgeClass}`}
-                            >
+                            <span className={`text-[9px] px-1.5 py-0.2 rounded border font-semibold shrink-0 ${rarityMeta.badgeClass}`}>
                               {rarityMeta.label}
                             </span>
                           </div>
                         </div>
-                        <div className="mt-1 text-xs font-semibold text-slate-100 leading-tight truncate">
-                          {item.name}
-                        </div>
-                        <p className="mt-0.5 text-[10px] text-slate-400 leading-snug line-clamp-2">
-                          {item.summary}
-                        </p>
+                        <div className="mt-1 text-xs font-semibold text-slate-100 leading-tight truncate">{item.name}</div>
+                        <p className="mt-0.5 text-[10px] text-slate-400 leading-snug line-clamp-2">{item.summary}</p>
                       </div>
 
                       <div className="pt-1 border-t border-slate-700/40 flex items-center justify-between gap-1">
                         {isEquipped ? (
                           <span
                             className="w-full py-0.5 rounded-md border text-[10px] font-semibold flex items-center justify-center gap-1"
-                            style={{
-                              color: item.accentHex,
-                              borderColor: `${item.accentHex}75`,
-                              backgroundColor: `${item.accentHex}1f`,
-                            }}
+                            style={{ color: item.accentHex, borderColor: `${item.accentHex}75`, backgroundColor: `${item.accentHex}1f` }}
                           >
                             <Check className="w-3 h-3 shrink-0" aria-hidden="true" />
                             <span>穿戴中 · 點擊卸下</span>
@@ -340,14 +306,13 @@ export const WardrobePanel: React.FC<WardrobePanelProps> = ({
                           <span className="w-full py-0.5 rounded-md border border-slate-500/35 bg-slate-800/75 text-[10px] font-medium text-slate-200 text-center">
                             點擊穿戴
                           </span>
+                        ) : isCraftOnly ? (
+                          <span className="w-full py-0.5 rounded-md border border-amber-500/45 bg-amber-950/45 text-[10px] font-semibold text-amber-200/90 flex items-center justify-center gap-1">
+                            <Lock className="w-2.5 h-2.5 shrink-0 opacity-80" aria-hidden="true" />
+                            <span>營火鍛造</span>
+                          </span>
                         ) : (
-                          <span
-                            className={`w-full py-0.5 rounded-md border text-[10px] font-semibold tabular-nums flex items-center justify-center gap-1 ${
-                              canAfford
-                                ? 'border-sky-400/70 bg-sky-500/20 text-sky-100'
-                                : 'border-slate-700/80 bg-slate-900/60 text-slate-400/85'
-                            }`}
-                          >
+                          <span className={`w-full py-0.5 rounded-md border text-[10px] font-semibold tabular-nums flex items-center justify-center gap-1 ${canAfford ? 'border-sky-400/70 bg-sky-500/20 text-sky-100' : 'border-slate-700/80 bg-slate-900/60 text-slate-400/85'}`}>
                             <Lock className="w-2.5 h-2.5 shrink-0 opacity-70" aria-hidden="true" />
                             <span>💎 {item.price}</span>
                           </span>

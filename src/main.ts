@@ -1033,6 +1033,8 @@ function triggerUltimate(): void {
   ultimateCutin.play(resolveCutinConfigFromSave(weapon, saveData, executeUltimateCombatBurst));
 }
 
+let activeEntranceBossType: BossType = 'warden';
+
 function finishBossEntranceCutin(): void {
   combatState.bossIntroActive = false;
   if (
@@ -1047,8 +1049,20 @@ function finishBossEntranceCutin(): void {
   combatSession.boss?.triggerEntranceImpact();
   if (combatSession.boss) {
     const bPos = combatSession.boss.root.position;
-    spawnBurst(bPos.x, bPos.y + 1.4, bPos.z, 0xf43f5e, 24, 7.6, 0.52);
-    spawnBurst(bPos.x, bPos.y + 1.2, bPos.z, 0x38bdf8, 18, 6.2, 0.48);
+    const primaryBurst =
+      activeEntranceBossType === 'direwolf'
+        ? 0x38bdf8
+        : activeEntranceBossType === 'executioner'
+          ? 0x2dd4bf
+          : 0xf43f5e;
+    const secondaryBurst =
+      activeEntranceBossType === 'direwolf'
+        ? 0xbae6fd
+        : activeEntranceBossType === 'executioner'
+          ? 0xa855f7
+          : 0x38bdf8;
+    spawnBurst(bPos.x, bPos.y + 1.4, bPos.z, primaryBurst, 24, 7.6, 0.52);
+    spawnBurst(bPos.x, bPos.y + 1.2, bPos.z, secondaryBurst, 18, 6.2, 0.48);
   }
 }
 
@@ -1059,6 +1073,7 @@ function triggerBossEntranceCutin(
   if (gamePhase !== 'combat' || !combatSession || combatState.battleResult !== 'playing') {
     return;
   }
+  activeEntranceBossType = bossType;
   combatState.cutinActive = false;
   ultimateCutin.forceClose();
   combatState.bossIntroActive = true;
@@ -1836,6 +1851,8 @@ function enterCombatPhase(options: { bossRush?: boolean } = {}): void {
         getGroundHeight: (x, z) => world.getGroundHeight(x, z),
         resolveWorldCollision: (pos, r) => world.resolveCollisions(pos, r),
         initiallyActive: true,
+        hpMultiplier: mapConfig.bossHpMultiplier,
+        damageMultiplier: mapConfig.bossDamageMultiplier,
       });
   const boss: BossController | null = wave1Spec
     ? createBoss(combatScene, wave1Spec.bossType, {
@@ -2718,6 +2735,8 @@ function tick(): void {
               obstacles: session.world.getObstacles(),
               getGroundHeight: (x, z) => session.world.getGroundHeight(x, z),
               resolveWorldCollision: (pos, r) => session.world.resolveCollisions(pos, r),
+              hpMultiplier: mapBossCfg.bossHpMultiplier,
+              damageMultiplier: mapBossCfg.bossDamageMultiplier,
             });
           }
           const spawnedState = session.boss.getState();
@@ -2780,6 +2799,7 @@ function tick(): void {
             weaponId: selectedWeapon,
             partBreakSpeedMult: fashionBonuses.partBreakSpeedMult,
             staggerOrBackstabDamageMult: fashionBonuses.staggerOrBackstabDamageMult,
+            partBreakStaggerDamageMult: fashionBonuses.partBreakStaggerDamageMult,
           }
         );
         session.boss.root.position.y = session.world.getGroundHeight(

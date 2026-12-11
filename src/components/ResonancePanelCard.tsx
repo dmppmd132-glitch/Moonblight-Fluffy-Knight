@@ -157,7 +157,7 @@ export const ResonancePanelCard: React.FC<ResonancePanelCardProps> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-4 gap-1">
+      <div className="grid grid-cols-5 gap-1">
         {THEME_SET_ORDER.map((setId) => {
           const def = THEME_SET_DEFINITIONS[setId];
           const equippedCount = active.pieceCounts[setId] || 0;

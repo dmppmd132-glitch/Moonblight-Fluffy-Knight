@@ -969,6 +969,10 @@ class SaveManager {
       return { success: true, data: cloneSaveData(updated), unlockedNew: false };
     }
 
+    if (item.craftOnly) {
+      return { success: false, data: cloneSaveData(current), unlockedNew: false };
+    }
+
     if (current.shards < item.price) {
       return { success: false, data: cloneSaveData(current), unlockedNew: false };
     }

@@ -33,19 +33,19 @@ const BOSS_CUTIN_META: Record<BossType, BossCutinPalette> = {
     secondaryHex: '#a855f7',
     accentHex: '#38bdf8',
   },
-  executioner: {
-    title: '【猩紅斷罪・日蝕處刑者】',
-    subtitle: 'CRIMSON EXECUTION · ECLIPSE WARDEN',
-    primaryHex: '#ef4444',
-    secondaryHex: '#be123c',
-    accentHex: '#fde047',
-  },
   direwolf: {
-    title: '【月蝕噬痕・腐化巨狼】',
-    subtitle: 'MOONBLIGHT PREDATOR · HOWLING FANG',
+    title: '【寒魄銀狼・霜月巨狼】',
+    subtitle: 'FROSTMOON HUNTER · CRYSTAL FANG',
     primaryHex: '#38bdf8',
     secondaryHex: '#6366f1',
-    accentHex: '#f43f5e',
+    accentHex: '#bae6fd',
+  },
+  executioner: {
+    title: '【幽冥冥衛・骸骨巨像】',
+    subtitle: 'GHOSTFIRE COLOSSUS · ABYSSAL KEEPER',
+    primaryHex: '#2dd4bf',
+    secondaryHex: '#a855f7',
+    accentHex: '#5eead4',
   },
 };
 
@@ -199,12 +199,7 @@ export function createBossIntroCutinController(): BossIntroCutinController {
     const meta = BOSS_CUTIN_META[config.bossType];
     subTag.textContent = config.waveLabel ? `${config.waveLabel} · ${meta.subtitle}` : meta.subtitle;
     subTag.style.color = meta.accentHex;
-    titleEl.textContent =
-      config.bossType === 'warden'
-        ? '【月蝕災厄・星核岩龍】'
-        : config.titleOverride
-          ? `【${config.titleOverride}】`
-          : meta.title;
+    titleEl.textContent = config.titleOverride ? `【${config.titleOverride}】` : meta.title;
     titleEl.style.textShadow = `0 4px 20px rgba(0,0,0,0.98), 0 0 26px ${meta.primaryHex}`;
     root.style.display = 'block';
     renderFrame();
@@ -396,6 +391,220 @@ export function createBossIntroCutinController(): BossIntroCutinController {
     c.restore();
   }
 
+  function drawFrostmoonWolfSilhouette(
+    c: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    scale: number,
+    t: number,
+    meta: BossCutinPalette
+  ): void {
+    const howlOpen = Math.sin(Math.min(1, t / 0.42) * Math.PI * 0.65);
+    const leapX = (1 - Math.min(1, t / 0.24)) * -85;
+    c.save();
+    c.translate(cx + leapX, cy + 16);
+    c.scale(scale, scale);
+
+    // 寒霜新月爪痕斬線
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    c.strokeStyle = meta.accentHex;
+    c.lineWidth = 7;
+    for (let s = -1; s <= 1; s++) {
+      c.globalAlpha = 0.55 - Math.abs(s) * 0.14;
+      c.beginPath();
+      c.moveTo(-240, 62 + s * 22);
+      c.quadraticCurveTo(0, -18 + s * 18, 250, -76 + s * 26);
+      c.stroke();
+    }
+    c.restore();
+
+    // 銀霜巨狼身軀、肩甲與冰晶背刺
+    c.fillStyle = '#0c1220';
+    c.strokeStyle = meta.primaryHex;
+    c.lineWidth = 3.4;
+    c.beginPath();
+    c.moveTo(-165, 92);
+    c.lineTo(-142, -18);
+    c.lineTo(-68, -62);
+    c.lineTo(14, -74);
+    c.lineTo(104, -44);
+    c.lineTo(156, 8);
+    c.lineTo(132, 96);
+    c.closePath();
+    c.fill();
+    c.stroke();
+
+    // 背脊連排冰藍結晶柱
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    c.fillStyle = meta.primaryHex;
+    c.strokeStyle = meta.accentHex;
+    c.lineWidth = 2;
+    for (const [sx, sy, sh, tilt] of [
+      [-92, -46, 56, -0.45],
+      [-46, -68, 72, -0.35],
+      [2, -74, 64, -0.25],
+      [48, -62, 48, -0.18],
+    ] as const) {
+      c.save();
+      c.translate(sx, sy);
+      c.rotate(tilt);
+      c.beginPath();
+      c.moveTo(-11, 0);
+      c.lineTo(0, -sh);
+      c.lineTo(11, 0);
+      c.closePath();
+      c.fill();
+      c.stroke();
+      c.restore();
+    }
+    c.restore();
+
+    // 仰首咆哮狼首與寒冰雙瞳
+    c.save();
+    c.translate(58, -56);
+    c.rotate(-0.22 - howlOpen * 0.16);
+    c.fillStyle = '#0f172a';
+    c.strokeStyle = meta.accentHex;
+    c.lineWidth = 3.2;
+    c.beginPath();
+    c.moveTo(-48, 22);
+    c.lineTo(-26, -42);
+    c.lineTo(-42, -92);
+    c.lineTo(-8, -52);
+    c.lineTo(20, -88);
+    c.lineTo(26, -38);
+    c.lineTo(94, -18);
+    c.lineTo(42, 12);
+    c.lineTo(78, 32 + howlOpen * 22);
+    c.lineTo(-10, 34);
+    c.closePath();
+    c.fill();
+    c.stroke();
+
+    c.fillStyle = meta.accentHex;
+    c.beginPath();
+    c.ellipse(16, -20, 8, 3.6, -0.25, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+
+    c.restore();
+  }
+
+  function drawBoneColossusSilhouette(
+    c: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    scale: number,
+    t: number,
+    meta: BossCutinPalette
+  ): void {
+    const slamLift = (1 - Math.min(1, t / 0.25)) * 78;
+    c.save();
+    c.translate(cx, cy + slamLift);
+    c.scale(scale, scale);
+
+    // 背後幽冥青紫雙重魂火輪
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    c.strokeStyle = meta.secondaryHex;
+    c.lineWidth = 4;
+    c.beginPath();
+    c.arc(0, -18, 126, 0, Math.PI * 2);
+    c.stroke();
+    c.strokeStyle = meta.primaryHex;
+    c.lineWidth = 2.6;
+    c.beginPath();
+    c.arc(0, -18, 96, 0, Math.PI * 2);
+    c.stroke();
+    c.restore();
+
+    // 巨像骸骨胸廓與肩甲輪廓
+    c.fillStyle = '#0b0816';
+    c.strokeStyle = meta.secondaryHex;
+    c.lineWidth = 3.8;
+    c.beginPath();
+    c.moveTo(-136, 114);
+    c.lineTo(-172, -32);
+    c.lineTo(-112, -88);
+    c.lineTo(-44, -62);
+    c.lineTo(44, -62);
+    c.lineTo(118, -88);
+    c.lineTo(174, -26);
+    c.lineTo(138, 114);
+    c.closePath();
+    c.fill();
+    c.stroke();
+
+    // 肋籠縫隙與胸腔燃燒幽冥青焰魂核
+    c.strokeStyle = '#4c3f69';
+    c.lineWidth = 5.5;
+    for (let r = -1; r <= 1; r++) {
+      c.beginPath();
+      c.moveTo(-78, r * 26 + 8);
+      c.quadraticCurveTo(0, r * 26 + 26, 78, r * 26 + 8);
+      c.stroke();
+    }
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    c.fillStyle = meta.primaryHex;
+    c.strokeStyle = '#ffffff';
+    c.lineWidth = 2.4;
+    c.beginPath();
+    c.moveTo(0, -24);
+    c.lineTo(28, 16);
+    c.lineTo(0, 56);
+    c.lineTo(-28, 16);
+    c.closePath();
+    c.fill();
+    c.stroke();
+    c.restore();
+
+    // 巨角骷髏頭盔與冥界戰斧輪廓
+    c.fillStyle = '#0f0b1d';
+    c.strokeStyle = meta.primaryHex;
+    c.lineWidth = 3.4;
+    for (const side of [-1, 1]) {
+      c.beginPath();
+      c.moveTo(side * 24, -78);
+      c.quadraticCurveTo(side * 96, -124, side * 72, -168);
+      c.quadraticCurveTo(side * 64, -110, side * 14, -68);
+      c.closePath();
+      c.fill();
+      c.stroke();
+    }
+    c.beginPath();
+    c.moveTo(-36, -54);
+    c.lineTo(-28, -96);
+    c.lineTo(28, -96);
+    c.lineTo(36, -54);
+    c.lineTo(22, -32);
+    c.lineTo(-22, -32);
+    c.closePath();
+    c.fill();
+    c.stroke();
+
+    c.fillStyle = meta.accentHex;
+    c.beginPath();
+    c.ellipse(-12, -72, 7, 3.5, 0.2, 0, Math.PI * 2);
+    c.ellipse(12, -72, 7, 3.5, -0.2, 0, Math.PI * 2);
+    c.fill();
+
+    // 幽冥巨斧斜切寒芒
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    c.strokeStyle = meta.accentHex;
+    c.lineWidth = 5;
+    c.beginPath();
+    c.moveTo(118, -118);
+    c.quadraticCurveTo(188, -16, 152, 98);
+    c.stroke();
+    c.restore();
+
+    c.restore();
+  }
+
   function renderFrame(): void {
     ensureCanvasSize();
     if (!ctx || !currentCfg || viewW <= 0 || viewH <= 0) return;
@@ -447,7 +656,13 @@ export function createBossIntroCutinController(): BossIntroCutinController {
 
     // 剪影與角色主題渲染
     const figScale = (minDim / 360) * (0.94 + Math.min(1, t / 0.25) * 0.14);
-    drawStarcoreDragonSilhouette(ctx, cx, cy + h * 0.04, figScale, t, meta);
+    if (currentCfg.bossType === 'direwolf') {
+      drawFrostmoonWolfSilhouette(ctx, cx, cy + h * 0.04, figScale, t, meta);
+    } else if (currentCfg.bossType === 'executioner') {
+      drawBoneColossusSilhouette(ctx, cx, cy + h * 0.04, figScale, t, meta);
+    } else {
+      drawStarcoreDragonSilhouette(ctx, cx, cy + h * 0.04, figScale, t, meta);
+    }
 
     // 破土碎岩與晶甲火花
     for (let i = 0; i < DEBRIS_COUNT; i++) {

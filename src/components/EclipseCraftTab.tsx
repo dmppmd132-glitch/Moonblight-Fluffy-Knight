@@ -166,7 +166,7 @@ export const EclipseCraftTab: React.FC<EclipseCraftTabProps> = ({
         <div className="flex items-baseline justify-between gap-2">
           <h3 className="text-xs font-semibold tracking-wider text-rose-100 flex items-center gap-1">
             <Hammer className="w-3.5 h-3.5 text-rose-300 shrink-0" aria-hidden="true" />
-            <span>主題傳說外觀鑄造（16 款）</span>
+            <span>主題傳說與工坊專屬外觀鑄造（{LUNAR_CRAFT_RECIPES.length} 款）</span>
           </h3>
           <span className="text-[10px] text-slate-400">鍛造完成立即自動解鎖</span>
         </div>
@@ -174,7 +174,7 @@ export const EclipseCraftTab: React.FC<EclipseCraftTabProps> = ({
         {LUNAR_CRAFT_RECIPES.map((recipe) => {
           const item = COSMETIC_ITEM_MAP[recipe.cosmeticId];
           if (!item) return null;
-          const setDef = THEME_SET_DEFINITIONS[recipe.setId];
+          const setDef = recipe.setId ? THEME_SET_DEFINITIONS[recipe.setId] : null;
           const isOwned = saveData.unlockedCosmetics.includes(recipe.cosmeticId);
           const canCraft = !isOwned && canAffordCraftRecipe(recipe, saveData.shards, materials);
           const matEntries = Object.entries(recipe.materials) as [HuntingMaterialId, number][];
@@ -206,13 +206,21 @@ export const EclipseCraftTab: React.FC<EclipseCraftTabProps> = ({
                     </span>
                     <span
                       className="text-[9px] px-1.5 py-0.2 rounded border shrink-0"
-                      style={{
-                        color: setDef.accentHex,
-                        borderColor: `${setDef.accentHex}66`,
-                        backgroundColor: `${setDef.accentHex}18`,
-                      }}
+                      style={
+                        setDef
+                          ? {
+                              color: setDef.accentHex,
+                              borderColor: `${setDef.accentHex}66`,
+                              backgroundColor: `${setDef.accentHex}18`,
+                            }
+                          : {
+                              color: item.accentHex,
+                              borderColor: `${item.accentHex}66`,
+                              backgroundColor: `${item.accentHex}18`,
+                            }
+                      }
                     >
-                      {setDef.shortName}
+                      {setDef ? setDef.shortName : '工坊限定'}
                     </span>
                   </div>
                   <p className="mt-0.5 text-[10px] text-slate-400 truncate">{item.summary}</p>

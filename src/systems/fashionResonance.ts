@@ -14,7 +14,8 @@ export type ThemeSetId =
   | 'crimson_onidragon'
   | 'astral_seraph'
   | 'abyssal_reaper'
-  | 'cyber_moonrabbit';
+  | 'cyber_moonrabbit'
+  | 'eclipse_hierophant';
 
 export interface ThemeSetPieces {
   headgear: HeadgearCosmeticId;
@@ -42,6 +43,7 @@ export const THEME_SET_ORDER: readonly ThemeSetId[] = [
   'astral_seraph',
   'abyssal_reaper',
   'cyber_moonrabbit',
+  'eclipse_hierophant',
 ];
 
 export const THEME_SET_DEFINITIONS: Record<ThemeSetId, ThemeSetDefinition> = {
@@ -117,6 +119,24 @@ export const THEME_SET_DEFINITIONS: Record<ThemeSetId, ThemeSetDefinition> = {
     fourPieceTitle: '4 件共鳴 · 電漿連鎖',
     fourPieceDesc: '每第 4 下普攻觸發高壓連鎖閃電，自動彈射並貫穿最多 3 名鄰近敵人／首領',
   },
+  eclipse_hierophant: {
+    id: 'eclipse_hierophant',
+    name: '【蝕日・古神祭司】',
+    shortName: '蝕日古神',
+    subtitle: 'Eclipse Hierophant Resonance',
+    accentHex: '#fbbf24',
+    glowHex: 0xf59e0b,
+    pieces: {
+      headgear: 'obsidian_eclipsesun_crown',
+      furColor: 'goldthread_priest_robe',
+      back: 'eclipsesun_golden_wheel',
+      trailStyle: 'eclipsesun_goldflame_trail',
+    },
+    twoPieceTitle: '2 件共鳴 · 古神日冕',
+    twoPieceDesc: '無雙充能效率 +18%，「閃避躍起跳砍」與重擊傷害額外 +15%',
+    fourPieceTitle: '4 件共鳴 · 蝕日焚天',
+    fourPieceDesc: '奧義與跳砍命中觸發太陽金「蝕日灼印」範圍爆裂；部位破壞硬直巨獸承傷再 +25%',
+  },
 };
 
 export interface ResonanceLockState {
@@ -139,7 +159,7 @@ export interface FashionResonanceBonuses {
   /** 聖輝天翼 2pc */
   moveSpeedMult: number;
   dodgeInvulnBonus: number;
-  /** 聖輝天翼 4pc */
+  /** 聖輝天翼 4pc / 蝕日古神 2pc */
   ultChargeMult: number;
   starShieldIntervalSec: number;
   /** 幽冥死神 2pc */
@@ -150,6 +170,10 @@ export interface FashionResonanceBonuses {
   attackSpeedBonus: number;
   /** 賽博月兔 4pc */
   chainLightningEvery4th: boolean;
+  /** 蝕日・古神祭司 2pc / 4pc */
+  leapAndHeavyDamageMult: number;
+  eclipseSunBrandPct: number;
+  partBreakStaggerDamageMult: number;
 }
 
 export function createNeutralResonanceBonuses(): FashionResonanceBonuses {
@@ -163,6 +187,7 @@ export function createNeutralResonanceBonuses(): FashionResonanceBonuses {
       astral_seraph: 0,
       abyssal_reaper: 0,
       cyber_moonrabbit: 0,
+      eclipse_hierophant: 0,
     },
     critChanceBonus: 0,
     partBreakSpeedMult: 1,
@@ -176,6 +201,9 @@ export function createNeutralResonanceBonuses(): FashionResonanceBonuses {
     staggerOrBackstabDamageMult: 1,
     attackSpeedBonus: 0,
     chainLightningEvery4th: false,
+    leapAndHeavyDamageMult: 1,
+    eclipseSunBrandPct: 0,
+    partBreakStaggerDamageMult: 1,
   };
 }
 
@@ -200,6 +228,7 @@ export function getEquippedSetPieceCounts(
     astral_seraph: 0,
     abyssal_reaper: 0,
     cyber_moonrabbit: 0,
+    eclipse_hierophant: 0,
   };
   for (let i = 0; i < THEME_SET_ORDER.length; i++) {
     const id = THEME_SET_ORDER[i];
@@ -242,6 +271,13 @@ function applySetTierToBonuses(
     bonuses.attackSpeedBonus += 0.15;
     if (tier >= 4) {
       bonuses.chainLightningEvery4th = true;
+    }
+  } else if (setId === 'eclipse_hierophant') {
+    bonuses.ultChargeMult *= 1.18;
+    bonuses.leapAndHeavyDamageMult *= 1.15;
+    if (tier >= 4) {
+      bonuses.eclipseSunBrandPct = Math.max(bonuses.eclipseSunBrandPct, 0.28);
+      bonuses.partBreakStaggerDamageMult *= 1.25;
     }
   }
 }
@@ -297,7 +333,7 @@ export function resolveActiveResonance(
 export interface LunarCraftRecipe {
   cosmeticId: AnyCosmeticId;
   category: CosmeticCategory;
-  setId: ThemeSetId;
+  setId?: ThemeSetId;
   materials: Partial<Record<HuntingMaterialId, number>>;
   shards: number;
   featured?: boolean;
@@ -425,6 +461,44 @@ export const LUNAR_CRAFT_RECIPES: readonly LunarCraftRecipe[] = [
     setId: 'cyber_moonrabbit',
     materials: { obsidian_broken_horn: 1, shattered_crystal_core: 2 },
     shards: 190,
+  },
+  // 【蝕日・古神祭司】系列
+  {
+    cosmeticId: 'eclipsesun_golden_wheel',
+    category: 'back',
+    setId: 'eclipse_hierophant',
+    materials: { eclipse_dragon_tail: 2, obsidian_broken_horn: 2, shattered_crystal_core: 1 },
+    shards: 490,
+    featured: true,
+  },
+  {
+    cosmeticId: 'obsidian_eclipsesun_crown',
+    category: 'headgear',
+    setId: 'eclipse_hierophant',
+    materials: { obsidian_broken_horn: 2, shattered_crystal_core: 1 },
+    shards: 250,
+  },
+  {
+    cosmeticId: 'goldthread_priest_robe',
+    category: 'furColor',
+    setId: 'eclipse_hierophant',
+    materials: { eclipse_dragon_tail: 1, starcore_carapace: 2 },
+    shards: 340,
+  },
+  {
+    cosmeticId: 'eclipsesun_goldflame_trail',
+    category: 'trailStyle',
+    setId: 'eclipse_hierophant',
+    materials: { obsidian_broken_horn: 1, shattered_crystal_core: 2 },
+    shards: 230,
+  },
+  // 營火鍛造工坊限定單品
+  {
+    cosmeticId: 'starcore_heavy_armor',
+    category: 'furColor',
+    materials: { starcore_carapace: 1, shattered_crystal_core: 2 },
+    shards: 300,
+    featured: true,
   },
 ];
 

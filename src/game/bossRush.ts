@@ -2,12 +2,12 @@ import type { BossType } from './boss';
 
 /**
  * 《月蝕無盡試煉》單輪基礎 3 波序列：
- * 第 1 波：腐化巨狼 → 第 2 波：日蝕劊子手／猩紅處刑者 → 第 3 波：月蝕織夢者・蒼白聖女
+ * 第 1 波：星核岩龍・月蝕守衛 → 第 2 波：霜月巨狼・寒魄獵手 → 第 3 波：幽冥骸骨巨像・冥界守衛
  */
 export const BOSS_RUSH_BASE_WAVES: readonly BossType[] = [
+  'warden',
   'direwolf',
   'executioner',
-  'warden',
 ] as const;
 
 export const BOSS_RUSH_WAVES_PER_CYCLE = BOSS_RUSH_BASE_WAVES.length;
@@ -40,30 +40,30 @@ export interface BossRushBaseDefinition {
 }
 
 export const BOSS_RUSH_ROSTER: Record<BossType, BossRushBaseDefinition> = {
+  warden: {
+    bossType: 'warden',
+    codeName: '第 1 試煉影',
+    title: '星核岩龍・月蝕守衛',
+    subtitle: '黑曜岩甲・星核災厄龍威',
+    baseHpMultiplier: 0.88,
+    baseDamageMultiplier: 0.92,
+    baseShardReward: 45,
+  },
   direwolf: {
     bossType: 'direwolf',
-    codeName: '第 1 試煉影',
-    title: '腐化巨狼',
-    subtitle: '月光噬痕・疾撲狩獵者',
-    baseHpMultiplier: 0.92,
-    baseDamageMultiplier: 0.95,
-    baseShardReward: 45,
+    codeName: '第 2 試煉影',
+    title: '霜月巨狼・寒魄獵手',
+    subtitle: '銀霜戰鎧・寒冰結晶疾撲',
+    baseHpMultiplier: 1.02,
+    baseDamageMultiplier: 1.0,
+    baseShardReward: 70,
   },
   executioner: {
     bossType: 'executioner',
-    codeName: '第 2 試煉影',
-    title: '日蝕劊子手・猩紅處刑者',
-    subtitle: '斷罪重斧・蓄力處刑煞氣',
-    baseHpMultiplier: 1.05,
-    baseDamageMultiplier: 1.02,
-    baseShardReward: 70,
-  },
-  warden: {
-    bossType: 'warden',
     codeName: '第 3 試煉影',
-    title: '星核岩龍・月蝕守衛',
-    subtitle: '黑曜岩甲・星核災厄龍威',
-    baseHpMultiplier: 1.15,
+    title: '幽冥骸骨巨像・冥界守衛',
+    subtitle: '幽冥青焰・碎骨鎮獄巨兵',
+    baseHpMultiplier: 1.18,
     baseDamageMultiplier: 1.08,
     baseShardReward: 110,
   },
@@ -315,7 +315,7 @@ export class BossRushManager {
   }
 
   /**
-   * 啟動全新一輪《月蝕無盡試煉》，從第 1 波「腐化巨狼」開始。
+   * 啟動全新一輪《月蝕無盡試煉》，從第 1 波「星核岩龍・月蝕守衛」開始。
    */
   public startTrial(): BossRushWaveSpec {
     this.reset();

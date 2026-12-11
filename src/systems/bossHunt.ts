@@ -178,26 +178,85 @@ export function getBossBreakThresholds(
   };
 }
 
+export type PartFocusHitZone = 'tail' | 'armor' | 'balanced';
+
+export interface PartBreakPositionBias {
+  severMult: number;
+  shatterMult: number;
+  focusZone: PartFocusHitZone;
+}
+
+/**
+ * 依攻擊方位（frontBackDot: +1=正面/肩背晶甲, -1=背後/龍尾）與武器特性計算部位命中偏向：
+ * - 繞至龍尾／側後方（frontBackDot <= -0.18）：強化「斬斷值」（太刀/雙刀尤為顯著），降低粉碎偏向。
+ * - 正對正面／肩背晶甲（frontBackDot >= 0.18）：強化「粉碎值」（大劍/月光法杖尤為顯著），降低斬斷偏向。
+ * - 星辰獵月弓、血月巨鐮（斬粉雙修）：維持全角度 1.0x 均衡蓄積不受站位懲罰，仍依方位提供局部部位回饋。
+ */
+export function resolveDirectionalPartBias(
+  weaponId: WeaponId,
+  frontBackDot?: number
+): PartBreakPositionBias {
+  if (typeof frontBackDot !== 'number' || !Number.isFinite(frontBackDot)) {
+    return { severMult: 1, shatterMult: 1, focusZone: 'balanced' };
+  }
+  const dot = Math.max(-1, Math.min(1, frontBackDot));
+  const isBalancedWeapon = weaponId === 'starlight_bow' || weaponId === 'blood_scythe';
+  const isSeverSpecialty = weaponId === 'katana' || weaponId === 'twinblades';
+  const isShatterSpecialty = weaponId === 'greatsword' || weaponId === 'moon_staff';
+
+  if (isBalancedWeapon) {
+    return {
+      severMult: 1.0,
+      shatterMult: 1.0,
+      focusZone: dot <= -0.18 ? 'tail' : dot >= 0.18 ? 'armor' : 'balanced',
+    };
+  }
+
+  if (dot <= -0.18) {
+    const rearIntensity = Math.min(1, (-dot - 0.18) / 0.82);
+    return {
+      severMult: isSeverSpecialty ? 1.5 + rearIntensity * 0.35 : 1.2 + rearIntensity * 0.15,
+      shatterMult: 0.55 - rearIntensity * 0.15,
+      focusZone: 'tail',
+    };
+  }
+
+  if (dot >= 0.18) {
+    const frontIntensity = Math.min(1, (dot - 0.18) / 0.82);
+    return {
+      severMult: 0.55 - frontIntensity * 0.15,
+      shatterMult: isShatterSpecialty ? 1.5 + frontIntensity * 0.35 : 1.2 + frontIntensity * 0.15,
+      focusZone: 'armor',
+    };
+  }
+
+  return { severMult: 1.0, shatterMult: 1.0, focusZone: 'balanced' };
+}
+
 export interface PartBreakBuildupInput {
   weaponId: WeaponId;
   damage: number;
   isHeavyOrUlt: boolean;
   partBreakSpeedMult?: number;
+  frontBackDot?: number;
 }
 
 export interface PartBreakBuildupDelta {
   severDelta: number;
   shatterDelta: number;
+  focusZone: PartFocusHitZone;
 }
 
 export function computePartBreakBuildup(input: PartBreakBuildupInput): PartBreakBuildupDelta {
   const eff = getWeaponPartBreakEfficiency(input.weaponId);
+  const posBias = resolveDirectionalPartBias(input.weaponId, input.frontBackDot);
   const weight = input.isHeavyOrUlt ? 1.28 : 1.0;
   const speedMult = Math.max(0.5, input.partBreakSpeedMult ?? 1.0);
   const rawBase = Math.max(4, input.damage) * weight * speedMult;
   return {
-    severDelta: rawBase * eff.sever,
-    shatterDelta: rawBase * eff.shatter,
+    severDelta: rawBase * eff.sever * posBias.severMult,
+    shatterDelta: rawBase * eff.shatter * posBias.shatterMult,
+    focusZone: posBias.focusZone,
   };
 }
 

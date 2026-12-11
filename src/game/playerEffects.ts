@@ -105,6 +105,7 @@ interface StarfallZone {
   duration: number;
   pulseIndex: number;
   bonusDamage: number;
+  leapHeavyMult: number;
   hasCustomColor: boolean;
   primaryColor: number;
   accentColor: number;
@@ -123,6 +124,7 @@ interface BlackHoleZone {
   pullTickTimer: number;
   detonated: boolean;
   bonusDamage: number;
+  leapHeavyMult: number;
   hasCustomColor: boolean;
   primaryColor: number;
   accentColor: number;
@@ -169,6 +171,7 @@ interface ArrowRainZone {
   duration: number;
   spawnedCount: number;
   totalArrows: number;
+  leapHeavyMult: number;
   arrows: FallingArrow[];
   primaryColor: number;
   accentColor: number;
@@ -432,6 +435,8 @@ export type ProjectileEffectSpec =
       damage: number;
       speed?: number;
       knockup?: number;
+      isUlt?: boolean;
+      isHeavyOrLeap?: boolean;
     }
   | {
       kind: 'starlight_arrow';
@@ -450,6 +455,8 @@ export type ProjectileEffectSpec =
       knockup?: number;
       stunDuration?: number;
       colorHex?: number;
+      isUlt?: boolean;
+      isHeavyOrLeap?: boolean;
     }
   | {
       kind: 'signal_arrow';
@@ -470,6 +477,7 @@ export type ProjectileEffectSpec =
       knockup?: number;
       stunDuration?: number;
       isHeavyOrUlt?: boolean;
+      isUlt?: boolean;
       isResonanceWave?: boolean;
     };
 
@@ -525,7 +533,11 @@ export interface PlayerEffectsCallbacks {
     poiseBreakMultBonus: number;
     resonanceRadiusMult: number;
     spiritPoiseBreakMult: number;
+    leapAndHeavyDamageMult: number;
   };
+  isHeavyOrLeapAction?: () => boolean;
+  isDodgeLeapSlash?: () => boolean;
+  onEclipseBrandHit?: (hitX: number, hitZ: number, refDamage: number) => void;
   emitRadialPulse: (
     x: number,
     z: number,
@@ -1560,7 +1572,10 @@ export function createPlayerEffects(
 
       const attackId = callbacks.allocAttackId();
       const orbCrit = callbacks.rollExtraHitCrit(false);
-      const scaledDamage = callbacks.scaleDamage(Math.round(spec.damage * orbCrit.damageMult));
+      const isDodgeLeap = Boolean(callbacks.isDodgeLeapSlash?.());
+      const isHeavyOrLeap = spec.isHeavyOrLeap ?? (!spec.isUlt && Boolean(callbacks.isHeavyOrLeapAction?.()));
+      const leapMult = isHeavyOrLeap && !spec.isUlt ? mods.leapAndHeavyDamageMult : 1;
+      const scaledDamage = callbacks.scaleDamage(Math.round(spec.damage * orbCrit.damageMult * leapMult));
       const orbPrimary = customSlashPrimary ?? 0xa855f7;
       const orbAccent = customSlashCore ?? 0xc084fc;
       const proj: ActiveProjectile = {
@@ -1598,6 +1613,8 @@ export function createPlayerEffects(
           poiseDamage: Math.round(18 * poiseBonusMult),
           shieldBreakMult: mods.poiseBreakMultBonus > 0 ? poiseBonusMult : undefined,
           knockup: spec.knockup,
+          isHeavyOrUlt: Boolean(spec.isUlt || isHeavyOrLeap),
+          isUlt: Boolean(spec.isUlt),
           isCrit: orbCrit.isCrit,
         },
       };
@@ -1607,6 +1624,9 @@ export function createPlayerEffects(
         proj.hitbox.active = false;
         spawnBurstParticles(hitX, proj.pos.y, hitZ, orbPrimary, 12, 5.2, 0.32);
         spawnImpactRing(hitX, hitZ, orbAccent, 0.35, 1.45, 0.22, Math.max(0.11, proj.pos.y - 0.85));
+        if (spec.isUlt || isDodgeLeap) {
+          callbacks.onEclipseBrandHit?.(hitX, hitZ, scaledDamage);
+        }
       };
       projectiles.push(proj);
       return;
@@ -1666,8 +1686,11 @@ export function createPlayerEffects(
       const maxLife = range / speed;
       const attackId = callbacks.allocAttackId();
       const arrowCrit = callbacks.rollExtraHitCrit(false);
+      const isDodgeLeap = Boolean(callbacks.isDodgeLeapSlash?.());
+      const isHeavyOrLeap = spec.isHeavyOrLeap ?? (!spec.isUlt && Boolean(callbacks.isHeavyOrLeapAction?.()));
+      const leapMult = isHeavyOrLeap && !spec.isUlt ? mods.leapAndHeavyDamageMult : 1;
       const rawDamage = spec.damage ?? 26;
-      const damage = callbacks.scaleDamage(Math.round(rawDamage * arrowCrit.damageMult));
+      const damage = callbacks.scaleDamage(Math.round(rawDamage * arrowCrit.damageMult * leapMult));
       const piercing = spec.piercing ?? false;
       const homing = spec.homing ?? false;
       const radius = spec.radius ?? 0.4;
@@ -1713,12 +1736,16 @@ export function createPlayerEffects(
               : undefined,
           knockup: spec.knockup,
           stunDuration: spec.stunDuration,
-          isHeavyOrUlt: piercing || Boolean(spec.knockup) || Boolean(spec.stunDuration),
+          isHeavyOrUlt: Boolean(spec.isUlt || isHeavyOrLeap || piercing || spec.knockup || spec.stunDuration),
+          isUlt: Boolean(spec.isUlt),
           isCrit: arrowCrit.isCrit,
         },
       };
       proj.hitbox.onHit = (hitX, hitZ) => {
         spawnBurstParticles(hitX, proj.pos.y, hitZ, arrowHitColor, piercing ? 14 : 10, 5.5, 0.28);
+        if (spec.isUlt || isDodgeLeap) {
+          callbacks.onEclipseBrandHit?.(hitX, hitZ, damage);
+        }
         if (!piercing && !proj.consumed) {
           proj.consumed = true;
           proj.hitbox.active = false;
@@ -1775,8 +1802,12 @@ export function createPlayerEffects(
     const maxLife = spec.life ?? 0.9;
     const attackId = callbacks.allocAttackId();
     const waveCrit = callbacks.rollExtraHitCrit(false);
+    const isDodgeLeap = Boolean(callbacks.isDodgeLeapSlash?.());
+    const isHeavyNonUlt =
+      !spec.isUlt && Boolean(spec.isHeavyOrUlt ?? (!isTwinWave || callbacks.isHeavyOrLeapAction?.()));
+    const leapMult = isHeavyNonUlt ? mods.leapAndHeavyDamageMult : 1;
     const rawDamage = spec.damage ?? 85;
-    const damage = callbacks.scaleDamage(Math.round(rawDamage * waveCrit.damageMult));
+    const damage = callbacks.scaleDamage(Math.round(rawDamage * waveCrit.damageMult * leapMult));
     const rightX = spec.dirZ;
     const rightZ = -spec.dirX;
     const halfW = 1.4 * baseScale;
@@ -1836,10 +1867,14 @@ export function createPlayerEffects(
         knockup: spec.knockup,
         stunDuration: spec.stunDuration,
         isHeavyOrUlt: spec.isHeavyOrUlt ?? !isTwinWave,
+        isUlt: Boolean(spec.isUlt),
         isCrit: waveCrit.isCrit,
         isResonanceWave,
         onHit: (hitX, hitZ) => {
           spawnBurstParticles(hitX, waveY + 0.08, hitZ, trailColor, 10, 6.0, 0.32);
+          if (spec.isUlt || isDodgeLeap) {
+            callbacks.onEclipseBrandHit?.(hitX, hitZ, damage);
+          }
         },
       },
     };
@@ -1850,6 +1885,10 @@ export function createPlayerEffects(
     const hasCustomSlash = customSlashPrimary !== null;
     const customPrimary = customSlashPrimary ?? 0x38bdf8;
     const customAccent = customSlashCore ?? 0xe0f2fe;
+
+    const zoneLeapHeavyMult = callbacks.isHeavyOrLeapAction?.()
+      ? callbacks.getCombatModifiers().leapAndHeavyDamageMult
+      : 1;
 
     if (spec.kind === 'starfall') {
       const { x, z, groundY } = spec;
@@ -1912,6 +1951,7 @@ export function createPlayerEffects(
         duration: 1.05,
         pulseIndex: 0,
         bonusDamage,
+        leapHeavyMult: zoneLeapHeavyMult,
         hasCustomColor: hasCustomSlash,
         primaryColor: customPrimary,
         accentColor: customAccent,
@@ -1984,6 +2024,7 @@ export function createPlayerEffects(
         pullTickTimer: 0,
         detonated: false,
         bonusDamage,
+        leapHeavyMult: zoneLeapHeavyMult,
         hasCustomColor: hasCustomSlash,
         primaryColor: customPrimary,
         accentColor: customAccent,
@@ -2045,6 +2086,7 @@ export function createPlayerEffects(
       duration: 1.2,
       spawnedCount: 0,
       totalArrows: 14,
+      leapHeavyMult: zoneLeapHeavyMult,
       arrows: [],
       primaryColor: rainPrimary,
       accentColor: rainAccent,
@@ -2103,11 +2145,13 @@ export function createPlayerEffects(
 
     const origin = new THREE.Vector3(startX, startY, startZ);
     const tip = new THREE.Vector3(startX + dirX * length, startY, startZ + dirZ * length);
+    const mods = callbacks.getCombatModifiers();
+    const isHeavyOrLeap = !isOrbital && Boolean(callbacks.isHeavyOrLeapAction?.());
+    const leapMult = isHeavyOrLeap ? mods.leapAndHeavyDamageMult : 1;
     const beamCrit = callbacks.rollExtraHitCrit(false);
     const scaledDamagePerTick = callbacks.scaleDamage(
-      Math.round(damagePerTick * beamCrit.damageMult)
+      Math.round(damagePerTick * beamCrit.damageMult * leapMult)
     );
-    const mods = callbacks.getCombatModifiers();
     const poiseBonusMult = 1 + mods.poiseBreakMultBonus;
     const beam: BeamZone = {
       kind,
@@ -2143,6 +2187,9 @@ export function createPlayerEffects(
         isCrit: beamCrit.isCrit,
         onHit: (hitX, hitZ) => {
           spawnBurstParticles(hitX, startY, hitZ, beamHitColor, 8, 5.2, 0.25);
+          if (isOrbital) {
+            callbacks.onEclipseBrandHit?.(hitX, hitZ, scaledDamagePerTick);
+          }
         },
       },
     };
@@ -3200,7 +3247,7 @@ export function createPlayerEffects(
           z.x,
           z.z,
           isFinalPulse ? 3.9 : 3.55,
-          (isFinalPulse ? 44 : 34) + z.bonusDamage,
+          Math.round(((isFinalPulse ? 44 : 34) + z.bonusDamage) * z.leapHeavyMult),
           isFinalPulse ? 1.1 : 0.7,
           undefined,
           3,
@@ -3268,7 +3315,7 @@ export function createPlayerEffects(
             bh.x,
             bh.z,
             5.2,
-            16,
+            Math.round(16 * bh.leapHeavyMult),
             -1.15,
             (hx, hz) => {
               spawnBurstParticles(
@@ -3301,7 +3348,7 @@ export function createPlayerEffects(
             bh.x,
             bh.z,
             4.8,
-            96 + bh.bonusDamage,
+            Math.round((96 + bh.bonusDamage) * bh.leapHeavyMult),
             1.9,
             (hx, hz) => {
               spawnBurstParticles(
@@ -3457,7 +3504,7 @@ export function createPlayerEffects(
             isFinalArrow ? zone.centerX : a.x,
             isFinalArrow ? zone.centerZ : a.z,
             isFinalArrow ? zone.radius : 2.6,
-            isFinalArrow ? 32 : 16,
+            Math.round((isFinalArrow ? 32 : 16) * zone.leapHeavyMult),
             isFinalArrow ? 0.9 : 0.24,
             undefined,
             3,

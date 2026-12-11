@@ -23,6 +23,8 @@ export interface MapConfig {
   enemyHpMultiplier: number;
   shardDropMultiplier: number;
   bossType: BossType;
+  bossHpMultiplier?: number;
+  bossDamageMultiplier?: number;
   bossSpawnPosition: { x: number; y: number; z: number };
 }
 
@@ -42,7 +44,9 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     enemyCount: 3,
     enemyHpMultiplier: 1.0,
     shardDropMultiplier: 1.2,
-    bossType: 'direwolf',
+    bossType: 'warden',
+    bossHpMultiplier: 0.68,
+    bossDamageMultiplier: 0.85,
     bossSpawnPosition: { x: 0, y: 9, z: -72 },
   },
   crimson_mire: {
@@ -60,7 +64,7 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     enemyCount: 4,
     enemyHpMultiplier: 1.6,
     shardDropMultiplier: 2.2,
-    bossType: 'executioner',
+    bossType: 'direwolf',
     bossSpawnPosition: STAGE2_CRIMSON_MIRE_EXPANSION.bossSpawnPosition,
   },
   abyssal_throne: {
@@ -78,7 +82,7 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     enemyCount: 6,
     enemyHpMultiplier: 2.35,
     shardDropMultiplier: 3.6,
-    bossType: 'warden',
+    bossType: 'executioner',
     bossSpawnPosition: STAGE3_ABYSSAL_THRONE_EXPANSION.bossSpawnPosition,
   },
 };

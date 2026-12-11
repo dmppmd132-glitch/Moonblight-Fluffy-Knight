@@ -583,6 +583,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     dodgeCooldown: 0,
     dodgeMaxCooldown: 0.95,
     dodgeBufferTimer: 0,
+    dodgeAttackWindowTimer: 0,
+    isDodgeLeapSlash: false,
     dodgeDirX: 0,
     dodgeDirZ: -1,
     invulnTimer: 0,
@@ -654,6 +656,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     postUltWaveFired: false,
     starShieldActive: false,
     starShieldCooldown: 0,
+    eclipseSunBrandCooldown: 0,
     normalAttackChainCounter: 0,
     pendingChainLightningTrigger: false,
 
@@ -672,7 +675,11 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       poiseBreakMultBonus: state.awakeningBonuses.poiseBreakMultBonus,
       resonanceRadiusMult: state.spiritSkillParams.resonanceRadiusMult,
       spiritPoiseBreakMult: state.spiritSkillParams.spiritPoiseBreakMult,
+      leapAndHeavyDamageMult: state.fashionBonuses.leapAndHeavyDamageMult,
     }),
+    isHeavyOrLeapAction: () => state.actionMode === 'heavy' || state.isDodgeLeapSlash,
+    isDodgeLeapSlash: () => state.actionMode === 'light' && state.isDodgeLeapSlash,
+    onEclipseBrandHit: (hitX, hitZ, refDamage) => triggerEclipseSunBrand(hitX, hitZ, refDamage),
     emitRadialPulse: (
       x,
       z,
@@ -977,6 +984,58 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     playerEffects.spawnBurstParticles(x, y, z, resolvedColor, count, speed, life);
   };
 
+  function triggerEclipseSunBrand(hitX: number, hitZ: number, refDamage: number): void {
+    const pct = state.fashionBonuses.eclipseSunBrandPct;
+    if (pct <= 0 || state.eclipseSunBrandCooldown > 0 || refDamage <= 0) return;
+    state.eclipseSunBrandCooldown = 0.28;
+    const brandDamage = Math.max(8, Math.round(refDamage * pct));
+    const attackId = allocAttackId();
+    const poiseBonusMult = 1 + state.awakeningBonuses.poiseBreakMultBonus;
+    const backstabMult = state.fashionBonuses.staggerOrBackstabDamageMult;
+    frameAoEPulses.push({
+      active: true,
+      comboStep: 3,
+      attackId,
+      damage: brandDamage,
+      origin: new THREE.Vector3(hitX, state.currentGroundY, hitZ),
+      forward: new THREE.Vector3(0, 0, 1),
+      bladeBase: new THREE.Vector3(hitX, state.currentGroundY, hitZ),
+      bladeTip: new THREE.Vector3(hitX, state.currentGroundY, hitZ),
+      reach: 3.25,
+      radius: 0,
+      isRadial: true,
+      knockbackScale: 0.75,
+      poiseDamage: Math.round(24 * poiseBonusMult),
+      shieldBreakMult: 1.35 + state.awakeningBonuses.poiseBreakMultBonus,
+      isHeavyOrUlt: true,
+      isCrit: false,
+      isUlt: false,
+      isUltFinale: false,
+      staggerOrBackstabMult: backstabMult > 1 ? backstabMult : undefined,
+    });
+    playerEffects.spawnWeaponSlash({
+      kind: 'impact_ring',
+      x: hitX,
+      z: hitZ,
+      colorHex: 0xfbbf24,
+      startScale: 0.4,
+      endScale: 3.35,
+      life: 0.34,
+      y: state.currentGroundY + 0.085,
+    });
+    playerEffects.spawnWeaponSlash({
+      kind: 'impact_ring',
+      x: hitX,
+      z: hitZ,
+      colorHex: 0xfef08a,
+      startScale: 0.25,
+      endScale: 2.35,
+      life: 0.28,
+      y: state.currentGroundY + 0.115,
+    });
+    playerEffects.spawnBurstParticles(hitX, state.currentGroundY + 0.95, hitZ, 0xfbbf24, 14, 6.8, 0.34);
+  }
+
   function emitRadialPulse(
     x: number,
     z: number,
@@ -998,17 +1057,21 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     const attackId = allocAttackId();
     const pulseCrit = damage > 0 ? rollExtraHitCrit(isCrit) : { isCrit: false, damageMult: 1.0 };
     const ultFinaleScale = isUltFinale ? state.fashionBonuses.ultFinaleDamageMult : 1;
-    const effectiveDamage = Math.round(damage * pulseCrit.damageMult * ultFinaleScale);
+    const isHeavyOrLeap = !isUlt && (state.actionMode === 'heavy' || state.isDodgeLeapSlash);
+    const leapHeavyScale = isHeavyOrLeap ? state.fashionBonuses.leapAndHeavyDamageMult : 1;
+    const effectiveDamage = Math.round(damage * pulseCrit.damageMult * ultFinaleScale * leapHeavyScale);
+    const scaledFinalDamage = scaleDamage(effectiveDamage);
     const poiseBonusMult = 1 + state.awakeningBonuses.poiseBreakMultBonus;
     const basePoise = poiseOverride ?? (comboStep >= 3 ? 52 : 24);
     const mergedShieldBreak =
       (shieldBreakMult ?? 1.0) + state.awakeningBonuses.poiseBreakMultBonus;
     const backstabMult = state.fashionBonuses.staggerOrBackstabDamageMult;
+    const canTriggerBrand = (isUlt || state.isDodgeLeapSlash) && state.fashionBonuses.eclipseSunBrandPct > 0;
     frameAoEPulses.push({
       active: true,
       comboStep,
       attackId,
-      damage: scaleDamage(effectiveDamage),
+      damage: scaledFinalDamage,
       origin: new THREE.Vector3(x, y, z),
       forward: new THREE.Vector3(0, 0, 1),
       bladeBase: new THREE.Vector3(x, y, z),
@@ -1027,7 +1090,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       isUlt,
       isUltFinale,
       staggerOrBackstabMult: backstabMult > 1 ? backstabMult : undefined,
-      onHit,
+      onHit: canTriggerBrand
+        ? (hx, hz) => {
+            onHit?.(hx, hz);
+            triggerEclipseSunBrand(hx, hz, scaledFinalDamage);
+          }
+        : onHit,
     });
   }
 
@@ -1052,14 +1120,16 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     const pulseCrit = damage > 0 ? rollExtraHitCrit(isCrit) : { isCrit: false, damageMult: 1.0 };
     const ultFinaleScale = isUltFinale ? state.fashionBonuses.ultFinaleDamageMult : 1;
     const effectiveDamage = Math.round(damage * pulseCrit.damageMult * ultFinaleScale);
+    const scaledFinalDamage = scaleDamage(effectiveDamage);
     const poiseBonusMult = 1 + state.awakeningBonuses.poiseBreakMultBonus;
     const mergedShieldBreak = shieldBreakMult + state.awakeningBonuses.poiseBreakMultBonus;
     const backstabMult = state.fashionBonuses.staggerOrBackstabDamageMult;
+    const canTriggerBrand = isUlt && state.fashionBonuses.eclipseSunBrandPct > 0;
     frameAoEPulses.push({
       active: true,
       comboStep: 3,
       attackId,
-      damage: scaleDamage(effectiveDamage),
+      damage: scaledFinalDamage,
       origin: new THREE.Vector3(startX, y, startZ),
       forward: new THREE.Vector3(dirX, 0, dirZ),
       bladeBase: new THREE.Vector3(startX, y, startZ),
@@ -1075,7 +1145,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       isUlt,
       isUltFinale,
       staggerOrBackstabMult: backstabMult > 1 ? backstabMult : undefined,
-      onHit,
+      onHit: canTriggerBrand
+        ? (hx, hz) => {
+            onHit?.(hx, hz);
+            triggerEclipseSunBrand(hx, hz, scaledFinalDamage);
+          }
+        : onHit,
     });
   }
 
@@ -1434,6 +1509,152 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
   }
 
+  function startDodgeLeapSlash(): void {
+    beginDodgeLeapSlashImpl();
+    applyAwakeningToAction();
+  }
+
+  function beginDodgeLeapSlashImpl(): void {
+    state.actionMode = 'light';
+    state.isDodgeLeapSlash = true;
+    state.dodgeAttackWindowTimer = 0;
+    state.gliding = false;
+    state.lightComboStep = 1;
+    state.lastActionWasHeavy = false;
+    state.queuedAction = null;
+    state.comboResetTimer = 0;
+    state.attackTimer = 0;
+    state.attackId = allocAttackId();
+    state.inHitWindow = false;
+    state.snapFreezeTimer = 0;
+    state.pendingLungeSpeed = 0;
+    state.pendingLungePassThrough = false;
+    state.stepBurstIndex = 0;
+    state.stepEventFired = false;
+    state.slamImpactDone = false;
+    state.crimsonHealNotified = false;
+    state.resonanceWaveFired = false;
+    state.postUltWaveFired = false;
+    state.normalAttackChainCounter += 1;
+    if (
+      state.fashionBonuses.chainLightningEvery4th &&
+      state.normalAttackChainCounter % 4 === 0
+    ) {
+      state.pendingChainLightningTrigger = true;
+    }
+    state.bodyBackflipAngle = 0;
+    state.currentIsCrit = false;
+    state.currentKnockup = 0;
+    state.currentStunDuration = 0;
+    state.currentShieldBreakMult = 1.35;
+    state.currentOnHit = undefined;
+    slashVfx2.visible = false;
+    syncSlashColorForWeapon(currentWeapon);
+
+    alignAttackFacing(false);
+    const fwdX = Math.sin(state.facingYaw);
+    const fwdZ = Math.cos(state.facingYaw);
+
+    // 閃避騰躍起跳衝量：向前方／鎖定目標躍起，落地瞬間接續重劈打點
+    state.grounded = false;
+    state.vy = currentWeapon === 'greatsword' ? 6.9 : currentWeapon === 'blood_scythe' ? 6.7 : 6.4;
+    state.squash = 1.24;
+    state.earPitchVel += 5.5;
+    state.lungeVx = fwdX * 5.6;
+    state.lungeVz = fwdZ * 5.6;
+    soundManager.playJump();
+
+    if (currentWeapon === 'moon_staff') {
+      setActiveComboLabel('閃避躍擊 · 星隕三連星彈');
+      state.attackDuration = 0.36;
+      state.currentDamage = 0;
+      state.currentReach = 0;
+      state.currentRadius = 0;
+      state.currentIsRadial = false;
+      state.currentPoiseDamage = 28;
+      state.currentKnockbackScale = 1.0;
+      soundManager.playMagicCast();
+      return;
+    }
+
+    if (currentWeapon === 'starlight_bow') {
+      setActiveComboLabel('閃避躍射 · 飛燕三連矢');
+      state.attackDuration = 0.32;
+      state.currentDamage = 0;
+      state.currentReach = 0;
+      state.currentRadius = 0;
+      state.currentIsRadial = false;
+      state.currentPoiseDamage = 26;
+      state.currentKnockbackScale = 1.0;
+      soundManager.playBowShoot(1.05);
+      return;
+    }
+
+    if (currentWeapon === 'katana') {
+      const crit = rollKatanaCritDamage(46, 0.58, 1.82);
+      state.currentIsCrit = crit.isCrit;
+      state.currentDamage = crit.damage;
+      state.currentPoiseDamage = crit.isCrit ? 76 : 58;
+      state.currentShieldBreakMult = 1.95;
+      setActiveComboLabel(crit.isCrit ? '閃避躍斬 · 飛燕斷龍 ⚡會心' : '閃避躍斬 · 飛燕斷龍');
+      state.attackDuration = 0.42;
+      state.currentReach = 3.45;
+      state.currentRadius = 0.82;
+      state.currentIsRadial = false;
+      state.currentKnockbackScale = 1.15;
+      state.pendingLungeSpeed = 12.8;
+      slashPivot.rotation.set(0.06, 0, Math.PI * 0.48);
+      soundManager.playKatanaDraw();
+      soundManager.playKatanaSlash(2);
+      return;
+    }
+
+    if (currentWeapon === 'twinblades') {
+      setActiveComboLabel('閃避躍斬 · 疾風十字墜斬');
+      state.attackDuration = 0.42;
+      state.currentDamage = 36;
+      state.currentReach = 2.65;
+      state.currentRadius = 0.72;
+      state.currentIsRadial = true;
+      state.currentPoiseDamage = 34;
+      state.currentKnockbackScale = 1.15;
+      state.pendingLungeSpeed = 11.4;
+      slashPivot.rotation.set(0.08, 0, Math.PI * 0.46);
+      slashPivot2.rotation.set(-0.08, 0, -Math.PI * 0.46);
+      soundManager.playTwinSlash(3);
+      return;
+    }
+
+    if (currentWeapon === 'blood_scythe') {
+      setActiveComboLabel('閃避躍斬 · 血月斷頭鍘');
+      state.attackDuration = 0.48;
+      state.currentDamage = 48;
+      state.currentReach = 4.1;
+      state.currentRadius = 0.94;
+      state.currentIsRadial = false;
+      state.currentPoiseDamage = 40;
+      state.currentKnockbackScale = 1.25;
+      state.pendingLungeSpeed = 10.2;
+      slashPivot.rotation.set(0.06, 0, Math.PI * 0.48);
+      soundManager.playSlash(3);
+      return;
+    }
+
+    // 黑暗符文大劍
+    setActiveComboLabel('閃避躍斬 · 破空重劈');
+    state.attackDuration = 0.5;
+    state.currentDamage = 52;
+    state.currentReach = 3.35;
+    state.currentRadius = 0.88;
+    state.currentIsRadial = false;
+    state.currentPoiseDamage = 44;
+    state.currentShieldBreakMult = 1.45;
+    state.currentKnockbackScale = 1.35;
+    state.pendingLungeSpeed = 10.6;
+    slashPivot.rotation.set(0.06, 0, Math.PI * 0.5);
+    soundManager.playSlash(3);
+  }
+
   function startLightStep(step: number): void {
     beginLightStepImpl(step);
     applyAwakeningToAction();
@@ -1441,6 +1662,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
   function beginLightStepImpl(step: number): void {
     state.actionMode = 'light';
+    state.isDodgeLeapSlash = false;
+    state.dodgeAttackWindowTimer = 0;
     state.gliding = false;
     state.lightComboStep = step;
     state.lastActionWasHeavy = false;
@@ -1702,6 +1925,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
   function beginHeavyActionImpl(kind: HeavyKind, chainStep = 1): void {
     state.actionMode = 'heavy';
+    state.isDodgeLeapSlash = false;
+    state.dodgeAttackWindowTimer = 0;
     state.gliding = false;
     state.heavyKind = kind;
     state.heavyChainStep = chainStep;
@@ -2346,12 +2571,23 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     soundManager.unlock();
     if (state.hp <= 0 || isUltimateChanneling()) return false;
     if (state.dodging) {
+      if (state.dodgeTimer >= 0.13) {
+        state.dodging = false;
+        state.dodgeAttackWindowTimer = 0;
+        startDodgeLeapSlash();
+        return true;
+      }
       state.queuedAction = 'light';
       return true;
     }
 
     const maxLightSteps = getWeaponLightMaxSteps(currentWeapon);
     if (state.actionMode === 'idle') {
+      if (state.dodgeAttackWindowTimer > 0) {
+        state.dodgeAttackWindowTimer = 0;
+        startDodgeLeapSlash();
+        return true;
+      }
       if (currentWeapon === 'blood_scythe' && state.comboResetTimer > 0 && state.lastActionWasHeavy) {
         state.scytheAltCount += 1;
         startLightStep(Math.min(maxLightSteps, Math.max(2, state.lightComboStep + 1)));
@@ -2613,6 +2849,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
 
   function resetComboTransientState(clearEffects = false): void {
     state.actionMode = 'idle';
+    state.isDodgeLeapSlash = false;
     state.hasSoftLockTarget = false;
     state.queuedAction = null;
     state.inHitWindow = false;
@@ -2664,6 +2901,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
 
     state.dodgeBufferTimer = 0;
+    state.dodgeAttackWindowTimer = 0;
     state.dodging = true;
     state.gliding = false;
     state.dodgeTimer = 0;
@@ -3308,6 +3546,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     if (state.dodgeCooldown > 0) {
       state.dodgeCooldown = Math.max(0, state.dodgeCooldown - dt);
     }
+    if (!state.dodging && state.dodgeAttackWindowTimer > 0) {
+      state.dodgeAttackWindowTimer = Math.max(0, state.dodgeAttackWindowTimer - dt);
+    }
     if (state.dodgeBufferTimer > 0) {
       state.dodgeBufferTimer = Math.max(0, state.dodgeBufferTimer - dt);
       if (!state.dodging && state.dodgeCooldown <= 0) {
@@ -3326,6 +3567,9 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
     }
     if (state.postUltBladeWaveTimer > 0) {
       state.postUltBladeWaveTimer = Math.max(0, state.postUltBladeWaveTimer - dt);
+    }
+    if (state.eclipseSunBrandCooldown > 0) {
+      state.eclipseSunBrandCooldown = Math.max(0, state.eclipseSunBrandCooldown - dt);
     }
     if (state.fashionBonuses.starShieldIntervalSec > 0 && !state.starShieldActive && state.hp > 0) {
       state.starShieldCooldown = Math.max(0, state.starShieldCooldown - dt);
@@ -3557,6 +3801,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               poiseDamage: 74,
               shieldBreakMult: 1.9,
               isHeavyOrUlt: true,
+              isUlt: true,
             });
           }
           soundManager.playSlash(3);
@@ -3691,6 +3936,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               dirZ: Math.sin(ang),
               damage: 46,
               speed: 16.5,
+              isUlt: true,
             });
           }
           playerEffects.spawnZoneEffect({
@@ -3787,6 +4033,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               homing: true,
               range: 19,
               colorHex: s % 2 === 0 ? 0xfacc15 : 0xf43f5e,
+              isUlt: true,
             });
           }
           soundManager.playBowShoot(0.92);
@@ -3815,6 +4062,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
             poiseDamage: 120,
             shieldBreakMult: 2.3,
             colorHex: 0xfef08a,
+            isUlt: true,
           });
           const pt = findNearestForwardPoint(6.4, targets);
           emitRadialPulse(pt.x, pt.z, 6.8, 95, 1.45, (hx, hz) => {
@@ -4013,8 +4261,14 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.x += state.dodgeDirX * dashSpeed * dt;
       state.z += state.dodgeDirZ * dashSpeed * dt;
       speedRatio = 1.4;
-      if (state.dodgeTimer >= state.dodgeDuration) {
+      if (state.queuedAction === 'light' && state.dodgeTimer >= 0.13) {
         state.dodging = false;
+        state.queuedAction = null;
+        state.dodgeAttackWindowTimer = 0;
+        startDodgeLeapSlash();
+      } else if (state.dodgeTimer >= state.dodgeDuration) {
+        state.dodging = false;
+        state.dodgeAttackWindowTimer = 0.36;
         if (state.queuedAction) {
           const queued = state.queuedAction;
           state.queuedAction = null;
@@ -4024,7 +4278,8 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
               startHeavyAction(next.kind, next.chainStep);
             }
           } else if (queued === 'light') {
-            startLightStep(1);
+            state.dodgeAttackWindowTimer = 0;
+            startDodgeLeapSlash();
           }
         }
       }
@@ -4340,7 +4595,175 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       const curve = evalSlashCurve(t);
       let slashProgress = 0;
 
-      if (isTwin) {
+      if (state.isDodgeLeapSlash) {
+        if (isStaff) {
+          useLeftGrip = false;
+          const castSwing = Math.sin(Math.min(1, t / 0.7) * Math.PI);
+          targetPivotPosX = -0.34;
+          targetPivotPosY = 0.78 + castSwing * 0.24;
+          targetPivotPosZ = 0.34 + castSwing * 0.22;
+          wpX = THREE.MathUtils.lerp(idleWpX, 1.05, castSwing);
+          wpY = castSwing * 0.28;
+          wpZ = THREE.MathUtils.lerp(idleWpZ, 0.08, castSwing);
+          targetWaistLean = castSwing * 0.2;
+
+          if (!state.stepEventFired && t >= 0.22) {
+            state.stepEventFired = true;
+            bodyPivot.updateMatrixWorld(true);
+            staffCastAnchor.getWorldPosition(_vec3A);
+            _vec3A.y = state.y + 1.04;
+            const aimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
+            for (let s = -1; s <= 1; s++) {
+              const orbYaw = aimYaw + s * 0.16;
+              playerEffects.spawnProjectile({
+                kind: 'magic_orb',
+                startPos: _vec3A,
+                dirX: Math.sin(orbYaw),
+                dirZ: Math.cos(orbYaw),
+                damage: 24,
+              });
+            }
+            state.moonOrbs = Math.min(4, state.moonOrbs + 1);
+            spawnSkillBurst(_vec3A.x, _vec3A.y, _vec3A.z, 0xa855f7, 10, 4.8, 0.26);
+          }
+        } else if (isBow) {
+          useLeftGrip = false;
+          targetWaistYaw = -0.58;
+          headYawCompensationRatio = 0.92;
+          freeLeftTargetX = 0.14;
+          freeLeftTargetY = 0.78;
+          freeLeftTargetZ = 0.52;
+          targetLeftRotX = 0.06;
+          targetLeftRotY = 0.58;
+          targetLeftRotZ = 0.04;
+
+          const pullBack = t < 0.24 ? easeInOutQuad(t / 0.24) : Math.max(0, 1 - (t - 0.24) / 0.32);
+          targetPivotPosX = -0.14;
+          targetPivotPosY = 0.78;
+          targetPivotPosZ = THREE.MathUtils.lerp(0.32, 0.06, pullBack);
+          wpX = 0.18;
+          wpY = -0.3;
+          wpZ = 0.45;
+
+          if (!state.stepEventFired && t >= 0.22) {
+            state.stepEventFired = true;
+            bodyPivot.updateMatrixWorld(true);
+            bowMuzzleAnchor.getWorldPosition(_vec3A);
+            _vec3A.y = state.y + 1.02;
+            const baseAimYaw = getAimYawFrom(_vec3A.x, _vec3A.z, state.facingYaw);
+            for (let s = -1; s <= 1; s++) {
+              const yaw = baseAimYaw + s * 0.14;
+              playerEffects.spawnProjectile({
+                kind: 'starlight_arrow',
+                startPos: _vec3A,
+                dirX: Math.sin(yaw),
+                dirZ: Math.cos(yaw),
+                damage: 24,
+              });
+            }
+            spawnSkillBurst(_vec3A.x, _vec3A.y, _vec3A.z, 0xfacc15, 8, 4.4, 0.22);
+          }
+        } else {
+          const basePivotY = isTwin ? idleTwinRPosY : weaponPivotBasePos.y;
+          useLeftGrip = !isTwin;
+          leftHandBlendRate = 34;
+          if (curve.phase === 'windup') {
+            const e = curve.windupE;
+            wpX = THREE.MathUtils.lerp(idleWpX, -0.94, e);
+            wpY = THREE.MathUtils.lerp(idleWpY, 0.58, e);
+            wpZ = THREE.MathUtils.lerp(idleWpZ, 0.18, e);
+            targetPivotPosY = THREE.MathUtils.lerp(basePivotY, 0.94, e);
+            targetWaistLean = THREE.MathUtils.lerp(0, -0.24, e);
+            if (isTwin) {
+              freeLeftTargetX = THREE.MathUtils.lerp(0.42, 0.38, e);
+              freeLeftTargetY = THREE.MathUtils.lerp(0.64, 0.94, e);
+              freeLeftTargetZ = THREE.MathUtils.lerp(0.28, 0.24, e);
+              targetLeftRotX = THREE.MathUtils.lerp(0.48, -0.82, e);
+              targetLeftRotZ = THREE.MathUtils.lerp(-0.42, -0.28, e);
+            }
+          } else if (curve.phase === 'snap') {
+            const e = curve.snapE;
+            if (prevT < 0.25) {
+              state.vy = Math.min(state.vy, -10.5);
+              triggerSlashReleaseLunge();
+              const snapColor = isKatana
+                ? 0xe11d48
+                : isScythe
+                  ? 0xf43f5e
+                  : isTwin
+                    ? 0x2dd4bf
+                    : 0x38bdf8;
+              triggerSnapSlashEffects(snapColor, true, isTwin, 0.022);
+              state.earPitchVel -= 8.4;
+            }
+            targetPivotPosY = THREE.MathUtils.lerp(0.94, basePivotY, e);
+            wpX = THREE.MathUtils.lerp(-0.94, 1.88, e);
+            wpY = THREE.MathUtils.lerp(0.58, 0.2, e);
+            wpZ = THREE.MathUtils.lerp(0.18, 0.1, e);
+            targetWaistLean = THREE.MathUtils.lerp(-0.24, 0.44, e);
+            if (isTwin) {
+              freeLeftTargetX = THREE.MathUtils.lerp(0.38, 0.16, e);
+              freeLeftTargetY = THREE.MathUtils.lerp(0.94, 0.48, e);
+              freeLeftTargetZ = THREE.MathUtils.lerp(0.24, 0.48, e);
+              targetLeftRotX = THREE.MathUtils.lerp(-0.82, 1.38, e);
+              targetLeftRotZ = THREE.MathUtils.lerp(-0.28, -0.46, e);
+            }
+            state.inHitWindow = true;
+            slashProgress = e;
+
+            if (e > 0.72 && !state.slamImpactDone) {
+              state.slamImpactDone = true;
+              state.squash = 0.72;
+              state.slamRingTimer = 0.26;
+              slamRing.position.set(
+                state.x + fwdX * 1.15,
+                resolvedGroundY + 0.12,
+                state.z + fwdZ * 1.15
+              );
+              slamRing.scale.setScalar(0.55);
+              slamRing.visible = true;
+              playerEffects.spawnWeaponSlash({
+                kind: 'impact_ring',
+                x: state.x + fwdX * 1.15,
+                z: state.z + fwdZ * 1.15,
+                colorHex: isKatana ? 0xe11d48 : isScythe ? 0xf43f5e : isTwin ? 0x2dd4bf : 0x38bdf8,
+                startScale: 0.4,
+                endScale: 2.8,
+                life: 0.22,
+                y: resolvedGroundY + 0.085,
+              });
+            }
+          } else {
+            if (!state.slamImpactDone) {
+              state.slamImpactDone = true;
+              state.squash = 0.72;
+              state.slamRingTimer = 0.26;
+              slamRing.position.set(
+                state.x + fwdX * 1.15,
+                resolvedGroundY + 0.12,
+                state.z + fwdZ * 1.15
+              );
+              slamRing.scale.setScalar(0.55);
+              slamRing.visible = true;
+            }
+            const over = curve.followHoldOvershoot;
+            const e = curve.returnE;
+            wpX = THREE.MathUtils.lerp(1.88 + over * 0.42, idleWpX, e);
+            wpY = THREE.MathUtils.lerp(0.2, idleWpY, e);
+            wpZ = THREE.MathUtils.lerp(0.1, idleWpZ, e);
+            targetWaistLean = THREE.MathUtils.lerp(0.44, 0, e);
+            if (isTwin) {
+              freeLeftTargetX = THREE.MathUtils.lerp(0.16, 0.42, e);
+              freeLeftTargetY = THREE.MathUtils.lerp(0.48, 0.64, e);
+              freeLeftTargetZ = THREE.MathUtils.lerp(0.48, 0.28, e);
+              targetLeftRotX = THREE.MathUtils.lerp(1.38, 0.48, e);
+              targetLeftRotZ = THREE.MathUtils.lerp(-0.46, -0.42, e);
+            }
+            state.inHitWindow = t < 0.72;
+            slashProgress = Math.min(1.06, 1 + over);
+          }
+        }
+      } else if (isTwin) {
         useLeftGrip = false;
         leftHandBlendRate = 34;
         if (step === 1) {
@@ -5073,7 +5496,14 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       swordGroup.rotation.set(0, swordTwistY, 0);
 
       if (state.slashActive) {
-        if (isTwin) {
+        if (state.isDodgeLeapSlash) {
+          slashVfx.rotation.y = THREE.MathUtils.lerp(-2.65, -0.25, slashProgress);
+          slashVfx.scale.setScalar(0.96 + slashProgress * 0.34);
+          if (isTwin) {
+            slashVfx2.rotation.y = THREE.MathUtils.lerp(-0.25, -2.65, slashProgress);
+            slashVfx2.scale.setScalar(0.84 + slashProgress * 0.28);
+          }
+        } else if (isTwin) {
           if (step === 1) {
             slashVfx.rotation.y = THREE.MathUtils.lerp(-2.55, -0.45, slashProgress);
           } else if (step === 2) {
@@ -5157,8 +5587,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         });
       }
 
-      // 輸入預讀緩衝可取消點：判定窗口結束（約進度 72%~75%）無縫銜接下一段連招
-      const cancelPoint = isBow || isTwin || isKatana ? 0.72 : 0.75;
+      // 輸入預讀緩衝可取消點：判定窗口結束無縫銜接下一段連招
+      const cancelPoint = state.isDodgeLeapSlash
+        ? 0.68
+        : isBow || isTwin || isKatana
+          ? 0.72
+          : 0.75;
       if (state.queuedAction && t >= cancelPoint) {
         const queued = state.queuedAction;
         state.queuedAction = null;
@@ -5172,6 +5606,7 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
           startLightStep((step % maxSteps) + 1);
         }
       } else if (t >= 1) {
+        state.isDodgeLeapSlash = false;
         state.actionMode = 'idle';
         state.inHitWindow = false;
         state.comboResetTimer = 0.55;
@@ -7120,7 +7555,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       (useLeftAnchor ? twinTipL : twinTipR).getWorldPosition(hitboxCache.bladeTip);
       active = isMeleeActive && state.actionMode === 'light';
       comboStep = state.lightComboStep;
-      poiseDamage = state.lightComboStep === 4 ? 26 : 16;
+      poiseDamage = state.isDodgeLeapSlash
+        ? state.currentPoiseDamage
+        : state.lightComboStep === 4
+          ? 26
+          : 16;
+      isHeavyOrUlt = state.isDodgeLeapSlash;
       const hitboxYaw =
         state.lightComboStep === 4 ? state.facingYaw + state.waistYaw : state.facingYaw;
       forwardX = Math.sin(hitboxYaw);
@@ -7134,29 +7574,46 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
         scytheBaseAnchor.getWorldPosition(hitboxCache.bladeBase);
         scytheTipAnchor.getWorldPosition(hitboxCache.bladeTip);
       }
-      isHeavyOrUlt = state.actionMode === 'heavy';
+      if (state.isDodgeLeapSlash) {
+        poiseDamage = Math.max(poiseDamage, state.currentPoiseDamage);
+      }
+      isHeavyOrUlt = state.actionMode === 'heavy' || state.isDodgeLeapSlash;
       onHit = state.currentOnHit;
     } else if (currentWeapon === 'katana') {
       katanaBaseAnchor.getWorldPosition(hitboxCache.bladeBase);
       katanaTipAnchor.getWorldPosition(hitboxCache.bladeTip);
       poiseDamage = state.currentPoiseDamage;
       isHeavyOrUlt =
-        state.actionMode === 'heavy' || state.lightComboStep === 4 || state.currentIsCrit;
+        state.actionMode === 'heavy' ||
+        state.lightComboStep === 4 ||
+        state.currentIsCrit ||
+        state.isDodgeLeapSlash;
       onHit = state.currentOnHit;
     } else {
       bladeBaseAnchor.getWorldPosition(hitboxCache.bladeBase);
       bladeTipAnchor.getWorldPosition(hitboxCache.bladeTip);
-      isHeavyOrUlt = state.actionMode === 'heavy';
+      if (state.isDodgeLeapSlash) {
+        poiseDamage = Math.max(poiseDamage, state.currentPoiseDamage);
+      }
+      isHeavyOrUlt = state.actionMode === 'heavy' || state.isDodgeLeapSlash;
     }
 
     const poiseBonusMult = 1 + state.awakeningBonuses.poiseBreakMultBonus;
     const baseShieldBreak = state.currentShieldBreakMult;
     const finalShieldBreak = baseShieldBreak + state.awakeningBonuses.poiseBreakMultBonus;
 
+    const meleeLeapHeavyMult =
+      state.actionMode === 'heavy' || state.isDodgeLeapSlash
+        ? state.fashionBonuses.leapAndHeavyDamageMult
+        : 1;
+    const scaledMeleeDamage = scaleDamage(Math.round(state.currentDamage * meleeLeapHeavyMult));
+    const canBrandDodgeLeap =
+      state.isDodgeLeapSlash && state.fashionBonuses.eclipseSunBrandPct > 0;
+
     hitboxCache.active = active;
     hitboxCache.comboStep = comboStep;
     hitboxCache.attackId = state.attackId;
-    hitboxCache.damage = scaleDamage(state.currentDamage);
+    hitboxCache.damage = scaledMeleeDamage;
     hitboxCache.reach = state.currentReach;
     hitboxCache.radius = state.currentRadius;
     hitboxCache.isRadial = state.currentIsRadial;
@@ -7176,7 +7633,12 @@ export function createPlayer(scene: THREE.Scene): PlayerController {
       state.fashionBonuses.staggerOrBackstabDamageMult > 1
         ? state.fashionBonuses.staggerOrBackstabDamageMult
         : undefined;
-    hitboxCache.onHit = onHit;
+    hitboxCache.onHit = canBrandDodgeLeap
+      ? (hx, hz) => {
+          onHit?.(hx, hz);
+          triggerEclipseSunBrand(hx, hz, scaledMeleeDamage);
+        }
+      : onHit;
     hitboxCache.origin.set(state.x, state.y, state.z);
     hitboxCache.forward.set(forwardX, 0, forwardZ);
     return hitboxCache;

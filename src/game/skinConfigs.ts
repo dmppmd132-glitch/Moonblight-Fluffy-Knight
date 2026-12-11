@@ -227,10 +227,10 @@ export const SKIN_CONFIGS: Record<SkinId, SkinConfig> = {
     headgear: 'kitsune_mask',
     unlockCondition: {
       kind: 'defeat_boss',
-      bossType: 'warden',
+      bossType: 'executioner',
       mapId: 'abyssal_throne',
       shardCost: 160,
-      label: '擊敗第 3 關「星核岩龍・月蝕守衛」自動解鎖（或 💎 160）',
+      label: '擊敗第 3 關「幽冥骸骨巨像・冥界守衛」自動解鎖（或 💎 160）',
     },
   },
 };
@@ -363,10 +363,10 @@ export const CLOAK_CONFIGS: Record<CloakId, CloakConfig> = {
     trailLabel: '月環極光聖輝',
     unlockCondition: {
       kind: 'defeat_boss',
-      bossType: 'warden',
+      bossType: 'executioner',
       mapId: 'abyssal_throne',
       shardCost: 90,
-      label: '擊敗第 3 關「星核岩龍・月蝕守衛」自動解鎖（或 💎 90）',
+      label: '擊敗第 3 關「幽冥骸骨巨像・冥界守衛」自動解鎖（或 💎 90）',
     },
   },
 };
